@@ -1,7 +1,10 @@
 package io.github.camexifspoofer.ui
 
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
@@ -11,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
@@ -53,6 +57,23 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggleExtended: MaterialButton
     private lateinit var layoutExtendedContainer: LinearLayout
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var rootChecked = false
+
+    @Volatile
+    private var hasRoot = false
+
+    private var preflightDialog: AlertDialog? = null
+    private var tvDlgLsposedTitle: TextView? = null
+    private var tvDlgLsposedDesc: TextView? = null
+    private var cardDlgLsposed: MaterialCardView? = null
+    private var tvDlgRootTitle: TextView? = null
+    private var tvDlgRootDesc: TextView? = null
+    private var cardDlgRoot: MaterialCardView? = null
+    private var preflightAutoDismissed = false
+
     private data class ExtendedRow(
         val key: String,
         val spinner: Spinner,
@@ -64,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private val serviceListener: (XposedService?) -> Unit = { svc ->
         runOnUiThread {
             updateServiceStatus(svc)
+            refreshPreflightUi()
             loadConfigIntoUi()
         }
     }
@@ -77,9 +99,14 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         loadConfigIntoUi()
         CamExifApp.addServiceListener(serviceListener)
+
+        showPreflightCheckDialog(autoDismissWhenAllOk = true)
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        preflightDialog?.dismiss()
+        preflightDialog = null
         CamExifApp.removeServiceListener(serviceListener)
         super.onDestroy()
     }
@@ -151,6 +178,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
+        cardStatus.setOnClickListener {
+            showPreflightCheckDialog(autoDismissWhenAllOk = false)
+        }
+
         val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -189,19 +220,178 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun showPreflightCheckDialog(autoDismissWhenAllOk: Boolean) {
+        preflightDialog?.dismiss()
+        preflightAutoDismissed = !autoDismissWhenAllOk
+
+        val rootLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+
+        val (lsCard, lsTitle, lsDesc) = buildCheckCard()
+        val (rtCard, rtTitle, rtDesc) = buildCheckCard()
+        (rtCard.layoutParams as LinearLayout.LayoutParams).topMargin = dp(10)
+
+        cardDlgLsposed = lsCard
+        tvDlgLsposedTitle = lsTitle
+        tvDlgLsposedDesc = lsDesc
+        cardDlgRoot = rtCard
+        tvDlgRootTitle = rtTitle
+        tvDlgRootDesc = rtDesc
+
+        rootLayout.addView(lsCard)
+        rootLayout.addView(rtCard)
+
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("Kiểm tra LSPosed & Root")
+            .setView(rootLayout)
+            .setCancelable(false)
+            .setNeutralButton("Kiểm tra lại", null)
+            .setPositiveButton("Vào app") { d, _ ->
+                preflightAutoDismissed = true
+                d.dismiss()
+            }
+            .create()
+
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                runEnvironmentCheck()
+            }
+        }
+
+        preflightDialog = dlg
+        dlg.show()
+        runEnvironmentCheck()
+    }
+
+    private fun buildCheckCard(): Triple<MaterialCardView, TextView, TextView> {
+        val card = MaterialCardView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            radius = dp(14).toFloat()
+            cardElevation = 0f
+            strokeWidth = 0
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val title = TextView(this).apply {
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+        }
+        val desc = TextView(this).apply {
+            textSize = 12.5f
+            setPadding(0, dp(4), 0, 0)
+        }
+        box.addView(title)
+        box.addView(desc)
+        card.addView(box)
+        return Triple(card, title, desc)
+    }
+
+    private fun runEnvironmentCheck() {
+        rootChecked = false
+        refreshPreflightUi()
+
+        Thread {
+            val granted = runCatching {
+                val proc = ProcessBuilder("su", "-c", "id")
+                    .redirectErrorStream(true)
+                    .start()
+                val out = proc.inputStream.bufferedReader().readText()
+                val code = proc.waitFor()
+                code == 0 && out.contains("uid=0")
+            }.getOrDefault(false)
+
+            hasRoot = granted
+            rootChecked = true
+
+            runOnUiThread {
+                updateServiceStatus(CamExifApp.xposedService)
+                refreshPreflightUi()
+            }
+        }.start()
+    }
+
+    private fun refreshPreflightUi() {
+        val svc = CamExifApp.xposedService
+        val activeBg = ContextCompat.getColor(this, R.color.status_active_bg)
+        val activeFg = ContextCompat.getColor(this, R.color.status_active_fg)
+        val inactiveBg = ContextCompat.getColor(this, R.color.status_inactive_bg)
+        val inactiveFg = ContextCompat.getColor(this, R.color.status_inactive_fg)
+
+        if (svc != null) {
+            cardDlgLsposed?.setCardBackgroundColor(activeBg)
+            tvDlgLsposedTitle?.setTextColor(activeFg)
+            tvDlgLsposedDesc?.setTextColor(activeFg)
+            tvDlgLsposedTitle?.text = "✓ LSPosed API ${svc.apiVersion}: Đã kích hoạt"
+            tvDlgLsposedDesc?.text = "Bắt buộc để hook EXIF & Watermark của com.android.camera."
+        } else {
+            cardDlgLsposed?.setCardBackgroundColor(inactiveBg)
+            tvDlgLsposedTitle?.setTextColor(inactiveFg)
+            tvDlgLsposedDesc?.setTextColor(inactiveFg)
+            tvDlgLsposedTitle?.text = "✕ LSPosed API 102: Chưa kích hoạt"
+            tvDlgLsposedDesc?.text = "Hãy bật module trong LSPosed / Vector và tick scope com.android.camera."
+        }
+
+        if (!rootChecked) {
+            cardDlgRoot?.setCardBackgroundColor(inactiveBg)
+            tvDlgRootTitle?.setTextColor(inactiveFg)
+            tvDlgRootDesc?.setTextColor(inactiveFg)
+            tvDlgRootTitle?.text = "… Quyền Root (su): Đang kiểm tra..."
+            tvDlgRootDesc?.text = "Dùng để tự động Force-Stop và mở lại Camera khi bấm Lưu."
+        } else if (hasRoot) {
+            cardDlgRoot?.setCardBackgroundColor(activeBg)
+            tvDlgRootTitle?.setTextColor(activeFg)
+            tvDlgRootDesc?.setTextColor(activeFg)
+            tvDlgRootTitle?.text = "✓ Quyền Root (su): Đã cấp"
+            tvDlgRootDesc?.text = "Sẵn sàng tự động khởi động lại Camera sau khi lưu cấu hình."
+        } else {
+            cardDlgRoot?.setCardBackgroundColor(inactiveBg)
+            tvDlgRootTitle?.setTextColor(inactiveFg)
+            tvDlgRootDesc?.setTextColor(inactiveFg)
+            tvDlgRootTitle?.text = "! Quyền Root (su): Chưa cấp (tùy chọn)"
+            tvDlgRootDesc?.text = "Module vẫn hook bình thường, nhưng mày sẽ phải tự đóng mở lại Camera khi đổi cấu hình."
+        }
+
+        if (svc != null && rootChecked && hasRoot && !preflightAutoDismissed) {
+            preflightAutoDismissed = true
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    preflightDialog?.dismiss()
+                }
+            }, 400)
+        }
+    }
+
     private fun updateServiceStatus(service: XposedService?) {
+        val rootLabel = when {
+            !rootChecked -> "Root: Đang kiểm tra"
+            hasRoot -> "Root: Đã cấp"
+            else -> "Root: Chưa cấp"
+        }
         if (service != null) {
             cardStatus.setCardBackgroundColor(ContextCompat.getColor(this, R.color.status_active_bg))
             tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_active_fg))
             tvStatusSubtitle.setTextColor(ContextCompat.getColor(this, R.color.status_active_fg))
-            tvStatusTitle.text = "LSPosed API ${service.apiVersion}: Đã kích hoạt"
-            tvStatusSubtitle.text = "RemotePreferences sẵn sàng — lưu cấu hình là khởi động lại Camera ngay."
+            tvStatusTitle.text = "LSPosed API ${service.apiVersion}: Đã kích hoạt  •  $rootLabel"
+            tvStatusSubtitle.text = if (hasRoot) {
+                "Bấm Lưu để tự động restart Camera • Chạm thẻ này để kiểm tra lại."
+            } else {
+                "Chạm thẻ này để cấp Root (tự restart Camera) hoặc tự đóng mở lại Camera."
+            }
         } else {
             cardStatus.setCardBackgroundColor(ContextCompat.getColor(this, R.color.status_inactive_bg))
             tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_inactive_fg))
             tvStatusSubtitle.setTextColor(ContextCompat.getColor(this, R.color.status_inactive_fg))
-            tvStatusTitle.text = "LSPosed API 102: Chưa kích hoạt"
-            tvStatusSubtitle.text = "Hãy bật module trong LSPosed / Vector (scope com.android.camera)."
+            tvStatusTitle.text = "LSPosed API 102: Chưa kích hoạt  •  $rootLabel"
+            tvStatusSubtitle.text = "Bật module trong LSPosed (scope com.android.camera) • Chạm để kiểm tra lại."
         }
     }
 
