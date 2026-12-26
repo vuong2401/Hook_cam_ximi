@@ -368,7 +368,7 @@ class MainActivity : AppCompatActivity() {
                         isCustom = true
                     )
                 )
-                Toast.makeText(this, "Đã lưu preset "$label"", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Đã lưu preset '$label'", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Hủy", null)
             .show()
