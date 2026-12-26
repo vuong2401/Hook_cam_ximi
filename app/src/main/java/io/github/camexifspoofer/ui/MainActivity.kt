@@ -1,5 +1,7 @@
 package io.github.camexifspoofer.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
@@ -12,9 +14,11 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -66,6 +70,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var btnToggleExtended: MaterialButton
     private lateinit var layoutExtendedContainer: LinearLayout
+    private lateinit var btnTraceReset: MaterialButton
+    private lateinit var btnTraceExport: MaterialButton
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -150,6 +156,8 @@ class MainActivity : AppCompatActivity() {
         swStripGps = findViewById(R.id.swStripGps)
         btnToggleExtended = findViewById(R.id.btnToggleExtended)
         layoutExtendedContainer = findViewById(R.id.layoutExtendedContainer)
+        btnTraceReset = findViewById(R.id.btnTraceReset)
+        btnTraceExport = findViewById(R.id.btnTraceExport)
     }
 
     private fun applyEdgeToEdgeInsets() {
@@ -300,6 +308,14 @@ class MainActivity : AppCompatActivity() {
 
         fabSave.setOnClickListener {
             saveConfigFromUi()
+        }
+
+        btnTraceReset.setOnClickListener {
+            resetTraceAndLaunchCamera()
+        }
+
+        btnTraceExport.setOnClickListener {
+            exportTraceLog()
         }
     }
 
@@ -552,25 +568,163 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun saveConfigFromUi() {
+    private fun persistCurrentConfig(): SpoofConfig {
         val cfg = buildConfigFromUi()
         val local = createDeviceProtectedStorageContext().getSharedPreferences(CamExifApp.PREF_NAME, MODE_PRIVATE)
         cfg.saveTo(local)
         CamExifApp.xposedService?.let { svc ->
             runCatching { cfg.saveTo(svc.getRemotePreferences(CamExifApp.PREF_NAME)) }
         }
+        return cfg
+    }
+
+    private fun saveConfigFromUi() {
+        persistCurrentConfig()
         Toast.makeText(this, "Đã lưu! Đang khởi động lại Camera...", Toast.LENGTH_SHORT).show()
         restartCameraWithRoot()
     }
 
-    private fun restartCameraWithRoot() {
+    private fun resetTraceAndLaunchCamera() {
+        persistCurrentConfig()
+        Toast.makeText(this, "Đã xóa log cũ! Đang khởi động lại Camera...", Toast.LENGTH_SHORT).show()
+        val cmd = "am force-stop com.android.camera; " +
+            "rm -f /data/user/0/com.android.camera/cache/cam_exif_trace.log " +
+            "/data/data/com.android.camera/cache/cam_exif_trace.log " +
+            "/sdcard/Android/data/com.android.camera/files/cam_exif_trace.log; " +
+            "logcat -c; sleep 0.3; " +
+            "(am start -n com.android.camera/.Camera || monkey -p com.android.camera -c android.intent.category.LAUNCHER 1)"
+        runCameraRestartCommand(cmd)
+    }
+
+    private fun exportTraceLog() {
+        btnTraceExport.isEnabled = false
+        Toast.makeText(this, "Đang xuất Trace Log...", Toast.LENGTH_SHORT).show()
         Thread {
-            val cmd = "am force-stop com.android.camera && sleep 0.3 && " +
-                "(am start -n com.android.camera/.Camera || monkey -p com.android.camera -c android.intent.category.LAUNCHER 1)"
+            val script = """
+                OUT="/sdcard/Download/cam_exif_trace.txt"
+                echo "=== CAM EXIF SPOOFER TRACE ===" > "${'$'}OUT"
+                date >> "${'$'}OUT"
+                echo "" >> "${'$'}OUT"
+                echo "=== [1] INTERNAL TRACE FILE ===" >> "${'$'}OUT"
+                if [ -f /data/user/0/com.android.camera/cache/cam_exif_trace.log ]; then
+                  cat /data/user/0/com.android.camera/cache/cam_exif_trace.log >> "${'$'}OUT"
+                elif [ -f /data/data/com.android.camera/cache/cam_exif_trace.log ]; then
+                  cat /data/data/com.android.camera/cache/cam_exif_trace.log >> "${'$'}OUT"
+                elif [ -f /sdcard/Android/data/com.android.camera/files/cam_exif_trace.log ]; then
+                  cat /sdcard/Android/data/com.android.camera/files/cam_exif_trace.log >> "${'$'}OUT"
+                else
+                  echo "(cam_exif_trace.log NOT FOUND)" >> "${'$'}OUT"
+                fi
+                echo "" >> "${'$'}OUT"
+                echo "=== [2] LOGCAT ===" >> "${'$'}OUT"
+                logcat -d | grep -iE "CamExif|watermark|MIVI|WaterMark" | tail -n 600 >> "${'$'}OUT" 2>&1
+                chmod 644 "${'$'}OUT"
+                cat "${'$'}OUT"
+            """.trimIndent()
+
+            var exitCode = -1
+            val output = runCatching {
+                val proc = ProcessBuilder("su", "-c", script)
+                    .redirectErrorStream(true)
+                    .start()
+                val text = proc.inputStream.bufferedReader().readText()
+                exitCode = proc.waitFor()
+                text
+            }.getOrElse { "Lỗi chạy su: ${it.message}" }
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                btnTraceExport.isEnabled = true
+
+                if (exitCode != 0 && !output.contains("=== CAM EXIF SPOOFER TRACE ===")) {
+                    Toast.makeText(
+                        this,
+                        "Không thể xuất Trace Log (hãy kiểm tra quyền Root): $output",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@runOnUiThread
+                }
+
+                showTraceExportDialog(output)
+            }
+        }.start()
+    }
+
+    private fun showTraceExportDialog(fullLog: String) {
+        val sizeKb = String.format(Locale.US, "%.1f", fullLog.toByteArray().size / 1024.0)
+        val preview = if (fullLog.length > 8_000) {
+            "... (đang hiển thị 8,000 ký tự cuối) ...\n\n" + fullLog.takeLast(8_000)
+        } else {
+            fullLog
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val tvPath = TextView(this).apply {
+            text = "Đã lưu tại: /sdcard/Download/cam_exif_trace.txt ($sizeKb KB)"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_theme_primary))
+            setPadding(0, 0, 0, dp(8))
+        }
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(320)
+            )
+        }
+        val tvLog = TextView(this).apply {
+            text = preview
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_theme_text_primary))
+            setTextIsSelectable(true)
+        }
+        scroll.addView(tvLog)
+        container.addView(tvPath)
+        container.addView(scroll)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Trace Log ($sizeKb KB)")
+            .setView(container)
+            .setPositiveButton("Copy Log") { _, _ ->
+                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                val clipText = if (fullLog.length > 200_000) fullLog.takeLast(200_000) else fullLog
+                cm.setPrimaryClip(ClipData.newPlainText("CamExifTrace", clipText))
+                val note = if (fullLog.length > 200_000) {
+                    "Đã copy 200KB cuối (file đầy đủ ở Download/cam_exif_trace.txt)"
+                } else {
+                    "Đã copy toàn bộ Trace Log!"
+                }
+                Toast.makeText(this, note, Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Chia sẻ") { _, _ ->
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "CamExifSpoofer Trace Log")
+                    putExtra(Intent.EXTRA_TEXT, fullLog.takeLast(150_000))
+                }
+                startActivity(Intent.createChooser(shareIntent, "Chia sẻ Trace Log"))
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun restartCameraWithRoot() {
+        val cmd = "am force-stop com.android.camera && sleep 0.3 && " +
+            "(am start -n com.android.camera/.Camera || monkey -p com.android.camera -c android.intent.category.LAUNCHER 1)"
+        runCameraRestartCommand(cmd)
+    }
+
+    private fun runCameraRestartCommand(cmd: String) {
+        Thread {
             val exitCode = runCatching {
                 val proc = ProcessBuilder("su", "-c", cmd)
                     .redirectErrorStream(true)
                     .start()
+                proc.inputStream.bufferedReader().readText()
                 proc.waitFor()
             }.getOrDefault(-1)
 
