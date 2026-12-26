@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CamExifSpoofer</string>
+    <string name="module_description">Hook MiuiCamera (LSPosed API 102) để tùy chỉnh EXIF &amp; khung Watermark Leica theo thiết bị mong muốn, giữ nguyên UltraHDR và khả năng sửa ảnh trong Gallery.</string>
+</resources>

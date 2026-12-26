@@ -1,0 +1,87 @@
+name: Build CamExifSpoofer APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build Debug APK
+        run: |
+          V_CODE=${{ github.run_number }}
+          V_NAME="1.$((V_CODE - 1))"
+          APK_NAME="cam_exif_spoofer_${V_NAME}.apk"
+          echo "V_NAME=$V_NAME" >> $GITHUB_ENV
+          echo "APK_NAME=$APK_NAME" >> $GITHUB_ENV
+          gradle assembleDebug -PversionCode=$V_CODE -PversionName=$V_NAME --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/${APK_NAME}"
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cam_exif_spoofer_${{ env.V_NAME }}
+          path: app/build/outputs/apk/debug/${{ env.APK_NAME }}
+
+      - name: Publish Public Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.V_NAME }}
+          name: CamExifSpoofer v${{ env.V_NAME }}
+          files: app/build/outputs/apk/debug/${{ env.APK_NAME }}
+
+      - name: Send APK to Telegram
+        if: success()
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$BOT_TOKEN" ] || [ -z "$CHAT_ID" ]; then
+            echo "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set; skipping Telegram delivery."
+            exit 0
+          fi
+          COMMIT_MSG=$(git log -1 --pretty=%B)
+          CAPTION="✅ Build xong CamExifSpoofer v${V_NAME}"$'\n'"📝 Commit: ${COMMIT_MSG}"
+          curl --retry 3 --retry-delay 3 --fail-with-body -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" \
+            -F "chat_id=${CHAT_ID}" \
+            -F "document=@app/build/outputs/apk/debug/${APK_NAME}" \
+            --form-string "caption=${CAPTION}"
+
+      - name: Notify Failure on Telegram
+        if: failure()
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -n "$BOT_TOKEN" ] && [ -n "$CHAT_ID" ]; then
+            COMMIT_MSG=$(git log -1 --pretty=%B)
+            TEXT="❌ Build thất bại (Run #${{ github.run_number }})"$'\n'"📝 Commit: ${COMMIT_MSG}"$'\n'"🔗 Log: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            curl --retry 3 --retry-delay 3 -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+              --data-urlencode "chat_id=${CHAT_ID}" \
+              --data-urlencode "text=${TEXT}"
+          fi
