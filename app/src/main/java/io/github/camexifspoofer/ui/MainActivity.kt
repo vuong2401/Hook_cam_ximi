@@ -1,5 +1,6 @@
 package io.github.camexifspoofer.ui
 
+import android.content.Intent
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -194,7 +195,7 @@ class MainActivity : AppCompatActivity() {
             tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_active_fg))
             tvStatusSubtitle.setTextColor(ContextCompat.getColor(this, R.color.status_active_fg))
             tvStatusTitle.text = "LSPosed API ${service.apiVersion}: Đã kích hoạt"
-            tvStatusSubtitle.text = "RemotePreferences sẵn sàng — lưu cấu hình là chụp ăn ngay."
+            tvStatusSubtitle.text = "RemotePreferences sẵn sàng — lưu cấu hình là khởi động lại Camera ngay."
         } else {
             cardStatus.setCardBackgroundColor(ContextCompat.getColor(this, R.color.status_inactive_bg))
             tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.status_inactive_fg))
@@ -280,14 +281,42 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveConfigFromUi() {
         val cfg = buildConfigFromUi()
-        val app = application as CamExifApp
-        // Save to both local DP storage and remote Xposed prefs
         val local = createDeviceProtectedStorageContext().getSharedPreferences(CamExifApp.PREF_NAME, MODE_PRIVATE)
         cfg.saveTo(local)
         CamExifApp.xposedService?.let { svc ->
             runCatching { cfg.saveTo(svc.getRemotePreferences(CamExifApp.PREF_NAME)) }
         }
-        Toast.makeText(this, "Đã lưu! Chụp ảnh để áp dụng ngay.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Đã lưu! Đang khởi động lại Camera...", Toast.LENGTH_SHORT).show()
+        restartCameraWithRoot()
+    }
+
+    private fun restartCameraWithRoot() {
+        Thread {
+            val cmd = "am force-stop com.android.camera && sleep 0.3 && " +
+                "(am start -n com.android.camera/.Camera || monkey -p com.android.camera -c android.intent.category.LAUNCHER 1)"
+            val exitCode = runCatching {
+                val proc = ProcessBuilder("su", "-c", cmd)
+                    .redirectErrorStream(true)
+                    .start()
+                proc.waitFor()
+            }.getOrDefault(-1)
+
+            if (exitCode != 0) {
+                runOnUiThread {
+                    val launchIntent = packageManager.getLaunchIntentForPackage("com.android.camera")
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        startActivity(launchIntent)
+                    } else {
+                        Toast.makeText(
+                            this,
+                            "Chưa force-stop được Camera (hãy kiểm tra quyền Root).",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun updateWatermarkPreview() {

@@ -92,7 +92,7 @@ data class SpoofConfig(
             .putString(KEY_COPYRIGHT_VAL, copyrightValue)
             .putInt(KEY_USER_COMMENT_MODE, userCommentMode.value)
             .putString(KEY_USER_COMMENT_VAL, userCommentValue)
-            .apply()
+            .commit()
     }
 
     companion object {

@@ -1,7 +1,6 @@
 package io.github.camexifspoofer.hook
 
 import android.content.SharedPreferences
-import android.os.Build
 import android.util.Log
 import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.model.SpoofConfig
@@ -30,17 +29,9 @@ class CamExifModule : XposedModule() {
         }
         if (!installed.compareAndSet(false, true)) return
 
-        val appInfo = param.applicationInfo
-        val apkPath = appInfo.sourceDir
-        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching {
-                val pmField = appInfo.javaClass.getField("longVersionCode")
-                pmField.getLong(appInfo)
-            }.getOrDefault(0L)
-        } else 0L
-
+        val apkPath = param.applicationInfo.sourceDir
         val cachePrefs = runCatching { getRemotePreferences(CACHE_PREF_NAME) }.getOrNull()
-        val targets = DexResolver.resolve(apkPath, versionCode, param.classLoader, cachePrefs)
+        val targets = DexResolver.resolve(apkPath, 0L, param.classLoader, cachePrefs)
 
         installExifHooks(targets)
         installWatermarkHooks(targets)
@@ -113,7 +104,88 @@ class CamExifModule : XposedModule() {
                 }
         }
 
-        // 2. Watermark optical params (MixTextView): E0(int focal, int iso, String mixId, String speed, float aperture)
+        // 2. WmModelView.o(String logo, String name, boolean isCN, boolean upper)
+        // Ensures initial template parse (which reads ro.product.marketname) also clears logo
+        targets.wmModelUpdateMethod?.let { m ->
+            hook(m)
+                .setPriority(XposedInterface.PRIORITY_DEFAULT)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val cfg = readConfig()
+                    if (!cfg.enabled) return@intercept chain.proceed()
+                    val cleanName = cfg.resolveWatermarkDeviceName()
+                    if (cleanName.isEmpty()) return@intercept chain.proceed()
+
+                    val newArgs = chain.args.toTypedArray()
+                    if (newArgs.size >= 2) {
+                        newArgs[0] = ""
+                        newArgs[1] = cleanName
+                    }
+                    chain.proceed(newArgs)
+                }
+        }
+
+        // 3. Hide the separate Xiaomi graphic logo (WmImageView with path="native_device_logo" or id="mi_logo")
+        // Skipping serialization removes it cleanly from layout with zero blank gap, keeping red Leica logo intact
+        targets.wmImgSerializeMethod?.let { m ->
+            val getPath = targets.wmImgGetPathMethod
+            val getDefPath = targets.wmImgGetDefaultPathMethod
+            val getId = targets.wmBaseGetIdMethod
+
+            hook(m)
+                .setPriority(XposedInterface.PRIORITY_DEFAULT)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val cfg = readConfig()
+                    if (cfg.enabled && cfg.resolveWatermarkDeviceName().isNotEmpty()) {
+                        val viewObj = chain.thisObject
+                        if (viewObj != null && isXiaomiLogoImageView(viewObj, getPath, getDefPath, getId)) {
+                            return@intercept null
+                        }
+                    }
+                    chain.proceed()
+                }
+        }
+
+        // 4. Force mi_logo icon switch off when spoofing is active
+        targets.wmEnableIconMethod?.let { m ->
+            hook(m)
+                .setPriority(XposedInterface.PRIORITY_DEFAULT)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val cfg = readConfig()
+                    if (cfg.enabled && cfg.resolveWatermarkDeviceName().isNotEmpty()) {
+                        val id = chain.args.getOrNull(0) as? String
+                        if (id == "mi_logo") {
+                            val newArgs = chain.args.toTypedArray()
+                            if (newArgs.size >= 3) {
+                                newArgs[2] = false
+                            }
+                            return@intercept chain.proceed(newArgs)
+                        }
+                    }
+                    chain.proceed()
+                }
+        }
+
+        // 5. Safety net on native renderer LDs/b;->f(Context, String): skip loading native_device_logo drawable
+        targets.wmNativeImgLoadMethod?.let { m ->
+            hook(m)
+                .setPriority(XposedInterface.PRIORITY_DEFAULT)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val cfg = readConfig()
+                    if (cfg.enabled && cfg.resolveWatermarkDeviceName().isNotEmpty()) {
+                        val elem = chain.thisObject
+                        if (elem != null && hasNativeDeviceLogoField(elem)) {
+                            return@intercept null
+                        }
+                    }
+                    chain.proceed()
+                }
+        }
+
+        // 6. Watermark optical params (MixTextView): E0(int focal, int iso, String mixId, String speed, float aperture)
         targets.wmSetMixExifMethod?.let { m ->
             hook(m)
                 .setPriority(XposedInterface.PRIORITY_DEFAULT)
@@ -136,7 +208,7 @@ class CamExifModule : XposedModule() {
                 }
         }
 
-        // 3. Watermark optical params (Standard Leica view): v0(int focal, String speed, float aperture, int iso)
+        // 7. Watermark optical params (Standard Leica view): v0(int focal, String speed, float aperture, int iso)
         targets.wmSetStdExifMethod?.let { m ->
             hook(m)
                 .setPriority(XposedInterface.PRIORITY_DEFAULT)
@@ -158,6 +230,45 @@ class CamExifModule : XposedModule() {
                     chain.proceed(newArgs)
                 }
         }
+    }
+
+    private fun isXiaomiLogoImageView(
+        viewObj: Any,
+        getPath: Method?,
+        getDefPath: Method?,
+        getId: Method?
+    ): Boolean {
+        val id = getId?.let { runCatching { it.invoke(viewObj) as? String }.getOrNull() }.orEmpty()
+        if (id.equals("mi_logo", ignoreCase = true)) return true
+
+        val path = getPath?.let { runCatching { it.invoke(viewObj) as? String }.getOrNull() }.orEmpty()
+        val defPath = getDefPath?.let { runCatching { it.invoke(viewObj) as? String }.getOrNull() }.orEmpty()
+        if (path == "native_device_logo" || defPath == "native_device_logo") return true
+
+        // Fallback: inspect string fields on WmImageView in case getter names changed
+        for (f in viewObj.javaClass.declaredFields) {
+            if (f.type == String::class.java) {
+                val v = runCatching {
+                    f.isAccessible = true
+                    f.get(viewObj) as? String
+                }.getOrNull()
+                if (v == "native_device_logo") return true
+            }
+        }
+        return false
+    }
+
+    private fun hasNativeDeviceLogoField(elem: Any): Boolean {
+        for (f in elem.javaClass.declaredFields) {
+            if (f.type == String::class.java) {
+                val v = runCatching {
+                    f.isAccessible = true
+                    f.get(elem) as? String
+                }.getOrNull()
+                if (v == "native_device_logo") return true
+            }
+        }
+        return false
     }
 
     private fun applyExifSpoof(
