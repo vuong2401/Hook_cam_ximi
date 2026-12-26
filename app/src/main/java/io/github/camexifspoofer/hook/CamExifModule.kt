@@ -341,14 +341,25 @@ class CamExifModule : XposedModule() {
 
                     when (value) {
                         is List<*> -> {
-                            val matching = value.filter { elem ->
-                                elem != null && isRemovableXiaomiLogoNode(elem, targets)
+                            val matching = value.filterNotNull().filter { elem ->
+                                isRemovableXiaomiLogoNode(elem, targets)
                             }
                             if (matching.isNotEmpty()) {
-                                matching.forEach(::clearCachedGraphics)
+                                matching.forEach { clearCachedGraphics(it) }
                                 var mutated = false
                                 if (value is MutableList<*>) {
-                                    mutated = runCatching { value.removeAll(matching.toSet()) }.getOrDefault(false)
+                                    mutated = runCatching {
+                                        val iter = value.iterator()
+                                        var anyRemoved = false
+                                        while (iter.hasNext()) {
+                                            val e = iter.next()
+                                            if (e != null && isRemovableXiaomiLogoNode(e, targets)) {
+                                                iter.remove()
+                                                anyRemoved = true
+                                            }
+                                        }
+                                        anyRemoved
+                                    }.getOrDefault(false)
                                 }
                                 if (!mutated) {
                                     val filtered = ArrayList(value.filter { elem ->
