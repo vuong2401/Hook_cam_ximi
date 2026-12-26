@@ -19,6 +19,7 @@ data class ResolvedTargets(
     val exifGetAttrMethod: Method?,         // Lvf/b;->f(String)String
     val wmCls: Class<*>?,                   // Lcom/xiaomi/cam/watermark/a;
     val wmModelCls: Class<*>?,              // Lvs/m;
+    val wmTextBaseCls: Class<*>?,           // Lvs/o;
     val wmImgCls: Class<*>?,                // Lvs/g;
     val wmBaseCls: Class<*>?,               // Lvs/a;
     val wmNativeCls: Class<*>?,             // LDs/b;
@@ -27,6 +28,7 @@ data class ResolvedTargets(
     val wmSetStdExifMethod: Method?,        // Lcom/xiaomi/cam/watermark/a;->v0(I, String, F, I)V
     val wmEnableIconMethod: Method?,        // Lcom/xiaomi/cam/watermark/a;->g(String, String, Z)V
     val wmModelUpdateMethod: Method?,       // Lvs/m;->o(String, String, Z, Z)V
+    val wmTextSerializeMethod: Method?,     // Lvs/o;->e(JSONArray, Lss/d, LGg/Y, Path)V
     val wmImgSerializeMethod: Method?,      // Lvs/g;->e(JSONArray, Lss/d, LGg/Y, Path)V
     val wmImgGetPathMethod: Method?,        // Lvs/g;->i()String
     val wmImgGetDefaultPathMethod: Method?, // Lvs/g;->j()String
@@ -48,7 +50,7 @@ data class ResolvedTargets(
 
 object DexResolver {
     private const val TAG = "CamExifDexResolver"
-    private const val KEY_CACHE_VER = "dex_cache_version_code_v3"
+    private const val KEY_CACHE_VER = "dex_cache_version_code_v4"
 
     private const val K_EXIF_CLS = "dex_exif_cls"
     private const val K_EXIF_SYNC = "dex_exif_sync"
@@ -63,10 +65,14 @@ object DexResolver {
     private const val K_WM_ICON = "dex_wm_icon"
     private const val K_WM_MODEL_CLS = "dex_wm_model_cls"
     private const val K_WM_MODEL_UPD = "dex_wm_model_upd"
+    private const val K_WM_TEXT_BASE_CLS = "dex_wm_text_base_cls"
+    private const val K_WM_TEXT_SER = "dex_wm_text_ser"
     private const val K_WM_IMG_CLS = "dex_wm_img_cls"
     private const val K_WM_IMG_SER = "dex_wm_img_ser"
     private const val K_WM_NATIVE_CLS = "dex_wm_native_cls"
     private const val K_WM_NATIVE_LOAD = "dex_wm_native_load"
+    private const val K_MIVI_HAL_VER = "dex_mivi_hal_ver_v1"
+    private const val K_MIVI_HAL_LIST = "dex_mivi_hal_methods"
 
     fun resolve(
         apkPath: String,
@@ -111,6 +117,7 @@ object DexResolver {
             exifGetAttrMethod = primary.exifGetAttrMethod ?: fallback.exifGetAttrMethod,
             wmCls = wmCls,
             wmModelCls = primary.wmModelCls ?: fallback.wmModelCls,
+            wmTextBaseCls = primary.wmTextBaseCls ?: fallback.wmTextBaseCls,
             wmImgCls = wmImgCls,
             wmBaseCls = primary.wmBaseCls ?: fallback.wmBaseCls,
             wmNativeCls = wmNativeCls,
@@ -119,6 +126,7 @@ object DexResolver {
             wmSetStdExifMethod = primary.wmSetStdExifMethod ?: fallback.wmSetStdExifMethod,
             wmEnableIconMethod = primary.wmEnableIconMethod ?: fallback.wmEnableIconMethod,
             wmModelUpdateMethod = primary.wmModelUpdateMethod ?: fallback.wmModelUpdateMethod,
+            wmTextSerializeMethod = primary.wmTextSerializeMethod ?: fallback.wmTextSerializeMethod,
             wmImgSerializeMethod = primary.wmImgSerializeMethod ?: fallback.wmImgSerializeMethod,
             wmImgGetPathMethod = primary.wmImgGetPathMethod ?: fallback.wmImgGetPathMethod,
             wmImgGetDefaultPathMethod = primary.wmImgGetDefaultPathMethod ?: fallback.wmImgGetDefaultPathMethod,
@@ -136,9 +144,12 @@ object DexResolver {
         val wmImgCls = runCatching { cl.loadClass("vs.g") }.getOrNull()
         val wmBaseCls = wmImgCls?.superclass?.takeIf { it != Any::class.java }
             ?: runCatching { cl.loadClass("vs.a") }.getOrNull()
+        val wmTextBaseCls = wmModelCls?.superclass?.takeIf { it != Any::class.java && it != wmBaseCls }
+            ?: runCatching { cl.loadClass("vs.o") }.getOrNull()
         val wmNativeCls = runCatching { cl.loadClass("Ds.b") }.getOrNull()
 
-        val wmImgSer = findWmImgSerializeMethod(wmImgCls, "e")
+        val wmTextSer = findWmSerializeMethod(wmTextBaseCls, "e")
+        val wmImgSer = findWmSerializeMethod(wmImgCls, "e")
 
         return ResolvedTargets(
             exifSyncMethod = exifCls?.findDeclared("Z"),
@@ -148,6 +159,7 @@ object DexResolver {
             exifGetAttrMethod = exifCls?.findDeclared("f", String::class.java),
             wmCls = wmCls,
             wmModelCls = wmModelCls,
+            wmTextBaseCls = wmTextBaseCls,
             wmImgCls = wmImgCls,
             wmBaseCls = wmBaseCls,
             wmNativeCls = wmNativeCls,
@@ -185,6 +197,7 @@ object DexResolver {
                 Boolean::class.javaPrimitiveType!!,
                 Boolean::class.javaPrimitiveType!!
             ),
+            wmTextSerializeMethod = wmTextSer,
             wmImgSerializeMethod = wmImgSer,
             wmImgGetPathMethod = wmImgCls?.findDeclared("i"),
             wmImgGetDefaultPathMethod = wmImgCls?.findDeclared("j"),
@@ -195,9 +208,9 @@ object DexResolver {
         )
     }
 
-    private fun findWmImgSerializeMethod(wmImgCls: Class<*>?, preferredName: String): Method? {
-        if (wmImgCls == null) return null
-        val methods = wmImgCls.declaredMethods
+    private fun findWmSerializeMethod(cls: Class<*>?, preferredName: String): Method? {
+        if (cls == null) return null
+        val methods = cls.declaredMethods
         return (methods.firstOrNull { m ->
             m.name == preferredName &&
                 m.returnType == Void.TYPE &&
@@ -375,6 +388,7 @@ object DexResolver {
 
                 val wmImgCls = wmImgSerData?.declaredClassName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
                 val wmBaseCls = wmImgCls?.superclass?.takeIf { it != Any::class.java }
+                val wmTextBaseCls = wmModelCls?.superclass?.takeIf { it != Any::class.java && it != wmBaseCls }
 
                 val wmNativeLoadData = bridge.findMethod {
                     matcher {
@@ -393,6 +407,7 @@ object DexResolver {
                 val wmMixMethod = wmMixData?.getMethodInstance(cl)?.apply { isAccessible = true }
                 val wmIconMethod = wmIconData?.getMethodInstance(cl)?.apply { isAccessible = true }
                 val wmModelUpdMethod = wmModelUpdData?.getMethodInstance(cl)?.apply { isAccessible = true }
+                val wmTextSerMethod = findWmSerializeMethod(wmTextBaseCls, "e")
                 val wmImgSerMethod = wmImgSerData?.getMethodInstance(cl)?.apply { isAccessible = true }
                 val wmNativeLoadMethod = wmNativeLoadData?.getMethodInstance(cl)?.apply { isAccessible = true }
 
@@ -417,6 +432,8 @@ object DexResolver {
                             .putString(K_WM_ICON, wmIconMethod?.name ?: "")
                             .putString(K_WM_MODEL_CLS, wmModelUpdData?.declaredClassName ?: "")
                             .putString(K_WM_MODEL_UPD, wmModelUpdMethod?.name ?: "")
+                            .putString(K_WM_TEXT_BASE_CLS, wmTextBaseCls?.name ?: "")
+                            .putString(K_WM_TEXT_SER, wmTextSerMethod?.name ?: "")
                             .putString(K_WM_IMG_CLS, wmImgSerData?.declaredClassName ?: "")
                             .putString(K_WM_IMG_SER, wmImgSerMethod?.name ?: "")
                             .putString(K_WM_NATIVE_CLS, wmNativeLoadData?.declaredClassName ?: "")
@@ -438,6 +455,7 @@ object DexResolver {
                     exifGetAttrMethod = getAttrMethod?.apply { isAccessible = true },
                     wmCls = wmCls,
                     wmModelCls = wmModelCls,
+                    wmTextBaseCls = wmTextBaseCls,
                     wmImgCls = wmImgCls,
                     wmBaseCls = wmBaseCls,
                     wmNativeCls = wmNativeCls,
@@ -446,6 +464,7 @@ object DexResolver {
                     wmSetStdExifMethod = wmStdMethod,
                     wmEnableIconMethod = wmIconMethod,
                     wmModelUpdateMethod = wmModelUpdMethod,
+                    wmTextSerializeMethod = wmTextSerMethod,
                     wmImgSerializeMethod = wmImgSerMethod,
                     wmImgGetPathMethod = wmImgGetPath,
                     wmImgGetDefaultPathMethod = wmImgGetDefaultPath,
@@ -459,8 +478,8 @@ object DexResolver {
             Log.e(TAG, "DexKit scan failed", t)
             ResolvedTargets(
                 null, null, null, null, null,
-                null, null, null, null, null,
-                null, null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, null, null,
                 null, null, null, null, null,
                 emptyList(), emptyList()
             )
@@ -478,12 +497,18 @@ object DexResolver {
             val wmImgCls = prefs.getString(K_WM_IMG_CLS, null)?.takeIf { it.isNotEmpty() }
                 ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
             val wmBaseCls = wmImgCls?.superclass?.takeIf { it != Any::class.java }
+            val wmTextBaseCls = prefs.getString(K_WM_TEXT_BASE_CLS, null)?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+                ?: wmModelCls?.superclass?.takeIf { it != Any::class.java && it != wmBaseCls }
             val wmNativeCls = prefs.getString(K_WM_NATIVE_CLS, null)?.takeIf { it.isNotEmpty() }
                 ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
 
+            val wmTextSerName = prefs.getString(K_WM_TEXT_SER, "").orEmpty()
+            val wmTextSer = findWmSerializeMethod(wmTextBaseCls, wmTextSerName.ifEmpty { "e" })
+
             val wmImgSerName = prefs.getString(K_WM_IMG_SER, "").orEmpty()
             val wmImgSer = if (wmImgSerName.isNotEmpty()) {
-                findWmImgSerializeMethod(wmImgCls, wmImgSerName)
+                findWmSerializeMethod(wmImgCls, wmImgSerName)
             } else null
 
             ResolvedTargets(
@@ -499,6 +524,7 @@ object DexResolver {
                     ?.let { exifCls.findDeclared(it, String::class.java) },
                 wmCls = wmCls,
                 wmModelCls = wmModelCls,
+                wmTextBaseCls = wmTextBaseCls,
                 wmImgCls = wmImgCls,
                 wmBaseCls = wmBaseCls,
                 wmNativeCls = wmNativeCls,
@@ -537,6 +563,7 @@ object DexResolver {
                             Boolean::class.javaPrimitiveType!!
                         )
                     },
+                wmTextSerializeMethod = wmTextSer,
                 wmImgSerializeMethod = wmImgSer,
                 wmImgGetPathMethod = wmImgCls?.findDeclared("i"),
                 wmImgGetDefaultPathMethod = wmImgCls?.findDeclared("j"),
@@ -549,6 +576,67 @@ object DexResolver {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    fun resolveMiviHalWatermarkMethods(
+        apkPath: String,
+        versionCode: Long,
+        cl: ClassLoader,
+        cachePrefs: SharedPreferences?
+    ): List<Method> {
+        if (cachePrefs != null && versionCode > 0L && cachePrefs.getLong(K_MIVI_HAL_VER, -1L) == versionCode) {
+            val raw = cachePrefs.getString(K_MIVI_HAL_LIST, "").orEmpty()
+            if (raw.isNotEmpty()) {
+                val cached = raw.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.contains("#") }
+                    .flatMap { entry ->
+                        val clsName = entry.substringBefore('#')
+                        val methodName = entry.substringAfter('#')
+                        val cls = runCatching { cl.loadClass(clsName) }.getOrNull()
+                        cls?.declaredMethods
+                            ?.filter { it.name == methodName }
+                            ?.onEach { it.isAccessible = true }
+                            ?.asSequence()
+                            ?: emptySequence()
+                    }
+                    .distinct()
+                    .toList()
+                if (cached.isNotEmpty()) {
+                    return cached
+                }
+            }
+        }
+
+        return runCatching {
+            System.loadLibrary("dexkit")
+            DexKitBridge.create(apkPath).use { bridge ->
+                val anchors = listOf("applyMIVIWatermark length: ", "applySettingsForMIVIWatermark: ")
+                val methods = linkedSetOf<Method>()
+                for (anchor in anchors) {
+                    val matches = bridge.findMethod {
+                        matcher {
+                            usingStrings(anchor)
+                        }
+                    }
+                    for (md in matches) {
+                        runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }
+                            .getOrNull()
+                            ?.let(methods::add)
+                    }
+                }
+                if (cachePrefs != null && versionCode > 0L && methods.isNotEmpty()) {
+                    val serialized = methods.joinToString("\n") { "${it.declaringClass.name}#${it.name}" }
+                    cachePrefs.edit()
+                        .putLong(K_MIVI_HAL_VER, versionCode)
+                        .putString(K_MIVI_HAL_LIST, serialized)
+                        .apply()
+                }
+                methods.toList()
+            }
+        }.onFailure {
+            Log.e(TAG, "resolveMiviHalWatermarkMethods failed", it)
+        }.getOrDefault(emptyList())
     }
 
     private fun Class<*>.findDeclared(name: String, vararg params: Class<*>): Method? {
