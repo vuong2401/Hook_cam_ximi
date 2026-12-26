@@ -38,6 +38,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -46,7 +49,7 @@ android {
 
 dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
-    implementation("io.github.libxposed:service:102.0.1")
+    implementation("io.github.libxposed:service:102.0.0")
     implementation("org.luckypray:dexkit:2.2.0")
 
     implementation("androidx.core:core-ktx:1.15.0")
