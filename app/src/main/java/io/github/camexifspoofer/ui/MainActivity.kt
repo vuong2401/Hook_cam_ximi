@@ -6,10 +6,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
@@ -612,19 +616,41 @@ class MainActivity : AppCompatActivity() {
         val presets = PresetRepository.allPresets(prefs)
         val categories = presets.map { it.category }.distinct()
 
+        val curModel = etModel.text?.toString().orEmpty().trim()
+        val curWm = etCustomWm.text?.toString().orEmpty().trim()
+        fun isCurrent(p: DevicePreset): Boolean =
+            p.model.equals(curModel, ignoreCase = true) && p.watermarkText.equals(curWm, ignoreCase = true)
+
+        val catRows = categories.map { cat ->
+            val list = presets.filter { it.category == cat }
+            PresetRow(
+                title = cat,
+                line1 = "${list.size} preset",
+                line2 = list.take(3).joinToString(" • ") { it.label } + if (list.size > 3) " …" else "",
+                selected = list.any(::isCurrent),
+                showChevron = true
+            )
+        }
+
         MaterialAlertDialogBuilder(this)
             .setTitle("Chọn nhóm thiết bị")
-            .setItems(categories.toTypedArray()) { _, catIdx ->
+            .setAdapter(PresetRowAdapter(catRows)) { _, catIdx ->
                 val cat = categories[catIdx]
                 val items = presets.filter { it.category == cat }
-                val labels = items.map { p ->
-                    val wm = if (p.watermarkText.isNotEmpty()) p.watermarkText else p.model
-                    "${p.label}\nEXIF: ${p.make} / ${p.model}  •  WTM: $wm"
-                }.toTypedArray()
+                val rows = items.map { p ->
+                    val wm = p.watermarkText.ifEmpty { p.model }
+                    PresetRow(
+                        title = p.label,
+                        line1 = "EXIF  ${p.make} · ${p.model}",
+                        line2 = "Watermark  $wm",
+                        selected = isCurrent(p),
+                        showChevron = false
+                    )
+                }
 
                 val builder = MaterialAlertDialogBuilder(this)
-                    .setTitle(cat)
-                    .setItems(labels) { _, idx ->
+                    .setTitle("$cat (${items.size})")
+                    .setAdapter(PresetRowAdapter(rows)) { _, idx ->
                         val chosen = items[idx]
                         etMake.setText(chosen.make)
                         etModel.setText(chosen.model)
@@ -639,6 +665,98 @@ class MainActivity : AppCompatActivity() {
                 builder.show()
             }
             .show()
+    }
+
+    private data class PresetRow(
+        val title: String,
+        val line1: String,
+        val line2: String,
+        val selected: Boolean,
+        val showChevron: Boolean
+    )
+
+    private inner class PresetRowAdapter(private val rows: List<PresetRow>) : BaseAdapter() {
+        override fun getCount(): Int = rows.size
+        override fun getItem(position: Int): Any = rows[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val row = rows[position]
+            val ctx = this@MainActivity
+            val primaryText = ContextCompat.getColor(ctx, R.color.md_theme_text_primary)
+            val secondaryText = ContextCompat.getColor(ctx, R.color.md_theme_text_secondary)
+            val accent = ContextCompat.getColor(ctx, R.color.md_theme_primary)
+
+            val outer = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            val content = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(24), dp(12), dp(20), dp(12))
+                val tv = TypedValue()
+                if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
+                    setBackgroundResource(tv.resourceId)
+                }
+            }
+            val texts = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            texts.addView(TextView(ctx).apply {
+                text = row.title
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(if (row.selected) accent else primaryText)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            texts.addView(TextView(ctx).apply {
+                text = row.line1
+                textSize = 12.5f
+                setTextColor(secondaryText)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(3), 0, 0)
+            })
+            if (row.line2.isNotEmpty()) {
+                texts.addView(TextView(ctx).apply {
+                    text = row.line2
+                    textSize = 12.5f
+                    setTextColor(secondaryText)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+            }
+            content.addView(texts)
+
+            val indicator = when {
+                row.selected -> "✓"
+                row.showChevron -> "›"
+                else -> ""
+            }
+            if (indicator.isNotEmpty()) {
+                content.addView(TextView(ctx).apply {
+                    text = indicator
+                    textSize = if (row.selected) 18f else 22f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(if (row.selected) accent else secondaryText)
+                    setPadding(dp(12), 0, 0, 0)
+                })
+            }
+            outer.addView(content)
+
+            if (position < rows.size - 1) {
+                outer.addView(View(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                        marginStart = dp(24)
+                        marginEnd = dp(20)
+                    }
+                    setBackgroundColor(ContextCompat.getColor(ctx, R.color.md_theme_card_stroke))
+                })
+            }
+            return outer
+        }
     }
 
     private fun showDeleteCustomPresetDialog(customs: List<DevicePreset>) {
