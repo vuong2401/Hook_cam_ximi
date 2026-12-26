@@ -2,11 +2,18 @@
 <resources>
     <color name="md_theme_primary">#C62828</color>
     <color name="md_theme_onPrimary">#FFFFFF</color>
+    <color name="md_theme_primaryContainer">#FDE8E8</color>
+    <color name="md_theme_onPrimaryContainer">#8E0000</color>
     <color name="md_theme_secondary">#37474F</color>
-    <color name="md_theme_surface">#F7F7F9</color>
+    <color name="md_theme_surface">#F3F4F6</color>
     <color name="md_theme_card">#FFFFFF</color>
-    <color name="status_active_bg">#E8F5E9</color>
-    <color name="status_active_fg">#1B5E20</color>
-    <color name="status_inactive_bg">#FFEBEE</color>
-    <color name="status_inactive_fg">#B71C1C</color>
+    <color name="md_theme_card_stroke">#E0E3E8</color>
+    <color name="md_theme_preview_bg">#ECEEF2</color>
+    <color name="md_theme_text_primary">#111318</color>
+    <color name="md_theme_text_secondary">#525866</color>
+    <color name="md_theme_outline">#9AA1B0</color>
+    <color name="status_active_bg">#E6F4EA</color>
+    <color name="status_active_fg">#137333</color>
+    <color name="status_inactive_bg">#FCE8E6</color>
+    <color name="status_inactive_fg">#B3261E</color>
 </resources>

@@ -8,6 +8,7 @@ import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -17,6 +18,10 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.NestedScrollView
+import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -33,6 +38,11 @@ import io.github.camexifspoofer.model.TagMode
 import io.github.libxposed.service.XposedService
 
 class MainActivity : AppCompatActivity() {
+
+    private lateinit var appBar: AppBarLayout
+    private lateinit var scrollContent: NestedScrollView
+    private lateinit var fabSave: ExtendedFloatingActionButton
+    private lateinit var btnThemeMode: MaterialButton
 
     private lateinit var cardStatus: MaterialCardView
     private lateinit var tvStatusTitle: TextView
@@ -95,12 +105,18 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         bindViews()
+        applyEdgeToEdgeInsets()
+        updateThemeButtonLabel()
         buildExtendedRows()
         setupListeners()
         loadConfigIntoUi()
         CamExifApp.addServiceListener(serviceListener)
 
-        showPreflightCheckDialog(autoDismissWhenAllOk = true)
+        if (savedInstanceState == null) {
+            showPreflightCheckDialog(autoDismissWhenAllOk = true)
+        } else {
+            runEnvironmentCheck()
+        }
     }
 
     override fun onDestroy() {
@@ -112,6 +128,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        appBar = findViewById(R.id.appBar)
+        scrollContent = findViewById(R.id.scrollContent)
+        fabSave = findViewById(R.id.fabSave)
+        btnThemeMode = findViewById(R.id.btnThemeMode)
         cardStatus = findViewById(R.id.cardStatus)
         tvStatusTitle = findViewById(R.id.tvStatusTitle)
         tvStatusSubtitle = findViewById(R.id.tvStatusSubtitle)
@@ -132,6 +152,61 @@ class MainActivity : AppCompatActivity() {
         layoutExtendedContainer = findViewById(R.id.layoutExtendedContainer)
     }
 
+    private fun applyEdgeToEdgeInsets() {
+        val baseScrollBottom = dp(96)
+        val baseFabMargin = dp(16)
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.rootCoordinator)) { _, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomInset = maxOf(sysBars.bottom, ime.bottom)
+
+            appBar.setPadding(0, sysBars.top, 0, 0)
+            scrollContent.setPadding(
+                scrollContent.paddingLeft,
+                scrollContent.paddingTop,
+                scrollContent.paddingRight,
+                baseScrollBottom + bottomInset
+            )
+            val lp = fabSave.layoutParams as? ViewGroup.MarginLayoutParams
+            if (lp != null) {
+                lp.bottomMargin = baseFabMargin + sysBars.bottom
+                fabSave.layoutParams = lp
+            }
+            insets
+        }
+    }
+
+    private fun getSavedThemeMode(): Int {
+        return getSharedPreferences(CamExifApp.UI_PREF_NAME, MODE_PRIVATE)
+            .getInt(CamExifApp.KEY_THEME_MODE, CamExifApp.THEME_SYSTEM)
+    }
+
+    private fun updateThemeButtonLabel() {
+        btnThemeMode.text = when (getSavedThemeMode()) {
+            CamExifApp.THEME_DARK -> "Tối"
+            CamExifApp.THEME_LIGHT -> "Sáng"
+            else -> "Hệ thống"
+        }
+    }
+
+    private fun showThemePicker() {
+        val labels = arrayOf("Theo hệ thống", "Chế độ tối (Dark)", "Chế độ sáng (Light)")
+        val current = getSavedThemeMode()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Chọn giao diện")
+            .setSingleChoiceItems(labels, current) { dlg, which ->
+                getSharedPreferences(CamExifApp.UI_PREF_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putInt(CamExifApp.KEY_THEME_MODE, which)
+                    .apply()
+                dlg.dismiss()
+                updateThemeButtonLabel()
+                CamExifApp.applyThemeMode(which)
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
     private fun buildExtendedRows() {
         val specs = listOf(
             "Software" to "Software (VD: iOS 20.0)",
@@ -142,11 +217,12 @@ class MainActivity : AppCompatActivity() {
             "UserComment" to "UserComment (Ghi chú)"
         )
         val modes = listOf("Giữ nguyên", "Tùy chỉnh", "Xóa tag")
+        val primaryText = ContextCompat.getColor(this, R.color.md_theme_text_primary)
 
         specs.forEach { (key, hint) ->
             val container = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, 8, 0, 8)
+                setPadding(0, dp(6), 0, dp(6))
             }
             val header = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -154,6 +230,8 @@ class MainActivity : AppCompatActivity() {
             val label = TextView(this).apply {
                 text = key
                 textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(primaryText)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             val spinner = Spinner(this).apply {
@@ -167,6 +245,7 @@ class MainActivity : AppCompatActivity() {
             }
             val et = TextInputEditText(this).apply {
                 isSingleLine = true
+                setTextColor(primaryText)
             }
             til.addView(et)
             container.addView(header)
@@ -178,6 +257,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
+        btnThemeMode.setOnClickListener {
+            showThemePicker()
+        }
+
         cardStatus.setOnClickListener {
             showPreflightCheckDialog(autoDismissWhenAllOk = false)
         }
@@ -215,7 +298,7 @@ class MainActivity : AppCompatActivity() {
             showSaveCustomPresetDialog()
         }
 
-        findViewById<ExtendedFloatingActionButton>(R.id.fabSave).setOnClickListener {
+        fabSave.setOnClickListener {
             saveConfigFromUi()
         }
     }
@@ -568,6 +651,7 @@ class MainActivity : AppCompatActivity() {
         val input = EditText(this).apply {
             hint = "Tên hiển thị Preset (VD: My Leica Q3)"
             setText(etModel.text?.toString().orEmpty())
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_theme_text_primary))
         }
         MaterialAlertDialogBuilder(this)
             .setTitle("Lưu cấu hình hiện tại làm Preset")

@@ -1,35 +1,68 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootCoordinator"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/md_theme_surface">
 
     <com.google.android.material.appbar.AppBarLayout
+        android:id="@+id/appBar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        android:background="@color/md_theme_card"
+        app:elevation="2dp">
 
-        <com.google.android.material.appbar.MaterialToolbar
-            android:id="@+id/toolbar"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
-            android:background="@color/md_theme_card"
-            app:title="@string/app_name"
-            app:titleTextColor="?attr/colorOnSurface" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingEnd="12dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/app_name"
+                android:textColor="@color/md_theme_text_primary"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnThemeMode"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Hệ thống"
+                android:textColor="@color/md_theme_onPrimaryContainer"
+                android:textSize="12sp"
+                app:backgroundTint="@color/md_theme_primaryContainer"
+                app:cornerRadius="20dp" />
+        </LinearLayout>
     </com.google.android.material.appbar.AppBarLayout>
 
     <androidx.core.widget.NestedScrollView
+        android:id="@+id/scrollContent"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clipToPadding="false"
-        android:padding="16dp"
+        android:paddingStart="16dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="96dp"
         app:layout_behavior="@string/appbar_scrolling_view_behavior">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingBottom="88dp">
+            android:orientation="vertical">
 
             <!-- Status Card -->
             <com.google.android.material.card.MaterialCardView
@@ -37,6 +70,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="12dp"
+                android:clickable="true"
+                android:focusable="true"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
                 app:strokeWidth="0dp">
@@ -72,7 +107,9 @@
                 android:layout_marginBottom="12dp"
                 app:cardBackgroundColor="@color/md_theme_card"
                 app:cardCornerRadius="16dp"
-                app:cardElevation="1dp">
+                app:cardElevation="0dp"
+                app:strokeColor="@color/md_theme_card_stroke"
+                app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -86,6 +123,7 @@
                         android:layout_height="wrap_content"
                         android:checked="true"
                         android:text="Bật giả lập EXIF &amp; Watermark"
+                        android:textColor="@color/md_theme_text_primary"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -102,14 +140,18 @@
                             android:layout_height="wrap_content"
                             android:layout_marginEnd="8dp"
                             android:layout_weight="1"
-                            android:text="Chọn Preset" />
+                            android:text="Chọn Preset"
+                            android:textColor="@color/md_theme_onPrimaryContainer"
+                            app:backgroundTint="@color/md_theme_primaryContainer" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnSavePreset"
                             style="@style/Widget.Material3.Button.OutlinedButton"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Lưu Preset" />
+                            android:text="Lưu Preset"
+                            android:textColor="@color/md_theme_primary"
+                            app:strokeColor="@color/md_theme_primary" />
                     </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -121,7 +163,9 @@
                 android:layout_marginBottom="12dp"
                 app:cardBackgroundColor="@color/md_theme_card"
                 app:cardCornerRadius="16dp"
-                app:cardElevation="1dp">
+                app:cardElevation="0dp"
+                app:strokeColor="@color/md_theme_card_stroke"
+                app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -133,6 +177,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Thiết bị (EXIF &amp; Watermark)"
+                        android:textColor="@color/md_theme_text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
@@ -140,54 +185,72 @@
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:hint="Make / Hãng (chỉ ghi EXIF, VD: Apple Inc.)">
+                        android:layout_marginTop="12dp"
+                        android:hint="Make / Hãng (chỉ ghi EXIF, VD: Apple Inc.)"
+                        app:boxStrokeColor="@color/md_theme_outline"
+                        app:hintTextColor="@color/md_theme_primary">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/etMake"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:singleLine="true" />
+                            android:singleLine="true"
+                            android:textColor="@color/md_theme_text_primary" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:hint="Model / Tên thiết bị (EXIF &amp; tự in Watermark)">
+                        android:layout_marginTop="10dp"
+                        android:hint="Model / Tên thiết bị (EXIF &amp; tự in Watermark)"
+                        app:boxStrokeColor="@color/md_theme_outline"
+                        app:hintTextColor="@color/md_theme_primary">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/etModel"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:singleLine="true" />
+                            android:singleLine="true"
+                            android:textColor="@color/md_theme_text_primary" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:hint="Chữ in Watermark riêng (để trống = tự lấy theo Model)">
+                        android:layout_marginTop="10dp"
+                        android:hint="Chữ in Watermark riêng (để trống = lấy theo Model)"
+                        app:boxStrokeColor="@color/md_theme_outline"
+                        app:hintTextColor="@color/md_theme_primary">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/etCustomWm"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:singleLine="true" />
+                            android:singleLine="true"
+                            android:textColor="@color/md_theme_text_primary" />
                     </com.google.android.material.textfield.TextInputLayout>
 
-                    <TextView
-                        android:id="@+id/tvWatermarkPreview"
+                    <com.google.android.material.card.MaterialCardView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:background="#F2F2F5"
-                        android:padding="10dp"
-                        android:text="Khung Watermark sẽ in: iPhone 18 Pro Max"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:layout_marginTop="12dp"
+                        app:cardBackgroundColor="@color/md_theme_preview_bg"
+                        app:cardCornerRadius="10dp"
+                        app:cardElevation="0dp"
+                        app:strokeWidth="0dp">
+
+                        <TextView
+                            android:id="@+id/tvWatermarkPreview"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:padding="12dp"
+                            android:text="Khung Watermark sẽ in: iPhone 18 Pro Max"
+                            android:textColor="@color/md_theme_text_primary"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+                    </com.google.android.material.card.MaterialCardView>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -198,7 +261,9 @@
                 android:layout_marginBottom="12dp"
                 app:cardBackgroundColor="@color/md_theme_card"
                 app:cardCornerRadius="16dp"
-                app:cardElevation="1dp">
+                app:cardElevation="0dp"
+                app:strokeColor="@color/md_theme_card_stroke"
+                app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -212,20 +277,23 @@
                         android:layout_height="wrap_content"
                         android:checked="false"
                         android:text="Tùy chỉnh thông số Camera (EXIF + Watermark)"
+                        android:textColor="@color/md_theme_text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
                         android:text="Tắt = giữ nguyên thông số thật của camera. Bật = sửa và in trực tiếp lên khung Watermark."
-                        android:textSize="12sp" />
+                        android:textColor="@color/md_theme_text_secondary"
+                        android:textSize="12.5sp" />
 
                     <LinearLayout
                         android:id="@+id/layoutOpticalFields"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="12dp"
                         android:orientation="vertical"
                         android:visibility="gone">
 
@@ -240,14 +308,17 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
-                                android:hint="Tiêu cự (mm, VD: 50)">
+                                android:hint="Tiêu cự (mm, VD: 50)"
+                                app:boxStrokeColor="@color/md_theme_outline"
+                                app:hintTextColor="@color/md_theme_primary">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etFocal35"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:inputType="number"
-                                    android:singleLine="true" />
+                                    android:singleLine="true"
+                                    android:textColor="@color/md_theme_text_primary" />
                             </com.google.android.material.textfield.TextInputLayout>
 
                             <com.google.android.material.textfield.TextInputLayout
@@ -256,14 +327,17 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="6dp"
                                 android:layout_weight="1"
-                                android:hint="Khẩu độ (VD: 1.4)">
+                                android:hint="Khẩu độ (VD: 1.4)"
+                                app:boxStrokeColor="@color/md_theme_outline"
+                                app:hintTextColor="@color/md_theme_primary">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etFNumber"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:inputType="numberDecimal"
-                                    android:singleLine="true" />
+                                    android:singleLine="true"
+                                    android:textColor="@color/md_theme_text_primary" />
                             </com.google.android.material.textfield.TextInputLayout>
                         </LinearLayout>
 
@@ -279,13 +353,16 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
-                                android:hint="Tốc màn trập (VD: 1/250)">
+                                android:hint="Tốc màn trập (VD: 1/250)"
+                                app:boxStrokeColor="@color/md_theme_outline"
+                                app:hintTextColor="@color/md_theme_primary">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExposure"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:singleLine="true" />
+                                    android:singleLine="true"
+                                    android:textColor="@color/md_theme_text_primary" />
                             </com.google.android.material.textfield.TextInputLayout>
 
                             <com.google.android.material.textfield.TextInputLayout
@@ -294,14 +371,17 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="6dp"
                                 android:layout_weight="1"
-                                android:hint="ISO (VD: 100)">
+                                android:hint="ISO (VD: 100)"
+                                app:boxStrokeColor="@color/md_theme_outline"
+                                app:hintTextColor="@color/md_theme_primary">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etIso"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:inputType="number"
-                                    android:singleLine="true" />
+                                    android:singleLine="true"
+                                    android:textColor="@color/md_theme_text_primary" />
                             </com.google.android.material.textfield.TextInputLayout>
                         </LinearLayout>
                     </LinearLayout>
@@ -315,7 +395,9 @@
                 android:layout_marginBottom="12dp"
                 app:cardBackgroundColor="@color/md_theme_card"
                 app:cardCornerRadius="16dp"
-                app:cardElevation="1dp">
+                app:cardElevation="0dp"
+                app:strokeColor="@color/md_theme_card_stroke"
+                app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -327,6 +409,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Leica &amp; Quyền riêng tư"
+                        android:textColor="@color/md_theme_text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
@@ -334,23 +417,29 @@
                         android:id="@+id/swStripXiaomi"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
+                        android:layout_marginTop="8dp"
                         android:checked="false"
-                        android:text="Xóa dấu vết Xiaomi (MakerNote, themeCustomize, XiaomiProduct)" />
+                        android:text="Xóa dấu vết Xiaomi (MakerNote, themeCustomize, XiaomiProduct)"
+                        android:textColor="@color/md_theme_text_primary"
+                        android:textSize="14sp" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
                         android:text="Mặc định TẮT để giữ full thông tin Leica &amp; sửa ảnh trong Gallery."
-                        android:textSize="12sp" />
+                        android:textColor="@color/md_theme_text_secondary"
+                        android:textSize="12.5sp" />
 
                     <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/swStripGps"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="10dp"
                         android:checked="false"
-                        android:text="Xóa tọa độ GPS khỏi ảnh" />
+                        android:text="Xóa tọa độ GPS khỏi ảnh"
+                        android:textColor="@color/md_theme_text_primary"
+                        android:textSize="14sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -360,7 +449,9 @@
                 android:layout_height="wrap_content"
                 app:cardBackgroundColor="@color/md_theme_card"
                 app:cardCornerRadius="16dp"
-                app:cardElevation="1dp">
+                app:cardElevation="0dp"
+                app:strokeColor="@color/md_theme_card_stroke"
+                app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -374,7 +465,8 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:gravity="start|center_vertical"
-                        android:text="▼ Tag EXIF mở rộng (Software, Lens, Artist, Copyright...)" />
+                        android:text="▼ Tag EXIF mở rộng (Software, Lens, Artist, Copyright...)"
+                        android:textColor="@color/md_theme_primary" />
 
                     <LinearLayout
                         android:id="@+id/layoutExtendedContainer"
@@ -394,6 +486,8 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_margin="16dp"
-        android:text="Lưu &amp; Áp dụng ngay" />
+        android:text="Lưu &amp; Áp dụng ngay"
+        android:textColor="@color/md_theme_onPrimary"
+        app:backgroundTint="@color/md_theme_primary" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>
