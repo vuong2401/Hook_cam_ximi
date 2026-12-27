@@ -1,10 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:id="@+id/rootCoordinator"
+    android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/md_theme_surface">
+
+    <!-- Backdrop Content Layer (captured by LiquidGlassNavBar for API 31+ backdrop blur) -->
+    <FrameLayout
+        android:id="@+id/backdropContentRoot"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/md_theme_surface">
+
+        <!-- Full-screen Custom Background Image -->
+        <ImageView
+            android:id="@+id/ivCustomBg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
+        <!-- Contrast Dim / Light Scrim Overlay -->
+        <View
+            android:id="@+id/viewBgScrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <androidx.coordinatorlayout.widget.CoordinatorLayout
+            android:id="@+id/rootCoordinator"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@android:color/transparent">
 
     <!-- Top App Bar -->
     <com.google.android.material.appbar.AppBarLayout
@@ -1059,6 +1088,326 @@
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
+                <!-- 1B. Liquid Glass Customization Card -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardSettingsLiquidGlass"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/md_theme_card"
+                    app:cardCornerRadius="20dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/md_theme_card_stroke"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:id="@+id/tvSettingsLiquidGlassTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/settings_liquid_glass_title"
+                            android:textColor="@color/md_theme_text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/swLiquidGlass"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:checked="true"
+                            android:text="@string/settings_liquid_glass_switch"
+                            android:textColor="@color/md_theme_text_primary"
+                            android:textSize="14.5sp" />
+
+                        <TextView
+                            android:id="@+id/tvLiquidGlassSubtitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:layout_marginBottom="10dp"
+                            android:text="@string/settings_liquid_glass_subtitle"
+                            android:textColor="@color/md_theme_text_secondary"
+                            android:textSize="12.5sp" />
+
+                        <View
+                            android:id="@+id/divSetGlass1"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/md_theme_card_stroke" />
+
+                        <LinearLayout
+                            android:id="@+id/layoutGlassSliders"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvGlassOpacityLabel"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="@string/settings_glass_opacity_label"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="14sp" />
+
+                                <TextView
+                                    android:id="@+id/tvGlassOpacityValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="55%"
+                                    android:textColor="@color/md_theme_primary"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <com.google.android.material.slider.Slider
+                                android:id="@+id/sliderGlassOpacity"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:stepSize="1"
+                                android:value="55"
+                                android:valueFrom="10"
+                                android:valueTo="95"
+                                app:labelBehavior="gone"
+                                app:tickVisible="false" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvGlassBlurLabel"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="@string/settings_glass_blur_label"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="14sp" />
+
+                                <TextView
+                                    android:id="@+id/tvGlassBlurValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="18dp"
+                                    android:textColor="@color/md_theme_primary"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <com.google.android.material.slider.Slider
+                                android:id="@+id/sliderGlassBlur"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:stepSize="1"
+                                android:value="18"
+                                android:valueFrom="0"
+                                android:valueTo="30"
+                                app:labelBehavior="gone"
+                                app:tickVisible="false" />
+
+                            <TextView
+                                android:id="@+id/tvGlassBlurUnsupported"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/settings_blur_unsupported_hint"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12sp"
+                                android:visibility="gone" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- 1C. Custom Background Image Card -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardSettingsCustomBg"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/md_theme_card"
+                    app:cardCornerRadius="20dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/md_theme_card_stroke"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:id="@+id/tvSettingsCustomBgTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/settings_custom_bg_title"
+                            android:textColor="@color/md_theme_text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvCustomBgSubtitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/settings_custom_bg_subtitle"
+                            android:textColor="@color/md_theme_text_secondary"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/tvCustomBgStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="@string/settings_custom_bg_status_none"
+                            android:textColor="@color/md_theme_primary"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:layout_marginBottom="12dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPickCustomBg"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:text="@string/settings_btn_pick_bg"
+                                android:textColor="@color/md_theme_onPrimaryContainer"
+                                app:backgroundTint="@color/md_theme_primaryContainer" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnRemoveCustomBg"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:enabled="false"
+                                android:text="@string/settings_btn_remove_bg"
+                                android:textColor="@color/md_theme_primary"
+                                app:strokeColor="@color/md_theme_primary" />
+                        </LinearLayout>
+
+                        <View
+                            android:id="@+id/divSetBg1"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/md_theme_card_stroke" />
+
+                        <LinearLayout
+                            android:id="@+id/layoutCustomBgSliders"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvBgBlurLabel"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="@string/settings_bg_blur_label"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="14sp" />
+
+                                <TextView
+                                    android:id="@+id/tvBgBlurValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="6dp"
+                                    android:textColor="@color/md_theme_primary"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <com.google.android.material.slider.Slider
+                                android:id="@+id/sliderBgBlur"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:stepSize="1"
+                                android:value="6"
+                                android:valueFrom="0"
+                                android:valueTo="25"
+                                app:labelBehavior="gone"
+                                app:tickVisible="false" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvBgDimLabel"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="@string/settings_bg_dim_label"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="14sp" />
+
+                                <TextView
+                                    android:id="@+id/tvBgDimValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="45%"
+                                    android:textColor="@color/md_theme_primary"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <com.google.android.material.slider.Slider
+                                android:id="@+id/sliderBgDim"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:stepSize="1"
+                                android:value="45"
+                                android:valueFrom="0"
+                                android:valueTo="85"
+                                app:labelBehavior="gone"
+                                app:tickVisible="false" />
+
+                            <TextView
+                                android:id="@+id/tvBgBlurUnsupported"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/settings_blur_unsupported_hint"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12sp"
+                                android:visibility="gone" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
                 <!-- 2. Material 3 Color Engine Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardSettingsColorEngine"
@@ -1245,6 +1594,8 @@
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
     </FrameLayout>
+        </androidx.coordinatorlayout.widget.CoordinatorLayout>
+    </FrameLayout>
 
     <!-- Save FAB (Visible on Tab 2 & Tab 3) -->
     <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
@@ -1261,175 +1612,14 @@
         app:icon="@drawable/ic_save"
         app:iconTint="@color/md_theme_onPrimary" />
 
-    <!-- Toggleable Floating Pill / Standard Docked Bottom Navigation Bar -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/navBarContainer"
+    <!-- Interactive Draggable Liquid Glass / Docked Bottom Navigation Bar -->
+    <io.github.camexifspoofer.ui.LiquidGlassNavBar
+        android:id="@+id/liquidGlassNavBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
-        android:layout_marginBottom="12dp"
-        app:cardBackgroundColor="@color/md_theme_surface_high"
-        app:cardCornerRadius="999dp"
-        app:cardElevation="8dp"
-        app:strokeColor="@color/md_theme_card_stroke"
-        app:strokeWidth="1dp">
+        android:layout_marginBottom="12dp" />
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <View
-                android:id="@+id/navTopDivider"
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="@color/md_theme_card_stroke"
-                android:visibility="gone" />
-
-            <LinearLayout
-                android:id="@+id/navInnerRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:baselineAligned="false"
-                android:orientation="horizontal"
-                android:padding="6dp"
-                android:weightSum="4">
-
-                <!-- Tab 1: Home -->
-                <LinearLayout
-                    android:id="@+id/navItemHome"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:paddingStart="4dp"
-                    android:paddingTop="8dp"
-                    android:paddingEnd="4dp"
-                    android:paddingBottom="8dp">
-
-                    <ImageView
-                        android:id="@+id/navIconHome"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:contentDescription="@string/nav_home"
-                        android:src="@drawable/ic_nav_home" />
-
-                    <TextView
-                        android:id="@+id/navLabelHome"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="@string/nav_home"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <!-- Tab 2: Spoof -->
-                <LinearLayout
-                    android:id="@+id/navItemSpoof"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:paddingStart="4dp"
-                    android:paddingTop="8dp"
-                    android:paddingEnd="4dp"
-                    android:paddingBottom="8dp">
-
-                    <ImageView
-                        android:id="@+id/navIconSpoof"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:contentDescription="@string/nav_spoof"
-                        android:src="@drawable/ic_nav_spoof" />
-
-                    <TextView
-                        android:id="@+id/navLabelSpoof"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="@string/nav_spoof"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <!-- Tab 3: Privacy -->
-                <LinearLayout
-                    android:id="@+id/navItemPrivacy"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:paddingStart="4dp"
-                    android:paddingTop="8dp"
-                    android:paddingEnd="4dp"
-                    android:paddingBottom="8dp">
-
-                    <ImageView
-                        android:id="@+id/navIconPrivacy"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:contentDescription="@string/nav_privacy"
-                        android:src="@drawable/ic_nav_privacy" />
-
-                    <TextView
-                        android:id="@+id/navLabelPrivacy"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="@string/nav_privacy"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <!-- Tab 4: Settings -->
-                <LinearLayout
-                    android:id="@+id/navItemSettings"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:paddingStart="4dp"
-                    android:paddingTop="8dp"
-                    android:paddingEnd="4dp"
-                    android:paddingBottom="8dp">
-
-                    <ImageView
-                        android:id="@+id/navIconSettings"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:contentDescription="@string/nav_settings"
-                        android:src="@drawable/ic_nav_settings" />
-
-                    <TextView
-                        android:id="@+id/navLabelSettings"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="@string/nav_settings"
-                        android:textSize="11sp" />
-                </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
-
-</androidx.coordinatorlayout.widget.CoordinatorLayout>
+</FrameLayout>

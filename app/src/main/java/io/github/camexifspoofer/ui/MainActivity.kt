@@ -2,9 +2,16 @@ package io.github.camexifspoofer.ui
 
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.ExifInterface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -26,14 +33,15 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.widget.ImageViewCompat
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.button.MaterialButton
@@ -41,6 +49,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.slider.Slider
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import io.github.camexifspoofer.BuildConfig
@@ -53,6 +62,9 @@ import io.github.camexifspoofer.model.PresetRepository
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.camexifspoofer.model.TagMode
 import io.github.libxposed.service.XposedService
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.max
 
 class MainActivity : AppCompatActivity() {
 
@@ -62,20 +74,29 @@ class MainActivity : AppCompatActivity() {
         private const val TAB_SPOOF = 1
         private const val TAB_PRIVACY = 2
         private const val TAB_SETTINGS = 3
+        private const val CUSTOM_BG_MAX_EDGE_PX = 2160
+        private const val CUSTOM_BG_JPEG_QUALITY = 90
     }
 
-    // Top chrome & tabs
+    // Top chrome, background layers & tabs
+    private lateinit var rootContainer: View
+    private lateinit var backdropContentRoot: View
+    private lateinit var ivCustomBg: ImageView
+    private lateinit var viewBgScrim: View
     private lateinit var rootCoordinator: View
     private lateinit var appBar: AppBarLayout
     private lateinit var tvAppBarTitle: TextView
     private lateinit var tvAppBarBadge: TextView
     private lateinit var fabSave: ExtendedFloatingActionButton
-    private lateinit var navBarContainer: MaterialCardView
-    private lateinit var navTopDivider: View
-    private lateinit var navInnerRow: LinearLayout
+    private lateinit var liquidGlassNavBar: LiquidGlassNavBar
 
     private lateinit var tabPages: List<NestedScrollView>
-    private lateinit var navItems: List<NavTabView>
+    private val tabTitleRes = intArrayOf(
+        R.string.nav_home,
+        R.string.nav_spoof,
+        R.string.nav_privacy,
+        R.string.nav_settings
+    )
 
     // Tab 1: Home
     private lateinit var cardMaster: MaterialCardView
@@ -150,6 +171,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swFloatingNav: MaterialSwitch
     private lateinit var tvFloatingNavSubtitle: TextView
 
+    private lateinit var cardSettingsLiquidGlass: MaterialCardView
+    private lateinit var swLiquidGlass: MaterialSwitch
+    private lateinit var tvLiquidGlassSubtitle: TextView
+    private lateinit var layoutGlassSliders: LinearLayout
+    private lateinit var tvGlassOpacityValue: TextView
+    private lateinit var sliderGlassOpacity: Slider
+    private lateinit var tvGlassBlurValue: TextView
+    private lateinit var sliderGlassBlur: Slider
+    private lateinit var tvGlassBlurUnsupported: TextView
+
+    private lateinit var cardSettingsCustomBg: MaterialCardView
+    private lateinit var tvCustomBgSubtitle: TextView
+    private lateinit var tvCustomBgStatus: TextView
+    private lateinit var btnPickCustomBg: MaterialButton
+    private lateinit var btnRemoveCustomBg: MaterialButton
+    private lateinit var layoutCustomBgSliders: LinearLayout
+    private lateinit var tvBgBlurValue: TextView
+    private lateinit var sliderBgBlur: Slider
+    private lateinit var tvBgDimValue: TextView
+    private lateinit var sliderBgDim: Slider
+    private lateinit var tvBgBlurUnsupported: TextView
+
     private lateinit var cardSettingsColorEngine: MaterialCardView
     private lateinit var swDynamicColor: MaterialSwitch
     private lateinit var tvDynamicColorSubtitle: TextView
@@ -169,6 +212,7 @@ class MainActivity : AppCompatActivity() {
     private var isBindingUi: Boolean = false
     private var loadedFromRemoteOnce: Boolean = false
     private var pendingExportLogText: String? = null
+    private var customBgBitmap: Bitmap? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -186,14 +230,6 @@ class MainActivity : AppCompatActivity() {
     private var tvDlgRootDesc: TextView? = null
     private var cardDlgRoot: MaterialCardView? = null
     private var preflightAutoDismissed = false
-
-    private data class NavTabView(
-        val index: Int,
-        val container: LinearLayout,
-        val icon: ImageView,
-        val label: TextView,
-        val titleRes: Int
-    )
 
     private data class ExtendedRow(
         val key: String,
@@ -219,6 +255,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val pickVisualMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            importCustomBackgroundFromUri(uri)
+        }
+    }
+
+    private val pickImageFallbackLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            importCustomBackgroundFromUri(uri)
+        }
+    }
+
     private val serviceListener: (XposedService?) -> Unit = { svc ->
         runOnUiThread {
             updateServiceStatus(svc)
@@ -239,6 +291,7 @@ class MainActivity : AppCompatActivity() {
         currentTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, TAB_HOME) ?: TAB_HOME
 
         bindViews()
+        setupLiquidGlassNavBar()
         buildExtendedRows()
         populateDeviceInfoCard()
         bindSettingsValues()
@@ -247,6 +300,7 @@ class MainActivity : AppCompatActivity() {
         applyThemePalette(palette)
         selectTab(currentTab, animate = false)
         applyBottomBarStyle()
+        loadCustomBackgroundIfEnabled()
 
         if (savedInstanceState == null) {
             loadConfigIntoUi()
@@ -315,26 +369,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        rootContainer = findViewById(R.id.rootContainer)
+        backdropContentRoot = findViewById(R.id.backdropContentRoot)
+        ivCustomBg = findViewById(R.id.ivCustomBg)
+        viewBgScrim = findViewById(R.id.viewBgScrim)
         rootCoordinator = findViewById(R.id.rootCoordinator)
         appBar = findViewById(R.id.appBar)
         tvAppBarTitle = findViewById(R.id.tvAppBarTitle)
         tvAppBarBadge = findViewById(R.id.tvAppBarBadge)
         fabSave = findViewById(R.id.fabSave)
-        navBarContainer = findViewById(R.id.navBarContainer)
-        navTopDivider = findViewById(R.id.navTopDivider)
-        navInnerRow = findViewById(R.id.navInnerRow)
+        liquidGlassNavBar = findViewById(R.id.liquidGlassNavBar)
 
         tabPages = listOf(
             findViewById(R.id.tabHome),
             findViewById(R.id.tabSpoof),
             findViewById(R.id.tabPrivacy),
             findViewById(R.id.tabSettings)
-        )
-        navItems = listOf(
-            NavTabView(TAB_HOME, findViewById(R.id.navItemHome), findViewById(R.id.navIconHome), findViewById(R.id.navLabelHome), R.string.nav_home),
-            NavTabView(TAB_SPOOF, findViewById(R.id.navItemSpoof), findViewById(R.id.navIconSpoof), findViewById(R.id.navLabelSpoof), R.string.nav_spoof),
-            NavTabView(TAB_PRIVACY, findViewById(R.id.navItemPrivacy), findViewById(R.id.navIconPrivacy), findViewById(R.id.navLabelPrivacy), R.string.nav_privacy),
-            NavTabView(TAB_SETTINGS, findViewById(R.id.navItemSettings), findViewById(R.id.navIconSettings), findViewById(R.id.navLabelSettings), R.string.nav_settings)
         )
 
         // Tab 1: Home
@@ -409,6 +459,28 @@ class MainActivity : AppCompatActivity() {
         swFloatingNav = findViewById(R.id.swFloatingNav)
         tvFloatingNavSubtitle = findViewById(R.id.tvFloatingNavSubtitle)
 
+        cardSettingsLiquidGlass = findViewById(R.id.cardSettingsLiquidGlass)
+        swLiquidGlass = findViewById(R.id.swLiquidGlass)
+        tvLiquidGlassSubtitle = findViewById(R.id.tvLiquidGlassSubtitle)
+        layoutGlassSliders = findViewById(R.id.layoutGlassSliders)
+        tvGlassOpacityValue = findViewById(R.id.tvGlassOpacityValue)
+        sliderGlassOpacity = findViewById(R.id.sliderGlassOpacity)
+        tvGlassBlurValue = findViewById(R.id.tvGlassBlurValue)
+        sliderGlassBlur = findViewById(R.id.sliderGlassBlur)
+        tvGlassBlurUnsupported = findViewById(R.id.tvGlassBlurUnsupported)
+
+        cardSettingsCustomBg = findViewById(R.id.cardSettingsCustomBg)
+        tvCustomBgSubtitle = findViewById(R.id.tvCustomBgSubtitle)
+        tvCustomBgStatus = findViewById(R.id.tvCustomBgStatus)
+        btnPickCustomBg = findViewById(R.id.btnPickCustomBg)
+        btnRemoveCustomBg = findViewById(R.id.btnRemoveCustomBg)
+        layoutCustomBgSliders = findViewById(R.id.layoutCustomBgSliders)
+        tvBgBlurValue = findViewById(R.id.tvBgBlurValue)
+        sliderBgBlur = findViewById(R.id.sliderBgBlur)
+        tvBgDimValue = findViewById(R.id.tvBgDimValue)
+        sliderBgDim = findViewById(R.id.sliderBgDim)
+        tvBgBlurUnsupported = findViewById(R.id.tvBgBlurUnsupported)
+
         cardSettingsColorEngine = findViewById(R.id.cardSettingsColorEngine)
         swDynamicColor = findViewById(R.id.swDynamicColor)
         tvDynamicColorSubtitle = findViewById(R.id.tvDynamicColorSubtitle)
@@ -434,8 +506,24 @@ class MainActivity : AppCompatActivity() {
         tvInfoModule.text = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     }
 
+    private fun setupLiquidGlassNavBar() {
+        liquidGlassNavBar.setTabs(
+            listOf(
+                LiquidGlassNavBar.TabSpec(TAB_HOME, R.drawable.ic_nav_home, R.string.nav_home),
+                LiquidGlassNavBar.TabSpec(TAB_SPOOF, R.drawable.ic_nav_spoof, R.string.nav_spoof),
+                LiquidGlassNavBar.TabSpec(TAB_PRIVACY, R.drawable.ic_nav_privacy, R.string.nav_privacy),
+                LiquidGlassNavBar.TabSpec(TAB_SETTINGS, R.drawable.ic_nav_settings, R.string.nav_settings)
+            )
+        ) { tabIdx ->
+            if (currentTab != tabIdx) {
+                selectTab(tabIdx, animate = true)
+            }
+        }
+        liquidGlassNavBar.setBlurSourceView(backdropContentRoot)
+    }
+
     private fun applyEdgeToEdgeInsets() {
-        ViewCompat.setOnApplyWindowInsetsListener(rootCoordinator) { _, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
             val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             lastSysBarBottom = sysBars.bottom
@@ -447,50 +535,68 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun isFloatingNavEnabled(): Boolean {
-        return CamExifApp.getUiPrefs(this).getBoolean(CamExifApp.KEY_FLOATING_NAV, true)
-    }
+    private fun isFloatingNavEnabled(): Boolean =
+        CamExifApp.getUiPrefs(this).getBoolean(CamExifApp.KEY_FLOATING_NAV, true)
+
+    private fun isLiquidGlassEnabled(): Boolean =
+        CamExifApp.getUiPrefs(this).getBoolean(CamExifApp.KEY_LIQUID_GLASS_ENABLED, true)
+
+    private fun getGlassOpacity(): Int =
+        CamExifApp.getUiPrefs(this).getInt(CamExifApp.KEY_GLASS_OPACITY, CamExifApp.DEFAULT_GLASS_OPACITY)
+            .coerceIn(10, 95)
+
+    private fun getGlassBlurDp(): Int =
+        CamExifApp.getUiPrefs(this).getInt(CamExifApp.KEY_GLASS_BLUR_DP, CamExifApp.DEFAULT_GLASS_BLUR_DP)
+            .coerceIn(0, 30)
+
+    private fun isCustomBgEnabled(): Boolean =
+        CamExifApp.getUiPrefs(this).getBoolean(CamExifApp.KEY_CUSTOM_BG_ENABLED, false)
+
+    private fun getBgBlurDp(): Int =
+        CamExifApp.getUiPrefs(this).getInt(CamExifApp.KEY_BG_BLUR_DP, CamExifApp.DEFAULT_BG_BLUR_DP)
+            .coerceIn(0, 25)
+
+    private fun getBgDimAlpha(): Int =
+        CamExifApp.getUiPrefs(this).getInt(CamExifApp.KEY_BG_DIM_ALPHA, CamExifApp.DEFAULT_BG_DIM_ALPHA)
+            .coerceIn(0, 85)
+
+    private fun customBgFile(): File = File(filesDir, CamExifApp.CUSTOM_BG_FILE_NAME)
+
+    private fun hasActiveCustomBackground(): Boolean = isCustomBgEnabled() && customBgBitmap != null
 
     private fun applyBottomBarStyle() {
         val floating = isFloatingNavEnabled()
-        val navLp = navBarContainer.layoutParams as? ViewGroup.MarginLayoutParams
+        val navLp = liquidGlassNavBar.layoutParams as? ViewGroup.MarginLayoutParams
         val imeOpen = lastImeBottom > lastSysBarBottom
 
-        if (floating) {
-            navBarContainer.radius = dp(999).toFloat()
-            navBarContainer.cardElevation = dp(8).toFloat()
-            navBarContainer.strokeWidth = dp(1)
-            navBarContainer.strokeColor = palette.outlineVariant
-            navBarContainer.setCardBackgroundColor(palette.surfaceContainerHigh)
-            navTopDivider.visibility = View.GONE
-            navInnerRow.setPadding(dp(6), dp(6), dp(6), dp(6))
-            if (navLp != null) {
+        if (navLp != null) {
+            if (floating) {
                 navLp.marginStart = dp(16)
                 navLp.marginEnd = dp(16)
                 navLp.bottomMargin = dp(12) + lastSysBarBottom
-                navBarContainer.layoutParams = navLp
-            }
-        } else {
-            navBarContainer.radius = 0f
-            navBarContainer.cardElevation = 0f
-            navBarContainer.strokeWidth = 0
-            navBarContainer.setCardBackgroundColor(palette.surfaceContainer)
-            navTopDivider.visibility = View.VISIBLE
-            navTopDivider.setBackgroundColor(palette.outlineVariant)
-            navInnerRow.setPadding(dp(8), dp(8), dp(8), dp(8) + lastSysBarBottom)
-            if (navLp != null) {
+            } else {
                 navLp.marginStart = 0
                 navLp.marginEnd = 0
                 navLp.bottomMargin = 0
-                navBarContainer.layoutParams = navLp
             }
+            liquidGlassNavBar.layoutParams = navLp
         }
 
-        // Hide bottom bar while soft keyboard is raised so editing inputs is unobstructed
-        navBarContainer.visibility = if (imeOpen) View.GONE else View.VISIBLE
+        liquidGlassNavBar.applyStyle(
+            themePalette = palette,
+            floating = floating,
+            liquidGlass = isLiquidGlassEnabled(),
+            opacityPercent = getGlassOpacity(),
+            blurDp = getGlassBlurDp(),
+            dockedBottomInset = lastSysBarBottom
+        )
 
-        navBarContainer.post {
+        // Hide bottom bar while soft keyboard is raised so editing inputs is unobstructed
+        liquidGlassNavBar.visibility = if (imeOpen) View.GONE else View.VISIBLE
+
+        liquidGlassNavBar.post {
             updateFabAndScrollOffsets()
+            liquidGlassNavBar.refreshBackdropBlur()
         }
         updateFabAndScrollOffsets()
     }
@@ -498,7 +604,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateFabAndScrollOffsets() {
         val floating = isFloatingNavEnabled()
         val imeOpen = lastImeBottom > lastSysBarBottom
-        val measuredBarHeight = navBarContainer.height.takeIf { it > 0 }
+        val measuredBarHeight = liquidGlassNavBar.height.takeIf { it > 0 }
             ?: if (floating) dp(68) else dp(68) + lastSysBarBottom
 
         val barTopOccupancy = if (imeOpen) {
@@ -552,38 +658,100 @@ class MainActivity : AppCompatActivity() {
 
         // Show Save FAB only on Tab 2 (Spoof) and Tab 3 (Privacy)
         val showFab = currentTab == TAB_SPOOF || currentTab == TAB_PRIVACY
-        if (showFab) {
-            fabSave.visibility = View.VISIBLE
-        } else {
-            fabSave.visibility = View.GONE
-        }
+        fabSave.visibility = if (showFab) View.VISIBLE else View.GONE
 
-        tvAppBarBadge.text = getString(navItems[currentTab].titleRes)
-        updateNavItemsVisuals()
+        tvAppBarBadge.text = getString(tabTitleRes[currentTab])
+        liquidGlassNavBar.setSelectedTab(currentTab, animate)
+        liquidGlassNavBar.refreshBackdropBlur()
         if (currentTab == TAB_HOME) {
             updateHomeSummary()
         }
     }
 
-    private fun updateNavItemsVisuals() {
-        navItems.forEach { item ->
-            val active = item.index == currentTab
-            if (active) {
-                item.container.background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(999).toFloat()
-                    setColor(palette.secondaryContainer)
-                }
-                ImageViewCompat.setImageTintList(item.icon, ColorStateList.valueOf(palette.onSecondaryContainer))
-                item.label.setTextColor(palette.onSecondaryContainer)
-                item.label.setTypeface(null, Typeface.BOLD)
+    private fun applySurfaceAndCardAppearance() {
+        val p = palette
+        val customBgActive = hasActiveCustomBackground()
+        val liquidGlass = isLiquidGlassEnabled()
+        val glassOpacity = getGlassOpacity()
+
+        rootContainer.setBackgroundColor(p.surface)
+        backdropContentRoot.setBackgroundColor(p.surface)
+
+        if (customBgActive) {
+            ivCustomBg.visibility = View.VISIBLE
+            viewBgScrim.visibility = View.VISIBLE
+            appBar.setBackgroundColor(Color.TRANSPARENT)
+            applyCustomBgVisualEffects()
+        } else {
+            ivCustomBg.visibility = View.GONE
+            viewBgScrim.visibility = View.GONE
+            appBar.setBackgroundColor(p.surface)
+        }
+
+        val surfaceCards = listOf(
+            cardMaster, cardStatus, cardDeviceInfo,
+            cardDeviceSpoof, cardOptical,
+            cardExtendedExif, cardPrivacyGallery,
+            cardSettingsAppearance, cardSettingsLiquidGlass, cardSettingsCustomBg,
+            cardSettingsColorEngine, cardSettingsDiagnostics
+        )
+
+        if (customBgActive && liquidGlass) {
+            // Map glass opacity (10..95) smoothly to translucent card fill while preserving contrast
+            val cardAlphaPct = (24f + (glassOpacity - 10f) * 70f / 85f).coerceIn(24f, 94f)
+            val cardAlpha = (cardAlphaPct / 100f * 255f).toInt().coerceIn(56, 242)
+            val subCardAlpha = (cardAlpha * 0.92f).toInt().coerceIn(52, 238)
+            val cardBg = ColorUtils.setAlphaComponent(p.surfaceContainer, cardAlpha)
+            val specularOutline = if (p.isDark) {
+                Color.argb(68, 255, 255, 255)
             } else {
-                item.container.background = null
-                ImageViewCompat.setImageTintList(item.icon, ColorStateList.valueOf(palette.onSurfaceVariant))
-                item.label.setTextColor(palette.onSurfaceVariant)
-                item.label.setTypeface(null, Typeface.NORMAL)
+                Color.argb(156, 255, 255, 255)
+            }
+            surfaceCards.forEach { card ->
+                card.setCardBackgroundColor(cardBg)
+                card.strokeColor = specularOutline
+            }
+            cardHomeSummary.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.secondaryContainer, subCardAlpha))
+            cardWmPreview.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
+            cardFocalCalcMode.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
+            cardFocalCalcMode.strokeColor = specularOutline
+        } else {
+            surfaceCards.forEach { card ->
+                card.setCardBackgroundColor(p.surfaceContainer)
+                card.strokeColor = p.outlineVariant
+            }
+            cardHomeSummary.setCardBackgroundColor(p.secondaryContainer)
+            cardWmPreview.setCardBackgroundColor(p.surfaceContainerHigh)
+            cardFocalCalcMode.setCardBackgroundColor(p.surfaceContainerHigh)
+            cardFocalCalcMode.strokeColor = p.outlineVariant
+        }
+
+        liquidGlassNavBar.applyStyle(
+            themePalette = p,
+            floating = isFloatingNavEnabled(),
+            liquidGlass = liquidGlass,
+            opacityPercent = glassOpacity,
+            blurDp = getGlassBlurDp(),
+            dockedBottomInset = lastSysBarBottom
+        )
+    }
+
+    private fun applyCustomBgVisualEffects() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val blurDp = getBgBlurDp()
+            if (blurDp > 0) {
+                val radiusPx = (blurDp * resources.displayMetrics.density).coerceAtLeast(1f)
+                ivCustomBg.setRenderEffect(
+                    RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+                )
+            } else {
+                ivCustomBg.setRenderEffect(null)
             }
         }
+        val dimPercent = getBgDimAlpha()
+        val dimAlpha = ((dimPercent / 100f) * 255f).toInt().coerceIn(0, 225)
+        val scrimBase = if (palette.isDark) Color.BLACK else palette.surface
+        viewBgScrim.setBackgroundColor(ColorUtils.setAlphaComponent(scrimBase, dimAlpha))
     }
 
     private fun applyThemePalette(p: ThemePalette) {
@@ -593,35 +761,17 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightNavigationBars = !p.isDark
         }
 
-        rootCoordinator.setBackgroundColor(p.surface)
-        appBar.setBackgroundColor(p.surface)
         tvAppBarTitle.setTextColor(p.onSurface)
         tvAppBarBadge.setTextColor(p.onSecondaryContainer)
         tvAppBarBadge.background = pillDrawable(p.secondaryContainer, dp(999))
 
-        val surfaceCards = listOf(
-            cardMaster, cardStatus, cardDeviceInfo,
-            cardDeviceSpoof, cardOptical,
-            cardExtendedExif, cardPrivacyGallery,
-            cardSettingsAppearance, cardSettingsColorEngine, cardSettingsDiagnostics
-        )
-        surfaceCards.forEach { card ->
-            card.setCardBackgroundColor(p.surfaceContainer)
-            card.strokeColor = p.outlineVariant
-        }
-
-        cardHomeSummary.setCardBackgroundColor(p.secondaryContainer)
         tvHomeSummaryLine1.setTextColor(p.onSecondaryContainer)
         listOf(tvHomeSummaryLine2, tvHomeSummaryLine3).forEach {
             it.setTextColor(p.onSecondaryContainer)
             it.alpha = 0.85f
         }
 
-        cardWmPreview.setCardBackgroundColor(p.surfaceContainerHigh)
         tvWatermarkPreview.setTextColor(p.onSurface)
-
-        cardFocalCalcMode.setCardBackgroundColor(p.surfaceContainerHigh)
-        cardFocalCalcMode.strokeColor = p.outlineVariant
         tvFocalCalcModeLabel.setTextColor(p.onSurfaceVariant)
         tvFocalCalcModeValue.setTextColor(p.primary)
         tvFocalPreview.setTextColor(p.onSurfaceVariant)
@@ -635,6 +785,12 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvSettingsAppearanceTitle),
             findViewById<TextView>(R.id.tvSettingLanguageLabel),
             findViewById<TextView>(R.id.tvSettingThemeLabel),
+            findViewById<TextView>(R.id.tvSettingsLiquidGlassTitle),
+            findViewById<TextView>(R.id.tvGlassOpacityLabel),
+            findViewById<TextView>(R.id.tvGlassBlurLabel),
+            findViewById<TextView>(R.id.tvSettingsCustomBgTitle),
+            findViewById<TextView>(R.id.tvBgBlurLabel),
+            findViewById<TextView>(R.id.tvBgDimLabel),
             findViewById<TextView>(R.id.tvSettingsColorTitle),
             findViewById<TextView>(R.id.tvSettingColorSpecLabel),
             findViewById<TextView>(R.id.tvSettingPaletteStyleLabel),
@@ -651,7 +807,9 @@ class MainActivity : AppCompatActivity() {
             tvOpticalSubtitle,
             findViewById<TextView>(R.id.tvExtendedSubtitle),
             tvStripGpsSubtitle, tvStripXiaomiSubtitle,
-            tvFloatingNavSubtitle, tvDynamicColorSubtitle,
+            tvFloatingNavSubtitle, tvLiquidGlassSubtitle,
+            tvGlassBlurUnsupported, tvCustomBgSubtitle, tvBgBlurUnsupported,
+            tvDynamicColorSubtitle,
             findViewById<TextView>(R.id.tvDiagnosticsSubtitle)
         )
         secondaryTexts.forEach { it.setTextColor(p.onSurfaceVariant) }
@@ -659,19 +817,30 @@ class MainActivity : AppCompatActivity() {
         val accentTexts = listOf(
             tvInfoModule,
             tvSettingLanguageValue, tvSettingThemeValue,
+            tvGlassOpacityValue, tvGlassBlurValue,
+            tvCustomBgStatus, tvBgBlurValue, tvBgDimValue,
             tvSettingColorSpecValue, tvSettingPaletteStyleValue
         )
         accentTexts.forEach { it.setTextColor(p.primary) }
 
         val dividers = listOf(
             R.id.divStatusRow, R.id.divInfo1, R.id.divInfo2, R.id.divInfo3,
-            R.id.divPrivacyRow, R.id.divSetApp1, R.id.divSetApp2, R.id.divSetColor1, R.id.divSetColor2
+            R.id.divPrivacyRow, R.id.divSetApp1, R.id.divSetApp2,
+            R.id.divSetGlass1, R.id.divSetBg1,
+            R.id.divSetColor1, R.id.divSetColor2
         )
         dividers.forEach { id -> findViewById<View>(id)?.setBackgroundColor(p.outlineVariant) }
 
         // Switches
-        val switches = listOf(swEnabled, swCustomOptical, swStripGps, swStripXiaomi, swFloatingNav, swDynamicColor)
+        val switches = listOf(
+            swEnabled, swCustomOptical, swStripGps, swStripXiaomi,
+            swFloatingNav, swLiquidGlass, swDynamicColor
+        )
         switches.forEach { sw -> styleSwitch(sw, p) }
+
+        // Sliders
+        val sliders = listOf(sliderGlassOpacity, sliderGlassBlur, sliderBgBlur, sliderBgDim)
+        sliders.forEach { sl -> styleSlider(sl, p) }
 
         // TextInputLayouts
         val inputs = listOf(
@@ -694,6 +863,8 @@ class MainActivity : AppCompatActivity() {
         // Buttons & FAB
         styleTonalButton(btnChoosePreset, p)
         styleOutlinedButton(btnSavePreset, p)
+        styleTonalButton(btnPickCustomBg, p)
+        styleOutlinedButton(btnRemoveCustomBg, p)
         styleTonalButton(btnCaptureLogs, p)
         styleOutlinedButton(btnClearDexCache, p)
 
@@ -701,8 +872,16 @@ class MainActivity : AppCompatActivity() {
         fabSave.setTextColor(p.onPrimary)
         fabSave.iconTint = ColorStateList.valueOf(p.onPrimary)
 
-        updateNavItemsVisuals()
+        applySurfaceAndCardAppearance()
         updateServiceStatus(CamExifApp.xposedService)
+    }
+
+    private fun styleSlider(slider: Slider, p: ThemePalette) {
+        slider.isTickVisible = false
+        slider.thumbTintList = ColorStateList.valueOf(p.primary)
+        slider.trackActiveTintList = ColorStateList.valueOf(p.primary)
+        slider.trackInactiveTintList = ColorStateList.valueOf(p.surfaceContainerHighest)
+        slider.haloTintList = ColorStateList.valueOf(ColorUtils.setAlphaComponent(p.primary, 48))
     }
 
     private fun styleSwitch(sw: MaterialSwitch, p: ThemePalette) {
@@ -858,6 +1037,26 @@ class MainActivity : AppCompatActivity() {
         // Floating Bottom Bar
         swFloatingNav.isChecked = uiPrefs.getBoolean(CamExifApp.KEY_FLOATING_NAV, true)
 
+        // Liquid Glass
+        val liquidGlassOn = uiPrefs.getBoolean(CamExifApp.KEY_LIQUID_GLASS_ENABLED, true)
+        val glassOpacity = getGlassOpacity()
+        val glassBlurDp = getGlassBlurDp()
+        swLiquidGlass.isChecked = liquidGlassOn
+        sliderGlassOpacity.value = glassOpacity.toFloat()
+        tvGlassOpacityValue.text = "${glassOpacity}%"
+        sliderGlassBlur.value = glassBlurDp.toFloat()
+        tvGlassBlurValue.text = "${glassBlurDp}dp"
+        updateLiquidGlassControlsEnabled(liquidGlassOn)
+
+        // Custom Background
+        val bgBlurDp = getBgBlurDp()
+        val bgDimAlpha = getBgDimAlpha()
+        sliderBgBlur.value = bgBlurDp.toFloat()
+        tvBgBlurValue.text = "${bgBlurDp}dp"
+        sliderBgDim.value = bgDimAlpha.toFloat()
+        tvBgDimValue.text = "${bgDimAlpha}%"
+        updateCustomBgControlsState(isCustomBgEnabled() && customBgFile().exists())
+
         // Dynamic Color
         val supportsDynamic = ThemeColorEngine.supportsDynamicColor()
         swDynamicColor.isEnabled = supportsDynamic
@@ -886,15 +1085,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        // Bottom Nav tabs
-        navItems.forEach { item ->
-            item.container.setOnClickListener {
-                if (currentTab != item.index) {
-                    selectTab(item.index, animate = true)
-                }
-            }
-        }
-
         // Tab 1: Home
         swEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (isBindingUi) return@setOnCheckedChangeListener
@@ -976,6 +1166,71 @@ class MainActivity : AppCompatActivity() {
             applyBottomBarStyle()
         }
 
+        // Liquid Glass live controls
+        swLiquidGlass.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingUi) return@setOnCheckedChangeListener
+            CamExifApp.getUiPrefs(this).edit()
+                .putBoolean(CamExifApp.KEY_LIQUID_GLASS_ENABLED, isChecked)
+                .apply()
+            updateLiquidGlassControlsEnabled(isChecked)
+            applySurfaceAndCardAppearance()
+        }
+
+        sliderGlassOpacity.addOnChangeListener { _, value, fromUser ->
+            val pct = value.toInt().coerceIn(10, 95)
+            tvGlassOpacityValue.text = "${pct}%"
+            if (!fromUser || isBindingUi) return@addOnChangeListener
+            CamExifApp.getUiPrefs(this).edit()
+                .putInt(CamExifApp.KEY_GLASS_OPACITY, pct)
+                .apply()
+            applySurfaceAndCardAppearance()
+        }
+
+        sliderGlassBlur.addOnChangeListener { _, value, fromUser ->
+            val blurDp = value.toInt().coerceIn(0, 30)
+            tvGlassBlurValue.text = "${blurDp}dp"
+            if (!fromUser || isBindingUi) return@addOnChangeListener
+            CamExifApp.getUiPrefs(this).edit()
+                .putInt(CamExifApp.KEY_GLASS_BLUR_DP, blurDp)
+                .apply()
+            applyBottomBarStyle()
+        }
+
+        // Custom Background Image controls
+        btnPickCustomBg.setOnClickListener {
+            launchCustomBackgroundPicker()
+        }
+
+        btnRemoveCustomBg.setOnClickListener {
+            removeCustomBackground()
+        }
+
+        sliderBgBlur.addOnChangeListener { _, value, fromUser ->
+            val blurDp = value.toInt().coerceIn(0, 25)
+            tvBgBlurValue.text = "${blurDp}dp"
+            if (!fromUser || isBindingUi) return@addOnChangeListener
+            CamExifApp.getUiPrefs(this).edit()
+                .putInt(CamExifApp.KEY_BG_BLUR_DP, blurDp)
+                .apply()
+            if (hasActiveCustomBackground()) {
+                applyCustomBgVisualEffects()
+                liquidGlassNavBar.refreshBackdropBlur()
+            }
+        }
+
+        sliderBgDim.addOnChangeListener { _, value, fromUser ->
+            val dimPct = value.toInt().coerceIn(0, 85)
+            tvBgDimValue.text = "${dimPct}%"
+            if (!fromUser || isBindingUi) return@addOnChangeListener
+            CamExifApp.getUiPrefs(this).edit()
+                .putInt(CamExifApp.KEY_BG_DIM_ALPHA, dimPct)
+                .apply()
+            if (hasActiveCustomBackground()) {
+                applyCustomBgVisualEffects()
+                liquidGlassNavBar.refreshBackdropBlur()
+            }
+        }
+
         swDynamicColor.setOnCheckedChangeListener { _, isChecked ->
             if (isBindingUi) return@setOnCheckedChangeListener
             CamExifApp.getUiPrefs(this).edit()
@@ -999,6 +1254,198 @@ class MainActivity : AppCompatActivity() {
         btnClearDexCache.setOnClickListener {
             showClearDexCacheDialog()
         }
+    }
+
+    // ==================== Liquid Glass & Custom Background Helpers ====================
+
+    private fun updateLiquidGlassControlsEnabled(enabled: Boolean) {
+        val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        layoutGlassSliders.alpha = if (enabled) 1f else 0.45f
+        sliderGlassOpacity.isEnabled = enabled
+        sliderGlassBlur.isEnabled = enabled && supportsBlur
+        tvGlassBlurUnsupported.visibility = if (supportsBlur) View.GONE else View.VISIBLE
+    }
+
+    private fun updateCustomBgControlsState(active: Boolean) {
+        val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        tvCustomBgStatus.text = getString(
+            if (active) R.string.settings_custom_bg_status_active
+            else R.string.settings_custom_bg_status_none
+        )
+        btnRemoveCustomBg.isEnabled = active
+        btnRemoveCustomBg.alpha = if (active) 1f else 0.45f
+        layoutCustomBgSliders.alpha = if (active) 1f else 0.45f
+        sliderBgBlur.isEnabled = active && supportsBlur
+        sliderBgDim.isEnabled = active
+        tvBgBlurUnsupported.visibility = if (supportsBlur) View.GONE else View.VISIBLE
+    }
+
+    private fun launchCustomBackgroundPicker() {
+        val launched = runCatching {
+            pickVisualMediaLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }.isSuccess
+        if (!launched) {
+            runCatching { pickImageFallbackLauncher.launch("image/*") }
+        }
+    }
+
+    private fun loadCustomBackgroundIfEnabled() {
+        if (!isCustomBgEnabled()) return
+        val file = customBgFile()
+        if (!file.exists()) {
+            CamExifApp.getUiPrefs(this).edit()
+                .putBoolean(CamExifApp.KEY_CUSTOM_BG_ENABLED, false)
+                .apply()
+            updateCustomBgControlsState(false)
+            return
+        }
+
+        Thread {
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (bmp != null) {
+                    customBgBitmap = bmp
+                    ivCustomBg.setImageBitmap(bmp)
+                    updateCustomBgControlsState(true)
+                    applySurfaceAndCardAppearance()
+                    liquidGlassNavBar.refreshBackdropBlur()
+                } else {
+                    CamExifApp.getUiPrefs(this).edit()
+                        .putBoolean(CamExifApp.KEY_CUSTOM_BG_ENABLED, false)
+                        .apply()
+                    updateCustomBgControlsState(false)
+                    applySurfaceAndCardAppearance()
+                }
+            }
+        }.start()
+    }
+
+    private fun importCustomBackgroundFromUri(uri: Uri) {
+        Thread {
+            val processed = runCatching { decodeAndSaveCustomBackground(uri) }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (processed != null) {
+                    CamExifApp.getUiPrefs(this).edit()
+                        .putBoolean(CamExifApp.KEY_CUSTOM_BG_ENABLED, true)
+                        .apply()
+                    customBgBitmap = processed
+                    ivCustomBg.setImageBitmap(processed)
+                    updateCustomBgControlsState(true)
+                    applySurfaceAndCardAppearance()
+                    liquidGlassNavBar.refreshBackdropBlur()
+                    Toast.makeText(this, R.string.toast_custom_bg_applied, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, R.string.toast_custom_bg_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun decodeAndSaveCustomBackground(uri: Uri): Bitmap? {
+        // 1. Read EXIF orientation so portrait photos never rotate sideways
+        val orientation = contentResolver.openInputStream(uri)?.use { stream ->
+            runCatching {
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
+
+        // 2. Measure image dimensions
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        val origW = boundsOpts.outWidth
+        val origH = boundsOpts.outHeight
+        if (origW <= 0 || origH <= 0) return null
+
+        var sampleSize = 1
+        val longestOrig = max(origW, origH)
+        while (longestOrig / (sampleSize * 2) >= CUSTOM_BG_MAX_EDGE_PX) {
+            sampleSize *= 2
+        }
+
+        // 3. Decode downsampled ARGB_8888 bitmap (software-safe for backdrop blur canvas capture)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: return null
+
+        // 4. Apply EXIF orientation + cap longest edge at 2160px
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postScale(-1f, 1f)
+                matrix.postRotate(270f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postScale(-1f, 1f)
+                matrix.postRotate(90f)
+            }
+        }
+
+        val longestDecoded = max(decoded.width, decoded.height)
+        if (longestDecoded > CUSTOM_BG_MAX_EDGE_PX) {
+            val scale = CUSTOM_BG_MAX_EDGE_PX.toFloat() / longestDecoded.toFloat()
+            matrix.postScale(scale, scale)
+        }
+
+        val finalBmp = if (!matrix.isIdentity) {
+            val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            if (transformed !== decoded) decoded.recycle()
+            transformed
+        } else {
+            decoded
+        }
+
+        // 5. Persist atomically to filesDir/custom_bg.jpg (JPEG quality 90)
+        val targetFile = customBgFile()
+        val tmpFile = File(filesDir, "custom_bg.tmp")
+        FileOutputStream(tmpFile).use { fos ->
+            if (!finalBmp.compress(Bitmap.CompressFormat.JPEG, CUSTOM_BG_JPEG_QUALITY, fos)) {
+                return null
+            }
+            fos.flush()
+        }
+        if (targetFile.exists()) targetFile.delete()
+        if (!tmpFile.renameTo(targetFile)) {
+            tmpFile.copyTo(targetFile, overwrite = true)
+            tmpFile.delete()
+        }
+        return finalBmp
+    }
+
+    private fun removeCustomBackground() {
+        runCatching { customBgFile().delete() }
+        runCatching { File(filesDir, "custom_bg.tmp").delete() }
+        CamExifApp.getUiPrefs(this).edit()
+            .putBoolean(CamExifApp.KEY_CUSTOM_BG_ENABLED, false)
+            .apply()
+        customBgBitmap = null
+        ivCustomBg.setImageDrawable(null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ivCustomBg.setRenderEffect(null)
+        }
+        updateCustomBgControlsState(false)
+        applySurfaceAndCardAppearance()
+        Toast.makeText(this, R.string.toast_custom_bg_removed, Toast.LENGTH_SHORT).show()
     }
 
     // ==================== Settings Pickers & Diagnostics ====================

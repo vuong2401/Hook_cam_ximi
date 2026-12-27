@@ -26,6 +26,20 @@ class CamExifApp : Application() {
         const val KEY_PALETTE_STYLE = "palette_style"
         const val KEY_LANGUAGE = "app_language"
 
+        // Liquid Glass & Custom Background preferences
+        const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
+        const val KEY_GLASS_OPACITY = "glass_opacity"
+        const val KEY_GLASS_BLUR_DP = "glass_blur_dp"
+        const val KEY_CUSTOM_BG_ENABLED = "custom_bg_enabled"
+        const val KEY_BG_BLUR_DP = "bg_blur_dp"
+        const val KEY_BG_DIM_ALPHA = "bg_dim_alpha"
+
+        const val CUSTOM_BG_FILE_NAME = "custom_bg.jpg"
+        const val DEFAULT_GLASS_OPACITY = 55
+        const val DEFAULT_GLASS_BLUR_DP = 18
+        const val DEFAULT_BG_BLUR_DP = 6
+        const val DEFAULT_BG_DIM_ALPHA = 45
+
         const val THEME_SYSTEM = 0
         const val THEME_DARK = 1
         const val THEME_LIGHT = 2

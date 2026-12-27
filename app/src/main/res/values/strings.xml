@@ -128,7 +128,28 @@
     <string name="settings_theme_dark">Tối (Dark)</string>
     <string name="settings_theme_light">Sáng (Light)</string>
     <string name="settings_floating_nav_title">Thanh điều hướng nổi kiểu Apple</string>
-    <string name="settings_floating_nav_subtitle">Bật = thanh viên thuốc nổi bo tròn. Tắt = thanh điều hướng gắn đáy tiêu chuẩn.</string>
+    <string name="settings_floating_nav_subtitle">Bật = thanh viên thuốc nổi kéo lướt mượt. Tắt = thanh điều hướng gắn đáy tiêu chuẩn.</string>
+
+    <!-- Liquid Glass Customization -->
+    <string name="settings_liquid_glass_title">Hiệu ứng Kính lỏng (Liquid Glass)</string>
+    <string name="settings_liquid_glass_switch">Bật hiệu ứng Kính lỏng</string>
+    <string name="settings_liquid_glass_subtitle">Tạo bề mặt kính mờ bán trong suốt, viền phản sáng và hiệu ứng kéo lướt cho thanh điều hướng nổi (cùng thẻ mờ khi dùng ảnh nền).</string>
+    <string name="settings_glass_opacity_label">Độ đậm nhạt kính</string>
+    <string name="settings_glass_blur_label">Độ mờ nền kính</string>
+    <string name="settings_blur_unsupported_hint">Hiệu ứng làm mờ nền theo thời gian thực yêu cầu Android 12 trở lên.</string>
+
+    <!-- Custom Background Image -->
+    <string name="settings_custom_bg_title">Ảnh nền tùy chỉnh</string>
+    <string name="settings_custom_bg_subtitle">Đặt ảnh yêu thích làm nền toàn màn hình phía sau giao diện, kết hợp kính mờ để vẫn rõ nét.</string>
+    <string name="settings_custom_bg_status_active">Đang áp dụng ảnh nền tùy chỉnh</string>
+    <string name="settings_custom_bg_status_none">Chưa chọn ảnh nền (đang dùng nền chủ đề mặc định)</string>
+    <string name="settings_btn_pick_bg">Chọn ảnh nền</string>
+    <string name="settings_btn_remove_bg">Xóa ảnh nền</string>
+    <string name="settings_bg_blur_label">Độ mờ ảnh nền</string>
+    <string name="settings_bg_dim_label">Độ tối lớp phủ</string>
+    <string name="toast_custom_bg_applied">Đã áp dụng ảnh nền tùy chỉnh</string>
+    <string name="toast_custom_bg_removed">Đã xóa ảnh nền tùy chỉnh</string>
+    <string name="toast_custom_bg_failed">Không thể đọc hoặc xử lý ảnh đã chọn</string>
 
     <string name="settings_color_engine_title">Bộ máy màu Material 3</string>
     <string name="settings_dynamic_color_title">Màu sắc động theo hệ thống</string>

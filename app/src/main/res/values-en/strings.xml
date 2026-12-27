@@ -128,7 +128,28 @@
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_floating_nav_title">Apple-style Floating Bottom Bar</string>
-    <string name="settings_floating_nav_subtitle">ON = centered capsule floating bar. OFF = standard full-width docked navigation bar.</string>
+    <string name="settings_floating_nav_subtitle">ON = interactive draggable capsule bar. OFF = standard full-width docked navigation bar.</string>
+
+    <!-- Liquid Glass Customization -->
+    <string name="settings_liquid_glass_title">Liquid Glass Effect</string>
+    <string name="settings_liquid_glass_switch">Enable Liquid Glass</string>
+    <string name="settings_liquid_glass_subtitle">Adds translucent glass tint, specular rim, and backdrop blur to the floating bar (plus frosted cards with custom backgrounds).</string>
+    <string name="settings_glass_opacity_label">Glass Opacity</string>
+    <string name="settings_glass_blur_label">Backdrop Blur Radius</string>
+    <string name="settings_blur_unsupported_hint">Real-time backdrop blur requires Android 12 or higher.</string>
+
+    <!-- Custom Background Image -->
+    <string name="settings_custom_bg_title">Custom Background</string>
+    <string name="settings_custom_bg_subtitle">Use a custom photo full-screen behind the UI with blur and contrast scrim controls.</string>
+    <string name="settings_custom_bg_status_active">Custom background is active</string>
+    <string name="settings_custom_bg_status_none">No custom background (using solid theme surface)</string>
+    <string name="settings_btn_pick_bg">Pick Background</string>
+    <string name="settings_btn_remove_bg">Remove</string>
+    <string name="settings_bg_blur_label">Background Blur</string>
+    <string name="settings_bg_dim_label">Dim Overlay</string>
+    <string name="toast_custom_bg_applied">Custom background applied</string>
+    <string name="toast_custom_bg_removed">Custom background removed</string>
+    <string name="toast_custom_bg_failed">Unable to load or process the selected image</string>
 
     <string name="settings_color_engine_title">Material 3 Color Engine</string>
     <string name="settings_dynamic_color_title">System Dynamic Color</string>
