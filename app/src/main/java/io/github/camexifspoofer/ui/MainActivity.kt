@@ -98,14 +98,23 @@ class MainActivity : AppCompatActivity() {
         R.string.nav_settings
     )
 
-    // Tab 1: Home
-    private lateinit var cardMaster: MaterialCardView
-    private lateinit var swEnabled: MaterialSwitch
-    private lateinit var tvMasterSubtitle: TextView
+    // Tab 1: Home (Status Display Only)
+    private lateinit var cardHomeStatus: MaterialCardView
+    private lateinit var tvHomeStatusTitle: TextView
+    private lateinit var tvHomeMasterBadge: TextView
+    private lateinit var tvHomeStatusSubtitle: TextView
     private lateinit var cardHomeSummary: MaterialCardView
     private lateinit var tvHomeSummaryLine1: TextView
-    private lateinit var tvHomeSummaryLine2: TextView
-    private lateinit var tvHomeSummaryLine3: TextView
+
+    private lateinit var cardHomeOptical: MaterialCardView
+    private lateinit var tvHomeOpticalTitle: TextView
+    private lateinit var tvHomeOpticalBadge: TextView
+    private lateinit var tvHomeOpticalDetail: TextView
+
+    private lateinit var cardHomeGps: MaterialCardView
+    private lateinit var tvHomeGpsTitle: TextView
+    private lateinit var tvHomeGpsBadge: TextView
+    private lateinit var tvHomeGpsDetail: TextView
 
     private lateinit var cardStatus: MaterialCardView
     private lateinit var tvStatusHeader: TextView
@@ -123,6 +132,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvInfoModule: TextView
 
     // Tab 2: Spoof
+    private lateinit var cardMaster: MaterialCardView
+    private lateinit var swEnabled: MaterialSwitch
+    private lateinit var tvMasterSubtitle: TextView
     private lateinit var cardDeviceSpoof: MaterialCardView
     private lateinit var btnChoosePreset: MaterialButton
     private lateinit var btnSavePreset: MaterialButton
@@ -388,13 +400,22 @@ class MainActivity : AppCompatActivity() {
         )
 
         // Tab 1: Home
-        cardMaster = findViewById(R.id.cardMaster)
-        swEnabled = findViewById(R.id.swEnabled)
-        tvMasterSubtitle = findViewById(R.id.tvMasterSubtitle)
+        cardHomeStatus = findViewById(R.id.cardHomeStatus)
+        tvHomeStatusTitle = findViewById(R.id.tvHomeStatusTitle)
+        tvHomeMasterBadge = findViewById(R.id.tvHomeMasterBadge)
+        tvHomeStatusSubtitle = findViewById(R.id.tvHomeStatusSubtitle)
         cardHomeSummary = findViewById(R.id.cardHomeSummary)
         tvHomeSummaryLine1 = findViewById(R.id.tvHomeSummaryLine1)
-        tvHomeSummaryLine2 = findViewById(R.id.tvHomeSummaryLine2)
-        tvHomeSummaryLine3 = findViewById(R.id.tvHomeSummaryLine3)
+
+        cardHomeOptical = findViewById(R.id.cardHomeOptical)
+        tvHomeOpticalTitle = findViewById(R.id.tvHomeOpticalTitle)
+        tvHomeOpticalBadge = findViewById(R.id.tvHomeOpticalBadge)
+        tvHomeOpticalDetail = findViewById(R.id.tvHomeOpticalDetail)
+
+        cardHomeGps = findViewById(R.id.cardHomeGps)
+        tvHomeGpsTitle = findViewById(R.id.tvHomeGpsTitle)
+        tvHomeGpsBadge = findViewById(R.id.tvHomeGpsBadge)
+        tvHomeGpsDetail = findViewById(R.id.tvHomeGpsDetail)
 
         cardStatus = findViewById(R.id.cardStatus)
         tvStatusHeader = findViewById(R.id.tvStatusHeader)
@@ -412,6 +433,9 @@ class MainActivity : AppCompatActivity() {
         tvInfoModule = findViewById(R.id.tvInfoModule)
 
         // Tab 2: Spoof
+        cardMaster = findViewById(R.id.cardMaster)
+        swEnabled = findViewById(R.id.swEnabled)
+        tvMasterSubtitle = findViewById(R.id.tvMasterSubtitle)
         cardDeviceSpoof = findViewById(R.id.cardDeviceSpoof)
         btnChoosePreset = findViewById(R.id.btnChoosePreset)
         btnSavePreset = findViewById(R.id.btnSavePreset)
@@ -689,8 +713,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val surfaceCards = listOf(
-            cardMaster, cardStatus, cardDeviceInfo,
-            cardDeviceSpoof, cardOptical,
+            cardHomeStatus, cardHomeOptical, cardHomeGps, cardStatus, cardDeviceInfo,
+            cardMaster, cardDeviceSpoof, cardOptical,
             cardExtendedExif, cardPrivacyGallery,
             cardSettingsAppearance, cardSettingsLiquidGlass, cardSettingsCustomBg,
             cardSettingsColorEngine, cardSettingsDiagnostics
@@ -766,10 +790,6 @@ class MainActivity : AppCompatActivity() {
         tvAppBarBadge.background = pillDrawable(p.secondaryContainer, dp(999))
 
         tvHomeSummaryLine1.setTextColor(p.onSecondaryContainer)
-        listOf(tvHomeSummaryLine2, tvHomeSummaryLine3).forEach {
-            it.setTextColor(p.onSecondaryContainer)
-            it.alpha = 0.85f
-        }
 
         tvWatermarkPreview.setTextColor(p.onSurface)
         tvFocalCalcModeLabel.setTextColor(p.onSurfaceVariant)
@@ -778,6 +798,7 @@ class MainActivity : AppCompatActivity() {
 
         // Primary & secondary text labels
         val primaryTexts = listOf(
+            tvHomeStatusTitle, tvHomeOpticalTitle, tvHomeGpsTitle,
             tvStatusHeader, tvDeviceInfoHeader, tvInfoDevice, tvInfoOs, tvInfoCamera,
             findViewById<TextView>(R.id.tvSpoofDeviceTitle),
             findViewById<TextView>(R.id.tvExtendedTitle),
@@ -799,12 +820,13 @@ class MainActivity : AppCompatActivity() {
         primaryTexts.forEach { it.setTextColor(p.onSurface) }
 
         val secondaryTexts = listOf(
-            tvMasterSubtitle, tvLsposedLabel, tvRootLabel, tvStatusHint,
+            tvHomeStatusSubtitle, tvHomeOpticalDetail, tvHomeGpsDetail,
+            tvLsposedLabel, tvRootLabel, tvStatusHint,
             findViewById<TextView>(R.id.tvInfoDeviceLabel),
             findViewById<TextView>(R.id.tvInfoOsLabel),
             findViewById<TextView>(R.id.tvInfoCameraLabel),
             findViewById<TextView>(R.id.tvInfoModuleLabel),
-            tvOpticalSubtitle,
+            tvMasterSubtitle, tvOpticalSubtitle,
             findViewById<TextView>(R.id.tvExtendedSubtitle),
             tvStripGpsSubtitle, tvStripXiaomiSubtitle,
             tvFloatingNavSubtitle, tvLiquidGlassSubtitle,
@@ -874,6 +896,7 @@ class MainActivity : AppCompatActivity() {
 
         applySurfaceAndCardAppearance()
         updateServiceStatus(CamExifApp.xposedService)
+        updateHomeSummary()
     }
 
     private fun styleSlider(slider: Slider, p: ThemePalette) {
@@ -1964,17 +1987,56 @@ class MainActivity : AppCompatActivity() {
     private fun updateHomeSummary() {
         val cfg = buildConfigFromUi()
         val wmName = cfg.resolveWatermarkDeviceName().ifEmpty { cfg.model.ifEmpty { "Default" } }
-        tvHomeSummaryLine1.text = if (cfg.enabled) {
-            getString(R.string.home_summary_active, wmName)
+
+        // 1. CamExifSpoofer Master Status card (display only)
+        if (cfg.enabled) {
+            tvHomeMasterBadge.text = getString(R.string.home_status_badge_on)
+            tvHomeMasterBadge.setTextColor(palette.statusActiveFg)
+            tvHomeMasterBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+            tvHomeSummaryLine1.text = getString(R.string.home_summary_active, wmName)
         } else {
-            getString(R.string.home_summary_inactive)
+            tvHomeMasterBadge.text = getString(R.string.home_status_badge_off)
+            tvHomeMasterBadge.setTextColor(palette.statusInactiveFg)
+            tvHomeMasterBadge.background = pillDrawable(palette.statusInactiveBg, dp(999))
+            tvHomeSummaryLine1.text = getString(R.string.home_summary_inactive)
         }
-        tvHomeSummaryLine2.text = getString(
-            if (cfg.customOpticalEnabled) R.string.home_summary_optical_on else R.string.home_summary_optical_off
-        )
-        tvHomeSummaryLine3.text = getString(
-            if (cfg.stripGps) R.string.home_summary_gps_strip else R.string.home_summary_gps_keep
-        )
+
+        // 2. Separate Optical Status card
+        if (cfg.customOpticalEnabled) {
+            tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_on)
+            tvHomeOpticalBadge.setTextColor(palette.statusActiveFg)
+            tvHomeOpticalBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+
+            val parts = buildList {
+                cfg.focalLength35mm.takeIf { it.isNotEmpty() }?.let { add("${it}mm") }
+                cfg.fNumber.takeIf { it.isNotEmpty() }?.let { add("f/$it") }
+                cfg.exposureTime.takeIf { it.isNotEmpty() }?.let { add(it) }
+                cfg.iso.takeIf { it.isNotEmpty() }?.let { add("ISO $it") }
+            }
+            tvHomeOpticalDetail.text = if (parts.isNotEmpty()) {
+                parts.joinToString("  •  ")
+            } else {
+                getString(R.string.home_optical_detail_on_empty)
+            }
+        } else {
+            tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_off)
+            tvHomeOpticalBadge.setTextColor(palette.onSurfaceVariant)
+            tvHomeOpticalBadge.background = pillDrawable(palette.surfaceContainerHigh, dp(999))
+            tvHomeOpticalDetail.text = getString(R.string.home_optical_detail_off)
+        }
+
+        // 3. Separate GPS Status card
+        if (cfg.stripGps) {
+            tvHomeGpsBadge.text = getString(R.string.home_gps_badge_strip)
+            tvHomeGpsBadge.setTextColor(palette.statusActiveFg)
+            tvHomeGpsBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+            tvHomeGpsDetail.text = getString(R.string.home_gps_detail_strip)
+        } else {
+            tvHomeGpsBadge.text = getString(R.string.home_gps_badge_keep)
+            tvHomeGpsBadge.setTextColor(palette.onSecondaryContainer)
+            tvHomeGpsBadge.background = pillDrawable(palette.secondaryContainer, dp(999))
+            tvHomeGpsDetail.text = getString(R.string.home_gps_detail_keep)
+        }
     }
 
     private fun updateWatermarkPreview() {

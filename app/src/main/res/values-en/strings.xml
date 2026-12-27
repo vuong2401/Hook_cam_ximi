@@ -23,12 +23,22 @@
     <!-- Tab 1: Home -->
     <string name="home_master_title">CamExifSpoofer Status</string>
     <string name="home_master_subtitle">Sync spoofed EXIF and watermark across MiuiCamera</string>
+    <string name="home_status_badge_on">Active</string>
+    <string name="home_status_badge_off">Disabled</string>
     <string name="home_summary_active">Active • %1$s</string>
     <string name="home_summary_inactive">Disabled • Keeping native EXIF &amp; watermark</string>
-    <string name="home_summary_optical_on">Optical: Custom</string>
-    <string name="home_summary_optical_off">Optical: Default</string>
-    <string name="home_summary_gps_strip">GPS: Location stripped</string>
-    <string name="home_summary_gps_keep">GPS: Location enabled</string>
+
+    <string name="home_optical_title">Optical</string>
+    <string name="home_optical_badge_on">Custom</string>
+    <string name="home_optical_badge_off">Default</string>
+    <string name="home_optical_detail_on_empty">Overriding camera EXIF &amp; watermark optics</string>
+    <string name="home_optical_detail_off">Keeping native camera optical parameters</string>
+
+    <string name="home_gps_title">GPS</string>
+    <string name="home_gps_badge_strip">Location stripped</string>
+    <string name="home_gps_badge_keep">Location enabled</string>
+    <string name="home_gps_detail_strip">Removes location metadata from EXIF and watermark</string>
+    <string name="home_gps_detail_keep">Preserves native GPS coordinates when taking photos</string>
 
     <string name="home_system_status_title">System Status (Root &amp; LSPosed)</string>
     <string name="home_lsposed_label">LSPosed API 102</string>
@@ -61,6 +71,7 @@
     <string name="preflight_root_fail_desc">Hooks still work, but you must manually restart Camera after changing settings.</string>
 
     <!-- Tab 2: Spoof -->
+    <string name="spoof_master_title">Enable CamExifSpoofer</string>
     <string name="spoof_device_card_title">Device (EXIF &amp; Watermark)</string>
     <string name="spoof_btn_choose_preset">Choose Preset</string>
     <string name="spoof_btn_save_preset">Save Preset</string>

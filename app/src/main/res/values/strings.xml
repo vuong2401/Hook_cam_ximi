@@ -23,12 +23,22 @@
     <!-- Tab 1: Home -->
     <string name="home_master_title">Trạng thái giả lập CamExifSpoofer</string>
     <string name="home_master_subtitle">Đồng bộ EXIF và khung Watermark cho MiuiCamera</string>
+    <string name="home_status_badge_on">Đang bật</string>
+    <string name="home_status_badge_off">Đã tắt</string>
     <string name="home_summary_active">Đang bật • %1$s</string>
-    <string name="home_summary_inactive">Đang tắt • Giữ nguyên EXIF &amp; Watermark gốc</string>
-    <string name="home_summary_optical_on">Quang học: Đang tùy biến</string>
-    <string name="home_summary_optical_off">Quang học: Mặc định</string>
-    <string name="home_summary_gps_strip">GPS: Đã xóa vị trí</string>
-    <string name="home_summary_gps_keep">GPS: Đã bật vị trí</string>
+    <string name="home_summary_inactive">Đã tắt • Giữ nguyên EXIF &amp; Watermark gốc</string>
+
+    <string name="home_optical_title">Quang học</string>
+    <string name="home_optical_badge_on">Đang tùy biến</string>
+    <string name="home_optical_badge_off">Mặc định</string>
+    <string name="home_optical_detail_on_empty">Đang tùy biến thông số EXIF &amp; Watermark</string>
+    <string name="home_optical_detail_off">Giữ nguyên thông số quang học thật của camera</string>
+
+    <string name="home_gps_title">GPS</string>
+    <string name="home_gps_badge_strip">Đã xóa vị trí</string>
+    <string name="home_gps_badge_keep">Đã bật vị trí</string>
+    <string name="home_gps_detail_strip">Loại bỏ tọa độ địa lý trong EXIF và khung Watermark</string>
+    <string name="home_gps_detail_keep">Giữ nguyên tọa độ vị trí gốc khi chụp ảnh</string>
 
     <string name="home_system_status_title">Trạng thái hệ thống (Root &amp; LSPosed)</string>
     <string name="home_lsposed_label">LSPosed API 102</string>
@@ -61,6 +71,7 @@
     <string name="preflight_root_fail_desc">Module vẫn hook bình thường, nhưng bạn sẽ cần tự đóng mở lại Camera sau khi đổi cấu hình.</string>
 
     <!-- Tab 2: Spoof -->
+    <string name="spoof_master_title">Bật giả lập CamExifSpoofer</string>
     <string name="spoof_device_card_title">Thiết bị (EXIF &amp; Watermark)</string>
     <string name="spoof_btn_choose_preset">Chọn Preset</string>
     <string name="spoof_btn_save_preset">Lưu Preset</string>
