@@ -1,6 +1,8 @@
 package io.github.camexifspoofer.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -37,6 +39,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -61,19 +64,22 @@ import io.github.camexifspoofer.model.FocalLengthCalculator
 import io.github.camexifspoofer.model.PresetRepository
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.camexifspoofer.model.TagMode
+import io.github.camexifspoofer.service.LogRecorderService
 import io.github.libxposed.service.XposedService
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import kotlin.math.max
 
 class MainActivity : AppCompatActivity() {
 
     companion object {
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
         private const val KEY_SELECTED_TAB = "selected_tab"
         private const val TAB_HOME = 0
         private const val TAB_SPOOF = 1
         private const val TAB_PRIVACY = 2
-        private const val TAB_SETTINGS = 3
+        const val TAB_SETTINGS = 3
         private const val CUSTOM_BG_MAX_EDGE_PX = 2160
         private const val CUSTOM_BG_JPEG_QUALITY = 90
     }
@@ -214,7 +220,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvSettingPaletteStyleValue: TextView
 
     private lateinit var cardSettingsDiagnostics: MaterialCardView
-    private lateinit var btnCaptureLogs: MaterialButton
+    private lateinit var tvRecordLogStatus: TextView
+    private lateinit var btnRecordLogs: MaterialButton
     private lateinit var btnClearDexCache: MaterialButton
 
     private lateinit var palette: ThemePalette
@@ -223,8 +230,8 @@ class MainActivity : AppCompatActivity() {
     private var lastImeBottom: Int = 0
     private var isBindingUi: Boolean = false
     private var loadedFromRemoteOnce: Boolean = false
-    private var pendingExportLogText: String? = null
     private var customBgBitmap: Bitmap? = null
+    private var saveLogDialog: AlertDialog? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -253,16 +260,47 @@ class MainActivity : AppCompatActivity() {
 
     private val extendedRows = mutableMapOf<String, ExtendedRow>()
 
-    private val createLogDocumentLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        val content = pendingExportLogText ?: return@registerForActivityResult
-        if (uri != null) {
-            val ok = LogExporter.writeToUri(this, uri, content)
+    private val requestNotifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        launchLogRecorderService()
+    }
+
+    private val logTickerRunnable = object : Runnable {
+        override fun run() {
+            if (LogRecorderService.isRecording) {
+                updateLogRecorderUi()
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
+    private val logRecorderListener = object : LogRecorderService.Listener {
+        override fun onStateChanged(isRecording: Boolean) {
+            if (isFinishing || isDestroyed) return
+            updateLogRecorderUi()
+            if (isRecording) {
+                startLogTicker()
+            } else {
+                stopLogTicker()
+            }
+        }
+
+        override fun onRecordingFinished(result: LogRecorderService.RecordingResult) {
+            if (isFinishing || isDestroyed) return
+            stopLogTicker()
+            updateLogRecorderUi()
+            showSaveRecordedLogDialog(result)
+        }
+
+        override fun onRecordingError(message: String) {
+            if (isFinishing || isDestroyed) return
+            stopLogTicker()
+            updateLogRecorderUi()
             Toast.makeText(
-                this,
-                if (ok) R.string.log_saved_toast else R.string.log_save_failed_toast,
-                Toast.LENGTH_SHORT
+                this@MainActivity,
+                getString(R.string.log_recording_error_toast, message),
+                Toast.LENGTH_LONG
             ).show()
         }
     }
@@ -300,7 +338,12 @@ class MainActivity : AppCompatActivity() {
         palette = ThemeColorEngine.resolve(this)
         setContentView(R.layout.activity_main)
 
-        currentTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, TAB_HOME) ?: TAB_HOME
+        currentTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, TAB_HOME)
+            ?: if (intent?.hasExtra(EXTRA_OPEN_TAB) == true) {
+                intent.getIntExtra(EXTRA_OPEN_TAB, TAB_HOME)
+            } else {
+                TAB_HOME
+            }
 
         bindViews()
         setupLiquidGlassNavBar()
@@ -323,12 +366,39 @@ class MainActivity : AppCompatActivity() {
         }
 
         CamExifApp.addServiceListener(serviceListener)
+        LogRecorderService.addListener(logRecorderListener)
 
         if (savedInstanceState == null) {
             showPreflightCheckDialog(autoDismissWhenAllOk = true)
         } else {
             runEnvironmentCheck()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasExtra(EXTRA_OPEN_TAB)) {
+            selectTab(intent.getIntExtra(EXTRA_OPEN_TAB, currentTab), animate = false)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateLogRecorderUi()
+        if (LogRecorderService.isRecording) {
+            startLogTicker()
+        } else {
+            val pending = LogRecorderService.pendingResult
+            if (pending != null && pending.tempFile.exists() && saveLogDialog?.isShowing != true) {
+                showSaveRecordedLogDialog(pending)
+            }
+        }
+    }
+
+    override fun onPause() {
+        stopLogTicker()
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -373,9 +443,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        stopLogTicker()
         mainHandler.removeCallbacksAndMessages(null)
         preflightDialog?.dismiss()
         preflightDialog = null
+        saveLogDialog?.dismiss()
+        saveLogDialog = null
+        LogRecorderService.removeListener(logRecorderListener)
         CamExifApp.removeServiceListener(serviceListener)
         super.onDestroy()
     }
@@ -514,7 +588,8 @@ class MainActivity : AppCompatActivity() {
         tvSettingPaletteStyleValue = findViewById(R.id.tvSettingPaletteStyleValue)
 
         cardSettingsDiagnostics = findViewById(R.id.cardSettingsDiagnostics)
-        btnCaptureLogs = findViewById(R.id.btnCaptureLogs)
+        tvRecordLogStatus = findViewById(R.id.tvRecordLogStatus)
+        btnRecordLogs = findViewById(R.id.btnRecordLogs)
         btnClearDexCache = findViewById(R.id.btnClearDexCache)
     }
 
@@ -887,8 +962,8 @@ class MainActivity : AppCompatActivity() {
         styleOutlinedButton(btnSavePreset, p)
         styleTonalButton(btnPickCustomBg, p)
         styleOutlinedButton(btnRemoveCustomBg, p)
-        styleTonalButton(btnCaptureLogs, p)
         styleOutlinedButton(btnClearDexCache, p)
+        updateLogRecorderUi()
 
         fabSave.backgroundTintList = ColorStateList.valueOf(p.primary)
         fabSave.setTextColor(p.onPrimary)
@@ -1270,8 +1345,8 @@ class MainActivity : AppCompatActivity() {
             showPaletteStylePicker()
         }
 
-        btnCaptureLogs.setOnClickListener {
-            captureAndPreviewLogs()
+        btnRecordLogs.setOnClickListener {
+            onRecordLogsClicked()
         }
 
         btnClearDexCache.setOnClickListener {
@@ -1567,69 +1642,261 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun captureAndPreviewLogs() {
-        val progressDlg = MaterialAlertDialogBuilder(this)
-            .setMessage(R.string.log_capturing)
-            .setCancelable(false)
-            .create()
-        progressDlg.show()
-
-        val cfgSnapshot = buildConfigFromUi()
-        Thread {
-            val report = LogExporter.captureDiagnosticsReport(applicationContext, cfgSnapshot)
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    progressDlg.dismiss()
-                    showLogPreviewDialog(report)
-                }
-            }
-        }.start()
+    private fun startLogTicker() {
+        mainHandler.removeCallbacks(logTickerRunnable)
+        mainHandler.postDelayed(logTickerRunnable, 1000L)
     }
 
-    private fun showLogPreviewDialog(logText: String) {
-        pendingExportLogText = logText
+    private fun stopLogTicker() {
+        mainHandler.removeCallbacks(logTickerRunnable)
+    }
 
-        val scroll = ScrollView(this).apply {
-            setPadding(dp(18), dp(12), dp(18), dp(8))
+    private fun updateLogRecorderUi() {
+        val recording = LogRecorderService.isRecording
+        val stopping = LogRecorderService.isStopping
+
+        when {
+            stopping -> {
+                btnRecordLogs.isEnabled = false
+                btnRecordLogs.setText(R.string.settings_btn_stopping_log)
+                btnRecordLogs.setIconResource(R.drawable.ic_stop_square)
+                val stopBg = if (palette.isDark) 0xFFB3261E.toInt() else 0xFFC62828.toInt()
+                btnRecordLogs.backgroundTintList = ColorStateList.valueOf(stopBg)
+                btnRecordLogs.setTextColor(Color.WHITE)
+                btnRecordLogs.iconTint = ColorStateList.valueOf(Color.WHITE)
+                tvRecordLogStatus.visibility = View.VISIBLE
+            }
+            recording -> {
+                btnRecordLogs.isEnabled = true
+                btnRecordLogs.setText(R.string.settings_btn_stop_log)
+                btnRecordLogs.setIconResource(R.drawable.ic_stop_square)
+                val stopBg = if (palette.isDark) 0xFFB3261E.toInt() else 0xFFC62828.toInt()
+                btnRecordLogs.backgroundTintList = ColorStateList.valueOf(stopBg)
+                btnRecordLogs.setTextColor(Color.WHITE)
+                btnRecordLogs.iconTint = ColorStateList.valueOf(Color.WHITE)
+
+                val elapsedSec = ((System.currentTimeMillis() - LogRecorderService.startTimeMillis)
+                    .coerceAtLeast(0L) / 1000L)
+                val elapsedStr = String.format(Locale.US, "%02d:%02d", elapsedSec / 60L, elapsedSec % 60L)
+                val lines = LogRecorderService.capturedLineCount.get()
+                tvRecordLogStatus.text = getString(R.string.log_recording_status_fmt, elapsedStr, lines)
+                tvRecordLogStatus.setTextColor(if (palette.isDark) 0xFFF28B82.toInt() else 0xFFB3261E.toInt())
+                tvRecordLogStatus.visibility = View.VISIBLE
+            }
+            else -> {
+                btnRecordLogs.isEnabled = true
+                btnRecordLogs.setText(R.string.settings_btn_start_log)
+                btnRecordLogs.setIconResource(R.drawable.ic_record_dot)
+                styleTonalButton(btnRecordLogs, palette)
+                btnRecordLogs.iconTint = ColorStateList.valueOf(palette.onSecondaryContainer)
+                tvRecordLogStatus.visibility = View.GONE
+            }
         }
-        val tv = TextView(this).apply {
-            text = logText
-            textSize = 11.5f
+    }
+
+    private fun onRecordLogsClicked() {
+        if (LogRecorderService.isStopping) return
+        if (LogRecorderService.isRecording) {
+            LogRecorderService.stopRecording(this)
+            updateLogRecorderUi()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            launchLogRecorderService()
+        }
+    }
+
+    private fun launchLogRecorderService() {
+        val header = LogExporter.buildDiagnosticsHeader(
+            applicationContext,
+            buildConfigFromUi(),
+            System.currentTimeMillis()
+        )
+        LogRecorderService.startRecording(this, header)
+        updateLogRecorderUi()
+        startLogTicker()
+        Toast.makeText(this, R.string.log_recording_started_toast, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showSaveRecordedLogDialog(result: LogRecorderService.RecordingResult) {
+        saveLogDialog?.dismiss()
+
+        val fileName = LogExporter.buildLogFileName(
+            deviceName = LogExporter.getDeviceShortName(),
+            versionCode = BuildConfig.VERSION_CODE,
+            nowMillis = result.endTimeMillis
+        )
+        val sizeText = LogExporter.formatBytes(result.fileSizeBytes)
+        val statsText = getString(R.string.log_save_stats_fmt, result.lineCount, sizeText)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+
+        fun addInfoBlock(labelRes: Int, valueText: String, accentValue: Boolean = false) {
+            root.addView(TextView(this).apply {
+                text = getString(labelRes)
+                textSize = 11.5f
+                setTextColor(palette.onSurfaceVariant)
+            })
+            root.addView(TextView(this).apply {
+                text = valueText
+                textSize = 13.5f
+                setTypeface(if (accentValue) Typeface.MONOSPACE else Typeface.DEFAULT, Typeface.BOLD)
+                setTextColor(if (accentValue) palette.primary else palette.onSurface)
+                setPadding(0, dp(2), 0, dp(10))
+                setTextIsSelectable(true)
+            })
+        }
+
+        addInfoBlock(R.string.log_save_field_filename, fileName, accentValue = true)
+        addInfoBlock(R.string.log_save_field_location, getString(R.string.log_save_location_download))
+        addInfoBlock(R.string.log_save_field_stats, statsText)
+
+        var previewVisible = false
+        var previewLoaded = false
+        val previewCard = MaterialCardView(this).apply {
+            visibility = View.GONE
+            radius = dp(12).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            strokeColor = palette.outlineVariant
+            setCardBackgroundColor(palette.surfaceContainerHigh)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(220)
+            ).apply {
+                topMargin = dp(8)
+            }
+        }
+        val previewScroll = ScrollView(this).apply {
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        val previewTv = TextView(this).apply {
+            textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(palette.onSurface)
             setTextIsSelectable(true)
         }
-        scroll.addView(tv)
+        previewScroll.addView(previewTv)
+        previewCard.addView(previewScroll)
+
+        val btnTogglePreview = MaterialButton(
+            this,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            setText(R.string.log_btn_preview)
+            setTextColor(palette.primary)
+            strokeColor = ColorStateList.valueOf(palette.primary)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+            }
+        }
+
+        btnTogglePreview.setOnClickListener {
+            previewVisible = !previewVisible
+            if (previewVisible) {
+                previewCard.visibility = View.VISIBLE
+                btnTogglePreview.setText(R.string.log_btn_hide_preview)
+                if (!previewLoaded) {
+                    previewTv.setText(R.string.log_preview_loading)
+                    Thread {
+                        val snippet = LogExporter.readPreviewSnippet(result.tempFile)
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                previewLoaded = true
+                                previewTv.text = snippet.ifBlank { getString(R.string.log_preview_empty) }
+                            }
+                        }
+                    }.start()
+                }
+            } else {
+                previewCard.visibility = View.GONE
+                btnTogglePreview.setText(R.string.log_btn_preview)
+            }
+        }
+
+        root.addView(btnTogglePreview)
+        root.addView(previewCard)
 
         val dlg = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.log_preview_title)
-            .setView(scroll)
-            .setNeutralButton(R.string.action_copy, null)
-            .setNegativeButton(R.string.action_save_txt, null)
-            .setPositiveButton(R.string.action_share, null)
+            .setTitle(R.string.log_save_dialog_title)
+            .setView(root)
+            .setCancelable(false)
+            .setNegativeButton(R.string.action_cancel) { _, _ ->
+                LogRecorderService.clearPendingResult(deleteTempFile = true)
+            }
+            .setNeutralButton(R.string.action_share, null)
+            .setPositiveButton(R.string.log_btn_save_download, null)
             .create()
 
         dlg.setOnShowListener {
-            dlg.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
-                LogExporter.copyToClipboard(this, logText)
-                Toast.makeText(this, R.string.log_copied_toast, Toast.LENGTH_SHORT).show()
-            }
-            dlg.getButton(AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener {
-                createLogDocumentLauncher.launch(LogExporter.defaultLogFileName())
-            }
-            dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-                val intent = LogExporter.createShareIntent(
+            val btnNeutral = dlg.getButton(AlertDialog.BUTTON_NEUTRAL)
+            val btnPositive = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            val btnNegative = dlg.getButton(AlertDialog.BUTTON_NEGATIVE)
+
+            btnNeutral?.setOnClickListener {
+                val shareIntent = LogExporter.createShareIntentForFile(
                     this,
-                    logText,
+                    result.tempFile,
+                    fileName,
                     getString(R.string.log_share_chooser)
                 )
-                if (intent != null) {
-                    startActivity(intent)
+                if (shareIntent != null) {
+                    startActivity(shareIntent)
                 } else {
                     Toast.makeText(this, R.string.log_share_failed_toast, Toast.LENGTH_SHORT).show()
                 }
             }
+
+            btnPositive?.setOnClickListener {
+                btnPositive.isEnabled = false
+                btnNegative?.isEnabled = false
+                btnNeutral?.isEnabled = false
+                Thread {
+                    val savedUri = LogExporter.saveFileToDownloads(
+                        applicationContext,
+                        result.tempFile,
+                        fileName
+                    )
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (savedUri != null) {
+                            LogRecorderService.clearPendingResult(deleteTempFile = true)
+                            dlg.dismiss()
+                            Toast.makeText(
+                                this,
+                                getString(R.string.log_saved_download_toast, fileName),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            btnPositive.isEnabled = true
+                            btnNegative?.isEnabled = true
+                            btnNeutral?.isEnabled = true
+                            Toast.makeText(this, R.string.log_save_failed_toast, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }.start()
+            }
         }
+
+        dlg.setOnDismissListener {
+            if (saveLogDialog === dlg) {
+                saveLogDialog = null
+            }
+        }
+        saveLogDialog = dlg
         dlg.show()
     }
 

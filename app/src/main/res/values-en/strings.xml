@@ -174,16 +174,34 @@
     <string name="settings_palette_expressive">Expressive</string>
 
     <string name="settings_diagnostics_title">Diagnostics &amp; Bug Logs</string>
-    <string name="settings_diagnostics_subtitle">Capture CamExifSpoofer/LSPosed logcat with device info and Camera version for bug reporting.</string>
-    <string name="settings_btn_capture_logs">Capture &amp; Export Logs</string>
+    <string name="settings_diagnostics_subtitle">Tap Start, reproduce the issue in Camera, then return here and tap Stop to save the log.</string>
+    <string name="settings_btn_start_log">Start Log Recording</string>
+    <string name="settings_btn_stop_log">Stop Recording</string>
+    <string name="settings_btn_stopping_log">Stopping…</string>
+    <string name="log_recording_status_fmt">● Recording… %1$s • %2$d lines</string>
+    <string name="log_recording_started_toast">Recording started! Open Camera to reproduce the issue.</string>
+    <string name="log_recording_error_toast">Log recording error: %1$s</string>
     <string name="settings_btn_clear_dex_cache">Clear DexKit Cache</string>
 
-    <!-- Diagnostics & Feedback Toasts -->
-    <string name="log_capturing">Capturing system diagnostics…</string>
-    <string name="log_preview_title">Diagnostic Log Report</string>
-    <string name="log_copied_toast">Log copied to clipboard</string>
-    <string name="log_saved_toast">Log saved successfully</string>
-    <string name="log_save_failed_toast">Failed to save log file</string>
+    <!-- Log Recorder Notification & Save Popup -->
+    <string name="log_notif_channel_name">Background Logcat Recorder</string>
+    <string name="log_notif_channel_desc">Shown while CamExifSpoofer is recording live logcat for debugging.</string>
+    <string name="log_notif_title">Recording CamExifSpoofer logcat</string>
+    <string name="log_notif_body">Tap to return to Settings and stop recording when done.</string>
+
+    <string name="log_save_dialog_title">Log Recording Complete</string>
+    <string name="log_save_field_filename">File name</string>
+    <string name="log_save_field_location">Save location</string>
+    <string name="log_save_location_download">Download/</string>
+    <string name="log_save_field_stats">Summary</string>
+    <string name="log_save_stats_fmt">%1$d lines • %2$s</string>
+    <string name="log_btn_preview">Preview</string>
+    <string name="log_btn_hide_preview">Hide preview</string>
+    <string name="log_btn_save_download">Save to Download</string>
+    <string name="log_preview_loading">Loading log preview…</string>
+    <string name="log_preview_empty">(No log lines captured)</string>
+    <string name="log_saved_download_toast">Saved: Download/%1$s</string>
+    <string name="log_save_failed_toast">Failed to save log file to Download</string>
     <string name="log_share_chooser">Share CamExifSpoofer Log</string>
     <string name="log_share_failed_toast">Failed to prepare shared log file</string>
 

@@ -1727,15 +1727,28 @@
                             android:textColor="@color/md_theme_text_secondary"
                             android:textSize="12.5sp" />
 
+                        <TextView
+                            android:id="@+id/tvRecordLogStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:textColor="@color/md_theme_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
                         <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnCaptureLogs"
+                            android:id="@+id/btnRecordLogs"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
-                            android:text="@string/settings_btn_capture_logs"
+                            android:text="@string/settings_btn_start_log"
                             android:textColor="@color/md_theme_onPrimaryContainer"
-                            app:backgroundTint="@color/md_theme_primaryContainer" />
+                            app:backgroundTint="@color/md_theme_primaryContainer"
+                            app:icon="@drawable/ic_record_dot"
+                            app:iconGravity="textStart"
+                            app:iconTint="@color/md_theme_onPrimaryContainer" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnClearDexCache"

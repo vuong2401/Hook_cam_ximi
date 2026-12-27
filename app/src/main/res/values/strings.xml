@@ -174,16 +174,34 @@
     <string name="settings_palette_expressive">Expressive</string>
 
     <string name="settings_diagnostics_title">Gỡ lỗi &amp; Lấy Log</string>
-    <string name="settings_diagnostics_subtitle">Thu thập logcat CamExifSpoofer/LSPosed kèm thông tin thiết bị và phiên bản Camera để báo lỗi.</string>
-    <string name="settings_btn_capture_logs">Lấy &amp; Xuất Log lỗi</string>
+    <string name="settings_diagnostics_subtitle">Bấm bắt đầu, mở Camera thao tác lỗi rồi quay lại đây bấm Dừng để lưu log.</string>
+    <string name="settings_btn_start_log">Bắt đầu ghi log</string>
+    <string name="settings_btn_stop_log">Dừng ghi log</string>
+    <string name="settings_btn_stopping_log">Đang dừng ghi log…</string>
+    <string name="log_recording_status_fmt">● Đang ghi log… %1$s • %2$d dòng</string>
+    <string name="log_recording_started_toast">Đã bắt đầu ghi log! Hãy mở Camera để tái hiện lỗi.</string>
+    <string name="log_recording_error_toast">Lỗi khi ghi log: %1$s</string>
     <string name="settings_btn_clear_dex_cache">Xóa cache DexKit</string>
 
-    <!-- Diagnostics & Feedback Toasts -->
-    <string name="log_capturing">Đang thu thập log hệ thống…</string>
-    <string name="log_preview_title">Báo cáo Log chẩn đoán</string>
-    <string name="log_copied_toast">Đã sao chép log vào bộ nhớ tạm</string>
-    <string name="log_saved_toast">Đã lưu file log thành công</string>
-    <string name="log_save_failed_toast">Không thể lưu file log</string>
+    <!-- Log Recorder Notification & Save Popup -->
+    <string name="log_notif_channel_name">Ghi logcat nền</string>
+    <string name="log_notif_channel_desc">Thông báo hiển thị khi CamExifSpoofer đang ghi logcat để gỡ lỗi.</string>
+    <string name="log_notif_title">Đang ghi logcat CamExifSpoofer</string>
+    <string name="log_notif_body">Chạm để quay lại Cài đặt và bấm Dừng khi hoàn tất.</string>
+
+    <string name="log_save_dialog_title">Đã dừng ghi log</string>
+    <string name="log_save_field_filename">Tên file sẽ lưu</string>
+    <string name="log_save_field_location">Vị trí lưu</string>
+    <string name="log_save_location_download">Download/</string>
+    <string name="log_save_field_stats">Thống kê</string>
+    <string name="log_save_stats_fmt">%1$d dòng • %2$s</string>
+    <string name="log_btn_preview">Xem trước</string>
+    <string name="log_btn_hide_preview">Ẩn xem trước</string>
+    <string name="log_btn_save_download">Lưu vào Download</string>
+    <string name="log_preview_loading">Đang tải nội dung log…</string>
+    <string name="log_preview_empty">(Chưa có dòng log nào được ghi nhận)</string>
+    <string name="log_saved_download_toast">Đã lưu: Download/%1$s</string>
+    <string name="log_save_failed_toast">Không thể lưu file log vào Download</string>
     <string name="log_share_chooser">Chia sẻ log CamExifSpoofer</string>
     <string name="log_share_failed_toast">Không thể tạo file chia sẻ log</string>
 

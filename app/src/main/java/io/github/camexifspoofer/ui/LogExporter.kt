@@ -1,17 +1,19 @@
 package io.github.camexifspoofer.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import io.github.camexifspoofer.BuildConfig
 import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.model.SpoofConfig
 import java.io.File
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,7 +27,7 @@ data class CameraAppInfo(
 object LogExporter {
 
     private const val CAMERA_PACKAGE = "com.android.camera"
-    private const val MAX_LOG_LINES = 1500
+    private const val PREVIEW_MAX_BYTES = 64 * 1024
 
     fun readSystemProperty(key: String): String {
         runCatching {
@@ -41,6 +43,13 @@ object LogExporter {
             if (out.isNotEmpty()) return out
         }
         return ""
+    }
+
+    fun getDeviceShortName(): String {
+        val marketName = readSystemProperty("ro.product.marketname")
+        return marketName
+            .ifEmpty { Build.MODEL.orEmpty().trim() }
+            .ifEmpty { "Device" }
     }
 
     fun getDeviceDisplayName(): String {
@@ -81,8 +90,27 @@ object LogExporter {
         }
     }
 
-    fun captureDiagnosticsReport(context: Context, config: SpoofConfig): String {
-        val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())
+    fun buildLogFileName(
+        deviceName: String = getDeviceShortName(),
+        versionCode: Int = BuildConfig.VERSION_CODE,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val safeDevice = deviceName
+            .trim()
+            .replace(Regex("[^A-Za-z0-9._-]+"), "_")
+            .trim('_')
+            .ifEmpty { "Device" }
+        val timeStr = SimpleDateFormat("HHmm", Locale.US).format(Date(nowMillis))
+        val dateStr = SimpleDateFormat("ddMMyyyy", Locale.US).format(Date(nowMillis))
+        return "logcat_${safeDevice}_${versionCode}_${timeStr}_${dateStr}.txt"
+    }
+
+    fun buildDiagnosticsHeader(
+        context: Context,
+        config: SpoofConfig,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date(nowMillis))
         val camInfo = getCameraAppInfo(context)
         val camSummary = if (camInfo.installed) {
             "${camInfo.versionName} (${camInfo.versionCode})"
@@ -91,9 +119,9 @@ object LogExporter {
         }
         val lsposedInfo = CamExifApp.xposedService?.let { "Connected (API ${it.apiVersion})" } ?: "Not connected"
 
-        val header = buildString {
-            appendLine("========== CamExifSpoofer Diagnostics ==========")
-            appendLine("Timestamp       : $timestamp")
+        return buildString {
+            appendLine("========== CamExifSpoofer Live Logcat ==========")
+            appendLine("Session Start   : $timestamp")
             appendLine("Module Version  : ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             appendLine("Device          : ${getDeviceDisplayName()}")
             appendLine("Android OS      : Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
@@ -108,105 +136,95 @@ object LogExporter {
             appendLine("================================================")
             appendLine()
         }
-
-        val logBody = captureLogcat()
-        return header + logBody
     }
 
-    private fun captureLogcat(): String {
-        // Primary: root logcat capturing CamExifSpoofer, DexResolver, Xposed/LSPosed, and runtime errors
-        val rootResult = runCatching {
-            val cmd = "logcat -d -v time -s CamExifSpoofer:V CamExifDexResolver:V CamExifApp:V Xposed:V LSPosed-Bridge:V AndroidRuntime:E"
-            val proc = ProcessBuilder("su", "-c", cmd)
-                .redirectErrorStream(true)
-                .start()
-            val text = proc.inputStream.bufferedReader().readText()
-            val code = proc.waitFor()
-            if (code == 0 && text.isNotBlank()) trimTailLines(text) else null
-        }.getOrNull()
-
-        if (!rootResult.isNullOrBlank()) {
-            return "[Source: root logcat]\n$rootResult"
+    fun saveFileToDownloads(context: Context, sourceFile: File, fileName: String): Uri? {
+        if (!sourceFile.exists()) return null
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
 
-        // Fallback: app-local logcat filtered by CamExifSpoofer / Xposed / AndroidRuntime
-        val fallbackResult = runCatching {
-            val proc = ProcessBuilder("logcat", "-d", "-v", "time")
-                .redirectErrorStream(true)
-                .start()
-            val allLines = proc.inputStream.bufferedReader().readLines()
-            proc.waitFor()
-            val filtered = allLines.filter { line ->
-                line.contains("CamExif", ignoreCase = true) ||
-                    line.contains("Xposed", ignoreCase = true) ||
-                    line.contains("LSPosed", ignoreCase = true) ||
-                    line.contains("AndroidRuntime", ignoreCase = true)
-            }
-            if (filtered.isNotEmpty()) {
-                filtered.takeLast(MAX_LOG_LINES).joinToString("\n")
-            } else {
-                allLines.takeLast(200).joinToString("\n")
-            }
-        }.getOrNull()
-
-        return if (!fallbackResult.isNullOrBlank()) {
-            "[Source: fallback logcat (no root)]\n$fallbackResult"
-        } else {
-            "[No logcat entries captured. Grant root permission or trigger Camera capture first.]"
-        }
-    }
-
-    private fun trimTailLines(raw: String): String {
-        val lines = raw.lines()
-        return if (lines.size > MAX_LOG_LINES) {
-            "[... truncated ${lines.size - MAX_LOG_LINES} older lines ...]\n" +
-                lines.takeLast(MAX_LOG_LINES).joinToString("\n")
-        } else {
-            raw.trimEnd()
-        }
-    }
-
-    fun defaultLogFileName(): String {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        return "cam_exif_spoofer_log_$stamp.txt"
-    }
-
-    fun copyToClipboard(context: Context, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.setPrimaryClip(ClipData.newPlainText("CamExifSpoofer Log", text))
-    }
-
-    fun writeToUri(context: Context, uri: Uri, text: String): Boolean {
-        return runCatching {
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(text.toByteArray(Charsets.UTF_8))
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+        return try {
+            resolver.openOutputStream(uri)?.use { out ->
+                sourceFile.inputStream().use { input ->
+                    input.copyTo(out)
+                }
                 out.flush()
-            } ?: return false
-            true
-        }.getOrDefault(false)
+            } ?: run {
+                resolver.delete(uri, null, null)
+                return null
+            }
+
+            val doneValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(uri, doneValues, null, null)
+            uri
+        } catch (_: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            null
+        }
     }
 
-    fun createShareIntent(context: Context, text: String, chooserTitle: String): Intent? {
+    fun createShareIntentForFile(
+        context: Context,
+        sourceFile: File,
+        fileName: String,
+        chooserTitle: String
+    ): Intent? {
+        if (!sourceFile.exists()) return null
         return runCatching {
             val dir = File(context.cacheDir, "logs").apply { mkdirs() }
-            // Keep cache tidy
             dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
 
-            val file = File(dir, defaultLogFileName())
-            file.writeText(text, Charsets.UTF_8)
+            val shareFile = File(dir, fileName)
+            sourceFile.copyTo(shareFile, overwrite = true)
 
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
-                file
+                shareFile
             )
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                putExtra(Intent.EXTRA_SUBJECT, fileName)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             Intent.createChooser(sendIntent, chooserTitle)
         }.getOrNull()
+    }
+
+    fun readPreviewSnippet(sourceFile: File): String {
+        if (!sourceFile.exists()) return ""
+        return runCatching {
+            val len = sourceFile.length()
+            if (len <= PREVIEW_MAX_BYTES) {
+                sourceFile.readText(Charsets.UTF_8)
+            } else {
+                RandomAccessFile(sourceFile, "r").use { raf ->
+                    val offset = len - PREVIEW_MAX_BYTES
+                    raf.seek(offset)
+                    val buf = ByteArray(PREVIEW_MAX_BYTES)
+                    val read = raf.read(buf)
+                    val tail = if (read > 0) String(buf, 0, read, Charsets.UTF_8) else ""
+                    val cleanTail = tail.substringAfter('\n', tail)
+                    "[... showing last ~64 KB of ${formatBytes(len)} ...]\n$cleanTail"
+                }
+            }
+        }.getOrDefault("")
+    }
+
+    fun formatBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        return String.format(Locale.US, "%.2f MB", mb)
     }
 }
