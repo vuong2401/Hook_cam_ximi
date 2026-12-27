@@ -21,14 +21,14 @@
     <string name="action_enter_app">Continue</string>
 
     <!-- Tab 1: Home -->
-    <string name="home_master_title">Enable CamExifSpoofer</string>
+    <string name="home_master_title">CamExifSpoofer Status</string>
     <string name="home_master_subtitle">Sync spoofed EXIF and watermark across MiuiCamera</string>
     <string name="home_summary_active">Active • %1$s</string>
     <string name="home_summary_inactive">Disabled • Keeping native EXIF &amp; watermark</string>
-    <string name="home_summary_optical_on">Optics: Custom</string>
-    <string name="home_summary_optical_off">Optics: Native</string>
-    <string name="home_summary_gps_strip">GPS: Stripped</string>
-    <string name="home_summary_gps_keep">GPS: Kept</string>
+    <string name="home_summary_optical_on">Optical: Custom</string>
+    <string name="home_summary_optical_off">Optical: Default</string>
+    <string name="home_summary_gps_strip">GPS: Location stripped</string>
+    <string name="home_summary_gps_keep">GPS: Location enabled</string>
 
     <string name="home_system_status_title">System Status (Root &amp; LSPosed)</string>
     <string name="home_lsposed_label">LSPosed API 102</string>

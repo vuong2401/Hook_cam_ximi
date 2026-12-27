@@ -21,14 +21,14 @@
     <string name="action_enter_app">Vào app</string>
 
     <!-- Tab 1: Home -->
-    <string name="home_master_title">Bật giả lập CamExifSpoofer</string>
+    <string name="home_master_title">Trạng thái giả lập CamExifSpoofer</string>
     <string name="home_master_subtitle">Đồng bộ EXIF và khung Watermark cho MiuiCamera</string>
     <string name="home_summary_active">Đang bật • %1$s</string>
     <string name="home_summary_inactive">Đang tắt • Giữ nguyên EXIF &amp; Watermark gốc</string>
-    <string name="home_summary_optical_on">Quang học: Tùy chỉnh</string>
-    <string name="home_summary_optical_off">Quang học: Gốc</string>
-    <string name="home_summary_gps_strip">GPS: Xóa</string>
-    <string name="home_summary_gps_keep">GPS: Giữ</string>
+    <string name="home_summary_optical_on">Quang học: Đang tùy biến</string>
+    <string name="home_summary_optical_off">Quang học: Mặc định</string>
+    <string name="home_summary_gps_strip">GPS: Đã xóa vị trí</string>
+    <string name="home_summary_gps_keep">GPS: Đã bật vị trí</string>
 
     <string name="home_system_status_title">Trạng thái hệ thống (Root &amp; LSPosed)</string>
     <string name="home_lsposed_label">LSPosed API 102</string>

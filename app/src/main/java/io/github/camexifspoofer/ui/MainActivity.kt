@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cardHomeSummary: MaterialCardView
     private lateinit var tvHomeSummaryLine1: TextView
     private lateinit var tvHomeSummaryLine2: TextView
+    private lateinit var tvHomeSummaryLine3: TextView
 
     private lateinit var cardStatus: MaterialCardView
     private lateinit var tvStatusHeader: TextView
@@ -343,6 +344,7 @@ class MainActivity : AppCompatActivity() {
         cardHomeSummary = findViewById(R.id.cardHomeSummary)
         tvHomeSummaryLine1 = findViewById(R.id.tvHomeSummaryLine1)
         tvHomeSummaryLine2 = findViewById(R.id.tvHomeSummaryLine2)
+        tvHomeSummaryLine3 = findViewById(R.id.tvHomeSummaryLine3)
 
         cardStatus = findViewById(R.id.cardStatus)
         tvStatusHeader = findViewById(R.id.tvStatusHeader)
@@ -610,8 +612,10 @@ class MainActivity : AppCompatActivity() {
 
         cardHomeSummary.setCardBackgroundColor(p.secondaryContainer)
         tvHomeSummaryLine1.setTextColor(p.onSecondaryContainer)
-        tvHomeSummaryLine2.setTextColor(p.onSecondaryContainer)
-        tvHomeSummaryLine2.alpha = 0.85f
+        listOf(tvHomeSummaryLine2, tvHomeSummaryLine3).forEach {
+            it.setTextColor(p.onSecondaryContainer)
+            it.alpha = 0.85f
+        }
 
         cardWmPreview.setCardBackgroundColor(p.surfaceContainerHigh)
         tvWatermarkPreview.setTextColor(p.onSurface)
@@ -1518,13 +1522,12 @@ class MainActivity : AppCompatActivity() {
         } else {
             getString(R.string.home_summary_inactive)
         }
-        val optStr = getString(
+        tvHomeSummaryLine2.text = getString(
             if (cfg.customOpticalEnabled) R.string.home_summary_optical_on else R.string.home_summary_optical_off
         )
-        val gpsStr = getString(
+        tvHomeSummaryLine3.text = getString(
             if (cfg.stripGps) R.string.home_summary_gps_strip else R.string.home_summary_gps_keep
         )
-        tvHomeSummaryLine2.text = "$optStr  •  $gpsStr"
     }
 
     private fun updateWatermarkPreview() {
