@@ -106,6 +106,7 @@ class LiquidGlassNavBar @JvmOverloads constructor(
     private var cachedRimDark = false
     private var cachedRimLiquid = true
     private var cachedRimStrokeColor = 0
+    private var lastPillBgHeight = -1
 
     // Real-time backdrop blur state (API 31+)
     private var blurSourceView: View? = null
@@ -147,7 +148,7 @@ class LiquidGlassNavBar @JvmOverloads constructor(
 
         // 1. Real-time blurred backdrop ImageView (API 31+)
         backdropBlurView = ImageView(context).apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+            layoutParams = LayoutParams(0, 0)
             scaleType = ImageView.ScaleType.FIT_XY
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             visibility = View.GONE
@@ -156,14 +157,14 @@ class LiquidGlassNavBar @JvmOverloads constructor(
 
         // 2. Translucent glass tint / solid surface layer
         glassTintView = View(context).apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+            layoutParams = LayoutParams(0, 0)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         addView(glassTintView)
 
         // 3. Docked mode top divider
         topDividerView = View(context).apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(1), Gravity.TOP)
+            layoutParams = LayoutParams(0, dp(1), Gravity.TOP)
             visibility = View.GONE
         }
         addView(topDividerView)
@@ -177,7 +178,7 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         addView(contentFrame)
 
         pillIndicator = View(context).apply {
-            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, Gravity.START or Gravity.TOP)
+            layoutParams = LayoutParams(0, 0, Gravity.START or Gravity.TOP)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         contentFrame.addView(pillIndicator)
@@ -403,7 +404,9 @@ class LiquidGlassNavBar @JvmOverloads constructor(
 
     private fun updatePillBackground() {
         val p = palette ?: return
-        val radius = (pillIndicator.height.takeIf { it > 0 } ?: dp(48)) / 2f
+        val h = pillIndicator.height.takeIf { it > 0 } ?: dp(48)
+        lastPillBgHeight = h
+        val radius = h / 2f
         val useGlass = floatingMode && liquidGlassEnabled
 
         if (useGlass) {
@@ -445,6 +448,47 @@ class LiquidGlassNavBar @JvmOverloads constructor(
                 setColor(p.secondaryContainer)
             }
         }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val barW = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(0)
+        val contentW = (barW - paddingLeft - paddingRight).coerceAtLeast(0)
+
+        // Keep pillIndicator at 0x0 during content measurement so it never inflates wrap_content height
+        pillIndicator.layoutParams.width = 0
+        pillIndicator.layoutParams.height = 0
+
+        contentFrame.measure(
+            MeasureSpec.makeMeasureSpec(contentW, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        )
+
+        val barH = (contentFrame.measuredHeight + paddingTop + paddingBottom).coerceAtLeast(dp(56))
+        val exactW = MeasureSpec.makeMeasureSpec(barW, MeasureSpec.EXACTLY)
+        val exactH = MeasureSpec.makeMeasureSpec(barH, MeasureSpec.EXACTLY)
+
+        if (backdropBlurView.visibility != View.GONE) {
+            backdropBlurView.measure(exactW, exactH)
+        }
+        glassTintView.measure(exactW, exactH)
+        if (topDividerView.visibility != View.GONE) {
+            topDividerView.measure(exactW, MeasureSpec.makeMeasureSpec(dp(1), MeasureSpec.EXACTLY))
+        }
+
+        val count = tabSlots.size
+        val innerW = (contentW - contentFrame.paddingLeft - contentFrame.paddingRight).coerceAtLeast(0)
+        val rowH = tabRow.measuredHeight.coerceAtLeast(dp(44))
+        if (count > 0 && innerW > 0) {
+            val slotW = (innerW / count.toFloat()).toInt().coerceAtLeast(1)
+            pillIndicator.layoutParams.width = slotW
+            pillIndicator.layoutParams.height = rowH
+            pillIndicator.measure(
+                MeasureSpec.makeMeasureSpec(slotW, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(rowH, MeasureSpec.EXACTLY)
+            )
+        }
+
+        setMeasuredDimension(barW, barH)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -489,7 +533,7 @@ class LiquidGlassNavBar @JvmOverloads constructor(
             pillIndicator.translationX = targetX
             updateTabTintsForPillPosition(targetX)
         }
-        if (sizeChanged) {
+        if (sizeChanged || lastPillBgHeight != rowH) {
             updatePillBackground()
         }
     }
