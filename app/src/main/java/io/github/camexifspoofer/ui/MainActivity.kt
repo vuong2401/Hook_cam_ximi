@@ -605,7 +605,7 @@ class MainActivity : AppCompatActivity() {
         val launchComp = launchIntent?.component?.flattenToShortString()
             ?.takeIf { it.matches(Regex("""[A-Za-z0-9_./$]+""")) }
         val startCmd = buildString {
-            append("""am_ok() { o=$("$@" 2>&1); rc=$?; [ $rc -eq 0 ] && case "$o" in *Error*|*Exception*) return 1 ;; esac && return 0; return 1; }; """)
+            append("""am_ok() { o=${'$'}("${'$'}@" 2>&1); rc=${'$'}?; [ ${'$'}rc -eq 0 ] && case "${'$'}o" in *Error*|*Exception*) return 1 ;; esac && return 0; return 1; }; """)
             if (launchComp != null) {
                 append("am_ok am start --user 0 -n ").append(launchComp)
                     .append(" || am_ok am start -n ").append(launchComp).append(" || ")
