@@ -12,6 +12,7 @@
     <!-- Common Actions -->
     <string name="action_save_apply">Save &amp; Apply</string>
     <string name="action_close">Close</string>
+    <string name="action_back">Back</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="action_copy">Copy</string>
@@ -100,6 +101,9 @@
 
     <!-- Preset Dialogs -->
     <string name="preset_picker_title">Choose Device Category</string>
+    <string name="preset_group_phones">Phones</string>
+    <string name="preset_group_cameras">Cameras</string>
+    <string name="preset_group_summary_fmt">%1$d brands • %2$d presets</string>
     <string name="preset_count_fmt">%1$d presets</string>
     <string name="preset_category_custom">Custom</string>
     <string name="preset_delete_custom_btn">Delete Custom Preset</string>

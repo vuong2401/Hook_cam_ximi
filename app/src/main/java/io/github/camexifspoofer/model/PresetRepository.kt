@@ -13,8 +13,19 @@ data class DevicePreset(
     val isCustom: Boolean = false
 )
 
+enum class DeviceGroup {
+    CUSTOM,
+    PHONE,
+    CAMERA
+}
+
 object PresetRepository {
     private const val KEY_CUSTOM_PRESETS = "custom_presets_json"
+
+    private val PHONE_CATEGORIES = setOf(
+        "Apple", "Samsung", "Xiaomi", "HUAWEI", "HONOR",
+        "OPPO", "OnePlus", "realme", "vivo", "iQOO"
+    )
 
     val builtInPresets: List<DevicePreset> = listOf(
         // Apple (Make chuẩn iOS: "Apple" | Phân khúc: Duo -> Pro Max -> Classic)
@@ -324,4 +335,19 @@ object PresetRepository {
 
     fun allPresets(prefs: SharedPreferences): List<DevicePreset> =
         loadCustomPresets(prefs) + builtInPresets
+
+    fun resolveGroup(preset: DevicePreset): DeviceGroup = when {
+        preset.isCustom || preset.category == "Tự tạo" -> DeviceGroup.CUSTOM
+        preset.category in PHONE_CATEGORIES -> DeviceGroup.PHONE
+        else -> DeviceGroup.CAMERA
+    }
+
+    fun groupsWithPresets(prefs: SharedPreferences): Map<DeviceGroup, List<DevicePreset>> {
+        val grouped = allPresets(prefs).groupBy { resolveGroup(it) }
+        return buildMap {
+            grouped[DeviceGroup.CUSTOM]?.takeIf { it.isNotEmpty() }?.let { put(DeviceGroup.CUSTOM, it) }
+            grouped[DeviceGroup.PHONE]?.takeIf { it.isNotEmpty() }?.let { put(DeviceGroup.PHONE, it) }
+            grouped[DeviceGroup.CAMERA]?.takeIf { it.isNotEmpty() }?.let { put(DeviceGroup.CAMERA, it) }
+        }
+    }
 }

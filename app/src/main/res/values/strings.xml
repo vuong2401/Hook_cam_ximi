@@ -12,6 +12,7 @@
     <!-- Common Actions -->
     <string name="action_save_apply">Lưu &amp; Áp dụng ngay</string>
     <string name="action_close">Đóng</string>
+    <string name="action_back">Quay lại</string>
     <string name="action_cancel">Hủy</string>
     <string name="action_save">Lưu</string>
     <string name="action_copy">Sao chép</string>
@@ -100,6 +101,9 @@
 
     <!-- Preset Dialogs -->
     <string name="preset_picker_title">Chọn nhóm thiết bị</string>
+    <string name="preset_group_phones">Điện thoại</string>
+    <string name="preset_group_cameras">Máy ảnh</string>
+    <string name="preset_group_summary_fmt">%1$d hãng • %2$d preset</string>
     <string name="preset_count_fmt">%1$d preset</string>
     <string name="preset_category_custom">Tự tạo</string>
     <string name="preset_delete_custom_btn">Xóa preset tự tạo</string>
