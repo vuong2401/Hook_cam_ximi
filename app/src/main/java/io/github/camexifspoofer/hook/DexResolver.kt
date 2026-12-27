@@ -1,5 +1,6 @@
 package io.github.camexifspoofer.hook
 
+import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -49,7 +50,10 @@ data class ResolvedTargets(
     val wmRenderEntryMethods: List<Method>, // Render/export methods on watermark.a
     val wmCanvasDrawMethods: List<Method>,  // Canvas draw methods on vs.g / Ds.b / vs.o / vs.a
     val wmLocationMethods: List<Method>,    // Methods on watermark.a taking android.location.Location
-    val wmClassicTextMethod: Method? = null // Optional classic non-Leica device watermark text getter
+    val wmClassicTextMethod: Method? = null,      // Optional classic non-Leica device watermark text getter
+    val wmSaveLocUserConfigMethod: Method? = null, // Optional LO5/d;->i(Application, boolean, Location, String)V
+    val wmCloudZipMethod: Method? = null,          // Optional Lcom/xiaomi/cam/watermark/a;->J()[B
+    val cloudWaterSetBytesMethod: Method? = null   // Optional Lyf/d;->h([B)V (APP5: CLOUD_WATER)
 ) {
     fun hasCoreExifTargets(): Boolean {
         return exifSetAttrMethod != null && (exifWriteBytesMethod != null || exifSyncMethod != null)
@@ -71,7 +75,10 @@ data class ResolvedTargets(
             wmImgGetPathMethod != null &&
             wmImgGetDefaultPathMethod != null &&
             wmBaseGetIdMethod != null &&
-            wmNativeImgLoadMethod != null
+            wmNativeImgLoadMethod != null &&
+            wmSaveLocUserConfigMethod != null &&
+            wmCloudZipMethod != null &&
+            cloudWaterSetBytesMethod != null
     }
 }
 
@@ -88,7 +95,7 @@ object DexResolver {
     private const val TARGET_680022300_VERSION_CODE = 680022300L
     private const val TARGET_680022300_VERSION_NAME = "6.8.002230.0"
 
-    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v5"
+    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v6"
 
     private const val K_EXIF_CLS = "dex_exif_cls"
     private const val K_EXIF_SYNC = "dex_exif_sync"
@@ -110,6 +117,9 @@ object DexResolver {
     private const val K_WM_NATIVE_CLS = "dex_wm_native_cls"
     private const val K_WM_NATIVE_LOAD = "dex_wm_native_load"
     private const val K_WM_CLASSIC_TEXT = "dex_wm_classic_text"
+    private const val K_WM_SAVE_LOC_UC = "dex_wm_save_loc_uc"
+    private const val K_WM_CLOUD_ZIP = "dex_wm_cloud_zip"
+    private const val K_CLOUD_WATER_SET = "dex_cloud_water_set"
     private const val K_EXTRA_WM_FP = "dex_extra_wm_fp_v3"
     private const val K_EXTRA_MIVI_LIST = "dex_extra_mivi_methods"
     private const val K_EXTRA_SUB_SER = "dex_extra_sub_ser"
@@ -352,6 +362,8 @@ object DexResolver {
         val wmTextBaseCls = wmModelCls?.superclass?.takeIf { it != Any::class.java && it != wmBaseCls }
             ?: runCatching { cl.loadClass("vs.o") }.getOrNull()
         val wmNativeCls = runCatching { cl.loadClass("Ds.b") }.getOrNull()
+        val locUtilCls = runCatching { cl.loadClass("O5.d") }.getOrNull()
+        val cloudWaterCls = runCatching { cl.loadClass("yf.d") }.getOrNull()
 
         val wmTextSer = findWmSerializeMethod(wmTextBaseCls, "e")
         val wmImgSer = findWmSerializeMethod(wmImgCls, "e")
@@ -416,7 +428,21 @@ object DexResolver {
             wmRenderEntryMethods = collectRenderEntryMethods(wmCls),
             wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls),
             wmLocationMethods = collectLocationMethods(wmCls),
-            wmClassicTextMethod = null
+            wmClassicTextMethod = null,
+            wmSaveLocUserConfigMethod = locUtilCls?.findDeclaredWithReturn(
+                "i",
+                Void.TYPE,
+                Application::class.java,
+                Boolean::class.javaPrimitiveType!!,
+                Location::class.java,
+                String::class.java
+            ),
+            wmCloudZipMethod = wmCls?.findDeclaredWithReturn("J", ByteArray::class.java),
+            cloudWaterSetBytesMethod = cloudWaterCls?.findDeclaredWithReturn(
+                "h",
+                Void.TYPE,
+                ByteArray::class.java
+            )
         )
     }
 
@@ -750,6 +776,70 @@ object DexResolver {
                     resolveClassicWatermarkTextMethod(bridge, cl)
                 }.getOrNull()
 
+                // Group 4: CLOUD_WATER / userConfig.json GPS sanitizers (all optional on non-Leica builds)
+                val wmSaveLocUserConfigMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings(
+                                "location_data_latlng",
+                                "location_data_address",
+                                "location_data_complete_address"
+                            )
+                            returnType = "void"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            usingStrings("saveLocationDataToUserConfig->isAllowShowLocation->")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmCloudZipMethod = runCatching {
+                    val md = (if (wmClassName != null) {
+                        bridge.findMethod {
+                            matcher {
+                                declaredClass = wmClassName
+                                usingStrings("userData/current")
+                                paramCount = 0
+                                returnType = "byte[]"
+                            }
+                        }.firstOrNull()
+                    } else null) ?: bridge.findMethod {
+                        matcher {
+                            usingStrings("userData/current", "targetPath")
+                            paramCount = 0
+                            returnType = "byte[]"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val cloudWaterSetBytesMethod = runCatching {
+                    val cwClassName = bridge.findMethod {
+                        matcher {
+                            usingStrings("CloudWaterIdentifier")
+                            paramCount = 0
+                            returnType = "java.lang.String"
+                        }
+                    }.firstOrNull()?.declaredClassName
+                        ?: bridge.findMethod {
+                            matcher {
+                                usingStrings(listOf("CLOUD_WATER"), StringMatchType.Contains, false)
+                            }
+                        }.firstOrNull()?.declaredClassName
+                    val cwCls = cwClassName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+                    cwCls?.declaredMethods?.singleOrNull { m ->
+                        !Modifier.isStatic(m.modifiers) &&
+                            !Modifier.isAbstract(m.modifiers) &&
+                            !Modifier.isNative(m.modifiers) &&
+                            m.returnType == Void.TYPE &&
+                            m.parameterTypes.size == 1 &&
+                            m.parameterTypes[0] == ByteArray::class.java
+                    }?.apply { isAccessible = true }
+                }.getOrNull()
+
                 if (cachePrefs != null &&
                     identity.fingerprint.isNotEmpty() &&
                     exifClassName != null &&
@@ -779,6 +869,9 @@ object DexResolver {
                             .putString(K_WM_NATIVE_CLS, wmNativeLoadData?.declaredClassName ?: "")
                             .putString(K_WM_NATIVE_LOAD, wmNativeLoadMethod?.name ?: "")
                             .putString(K_WM_CLASSIC_TEXT, serializeMethods(listOfNotNull(wmClassicTextMethod)))
+                            .putString(K_WM_SAVE_LOC_UC, serializeMethods(listOfNotNull(wmSaveLocUserConfigMethod)))
+                            .putString(K_WM_CLOUD_ZIP, serializeMethods(listOfNotNull(wmCloudZipMethod)))
+                            .putString(K_CLOUD_WATER_SET, serializeMethods(listOfNotNull(cloudWaterSetBytesMethod)))
                             .apply()
                     }
                 }
@@ -788,7 +881,9 @@ object DexResolver {
                     "DexKit resolved fp=${identity.fingerprint}, exif=$exifClassName(set=${setAttrMethod != null}, " +
                         "write=${writeMethod != null}, sync=${syncMethod != null}), " +
                         "wm=$wmClassName, img=${wmImgSerData?.declaredClassName}, " +
-                        "native=${wmNativeLoadData?.declaredClassName}, classic=${wmClassicTextMethod != null}"
+                        "native=${wmNativeLoadData?.declaredClassName}, classic=${wmClassicTextMethod != null}, " +
+                        "cloudLoc=${wmSaveLocUserConfigMethod != null}, cloudZip=${wmCloudZipMethod != null}, " +
+                        "cloudSeg=${cloudWaterSetBytesMethod != null}"
                 )
 
                 ResolvedTargets(
@@ -817,7 +912,10 @@ object DexResolver {
                     wmRenderEntryMethods = wmRenderEntryMethods,
                     wmCanvasDrawMethods = wmCanvasDrawMethods,
                     wmLocationMethods = wmLocationMethods,
-                    wmClassicTextMethod = wmClassicTextMethod
+                    wmClassicTextMethod = wmClassicTextMethod,
+                    wmSaveLocUserConfigMethod = wmSaveLocUserConfigMethod,
+                    wmCloudZipMethod = wmCloudZipMethod,
+                    cloudWaterSetBytesMethod = cloudWaterSetBytesMethod
                 )
             }
         } catch (t: Throwable) {
@@ -956,6 +1054,12 @@ object DexResolver {
 
             val classicMethod = deserializeMethods(prefs.getString(K_WM_CLASSIC_TEXT, "").orEmpty(), cl)
                 .firstOrNull()
+            val saveLocUcMethod = deserializeMethods(prefs.getString(K_WM_SAVE_LOC_UC, "").orEmpty(), cl)
+                .firstOrNull()
+            val cloudZipMethod = deserializeMethods(prefs.getString(K_WM_CLOUD_ZIP, "").orEmpty(), cl)
+                .firstOrNull()
+            val cloudWaterSetMethod = deserializeMethods(prefs.getString(K_CLOUD_WATER_SET, "").orEmpty(), cl)
+                .firstOrNull()
 
             ResolvedTargets(
                 exifSyncMethod = prefs.getString(K_EXIF_SYNC, "")?.takeIf { it.isNotEmpty() }
@@ -1023,7 +1127,10 @@ object DexResolver {
                     collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls)
                 }.getOrDefault(emptyList()),
                 wmLocationMethods = runCatching { collectLocationMethods(wmCls) }.getOrDefault(emptyList()),
-                wmClassicTextMethod = classicMethod
+                wmClassicTextMethod = classicMethod,
+                wmSaveLocUserConfigMethod = saveLocUcMethod,
+                wmCloudZipMethod = cloudZipMethod,
+                cloudWaterSetBytesMethod = cloudWaterSetMethod
             )
         } catch (_: Throwable) {
             null
