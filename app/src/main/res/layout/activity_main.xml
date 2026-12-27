@@ -425,7 +425,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="6dp"
                                 android:layout_weight="1"
-                                android:hint="ISO (VD: 100)"
+                                android:hint="ISO (1–65535, VD: 100)"
                                 app:boxStrokeColor="@color/md_theme_outline"
                                 app:hintTextColor="@color/md_theme_primary">
 
@@ -434,6 +434,7 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:inputType="number"
+                                    android:maxLength="5"
                                     android:singleLine="true"
                                     android:textColor="@color/md_theme_text_primary" />
                             </com.google.android.material.textfield.TextInputLayout>

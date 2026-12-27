@@ -98,6 +98,11 @@ data class SpoofConfig(
     }
 
     companion object {
+        const val MAX_ISO = 65535
+
+        fun parseClampedIso(raw: String): Int? =
+            raw.trim().toLongOrNull()?.takeIf { it > 0L }?.coerceAtMost(MAX_ISO.toLong())?.toInt()
+
         const val KEY_ENABLED = "enabled"
         const val KEY_MAKE = "make"
         const val KEY_MODEL = "model"

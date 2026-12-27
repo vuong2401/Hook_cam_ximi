@@ -519,7 +519,8 @@ class MainActivity : AppCompatActivity() {
         updateFocalPreview()
         etFNumber.setText(cfg.fNumber)
         etExposure.setText(cfg.exposureTime)
-        etIso.setText(cfg.iso)
+        val clampedIso = SpoofConfig.parseClampedIso(cfg.iso)?.toString() ?: cfg.iso
+        etIso.setText(clampedIso)
 
         swStripXiaomi.isChecked = cfg.stripXiaomiTags
         swStripGps.isChecked = cfg.stripGps
@@ -565,7 +566,10 @@ class MainActivity : AppCompatActivity() {
             focalCalcMode = selectedFocalCalcMode,
             fNumber = etFNumber.text?.toString().orEmpty().trim(),
             exposureTime = etExposure.text?.toString().orEmpty().trim(),
-            iso = etIso.text?.toString().orEmpty().trim(),
+            iso = run {
+                val rawIso = etIso.text?.toString().orEmpty().trim()
+                SpoofConfig.parseClampedIso(rawIso)?.toString() ?: rawIso
+            },
             softwareMode = swMode,
             softwareValue = swVal,
             lensMakeMode = lmkMode,
@@ -583,6 +587,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveConfigFromUi() {
         val cfg = buildConfigFromUi()
+        val currentIsoText = etIso.text?.toString().orEmpty().trim()
+        if (cfg.iso != currentIsoText) {
+            etIso.setText(cfg.iso)
+        }
         val local = createDeviceProtectedStorageContext().getSharedPreferences(CamExifApp.PREF_NAME, MODE_PRIVATE)
         cfg.saveTo(local)
         CamExifApp.xposedService?.let { svc ->

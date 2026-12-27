@@ -307,7 +307,7 @@ class CamExifModule : XposedModule() {
                 val newArgs = chain.args.toTypedArray()
                 if (newArgs.size >= 5) {
                     cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }?.let { newArgs[0] = it }
-                    cfg.iso.trim().toIntOrNull()?.takeIf { it > 0 }?.let { newArgs[1] = it }
+                    SpoofConfig.parseClampedIso(cfg.iso)?.let { newArgs[1] = it }
                     cfg.exposureTime.trim().takeIf { it.isNotEmpty() }?.let { raw ->
                         formatSpeedForWatermark(raw).takeIf { it.isNotEmpty() }?.let { newArgs[3] = it }
                     }
@@ -339,7 +339,7 @@ class CamExifModule : XposedModule() {
                     cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").toFloatOrNull()
                         ?.takeIf { it > 0f && it.isFinite() }
                         ?.let { newArgs[2] = it }
-                    cfg.iso.trim().toIntOrNull()?.takeIf { it > 0 }?.let { newArgs[3] = it }
+                    SpoofConfig.parseClampedIso(cfg.iso)?.let { newArgs[3] = it }
                 }
                 chain.proceed(newArgs)
             }
@@ -732,7 +732,7 @@ class CamExifModule : XposedModule() {
         cfg.exposureTime.trim().removeSuffix("s").removeSuffix("S").takeIf { it.isNotEmpty() }?.let { sp ->
             result = result.replace("@{speed}", sp)
         }
-        cfg.iso.trim().toIntOrNull()?.takeIf { it > 0 }?.let { isoVal ->
+        SpoofConfig.parseClampedIso(cfg.iso)?.let { isoVal ->
             result = result.replace("@{iso}", isoVal.toString())
         }
         return result
@@ -1375,13 +1375,13 @@ class CamExifModule : XposedModule() {
                     }
                 }
             }
-            cfg.iso.trim().toIntOrNull()?.takeIf { it > 0 }?.let { isoVal ->
-                val iso16 = isoVal.coerceAtMost(65535).toString()
-                setTag("PhotographicSensitivity", iso16)
-                setTag("ISOSpeedRatings", iso16)
+            SpoofConfig.parseClampedIso(cfg.iso)?.let { isoVal ->
+                val isoStr = isoVal.toString()
+                setTag("PhotographicSensitivity", isoStr)
+                setTag("ISOSpeedRatings", isoStr)
                 setTag("SensitivityType", "3")
-                setTag("ISOSpeed", isoVal.toString())
-                setTag("RecommendedExposureIndex", isoVal.toString())
+                setTag("ISOSpeed", isoStr)
+                setTag("RecommendedExposureIndex", isoStr)
             }
         }
 
