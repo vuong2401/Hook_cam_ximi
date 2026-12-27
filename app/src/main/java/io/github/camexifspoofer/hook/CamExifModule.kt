@@ -1343,7 +1343,6 @@ class CamExifModule : XposedModule() {
         if (cfg.customOpticalEnabled) {
             cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }?.let { f35 ->
                 setTag("FocalLengthIn35mmFilm", f35.toString())
-                setTag("FocalLength", "$f35/1")
             }
             cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").toDoubleOrNull()
                 ?.takeIf { it > 0.0 && it.isFinite() }
