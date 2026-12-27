@@ -601,14 +601,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun restartCameraWithRoot() {
+        val launchIntent = packageManager.getLaunchIntentForPackage("com.android.camera")
+        val launchComp = launchIntent?.component?.flattenToShortString()
+            ?.takeIf { it.matches(Regex("""[A-Za-z0-9_./$]+""")) }
+        val startCmd = buildString {
+            append("""am_ok() { o=$("$@" 2>&1); rc=$?; [ $rc -eq 0 ] && case "$o" in *Error*|*Exception*) return 1 ;; esac && return 0; return 1; }; """)
+            if (launchComp != null) {
+                append("am_ok am start --user 0 -n ").append(launchComp)
+                    .append(" || am_ok am start -n ").append(launchComp).append(" || ")
+            }
+            append("am_ok am start --user 0 -n com.android.camera/.Camera || ")
+            append("am_ok am start -n com.android.camera/.Camera || ")
+            append("monkey -p com.android.camera -c android.intent.category.LAUNCHER 1")
+        }
+
         Thread {
-            val cmd = "am force-stop com.android.camera && " +
+            val cmd = "am force-stop com.android.camera && { " +
                 "rm -f /data/user/0/com.android.camera/files/watermarks/*/*/mivi_*.json " +
                 "/data/user/0/com.android.camera/files/video_watermarks/*/*/mivi_*.json " +
                 "/data/user/0/com.android.camera/cache/cam_exif_trace.log " +
-                "/sdcard/Android/data/com.android.camera/files/cam_exif_trace.log 2>/dev/null; " +
-                "sleep 0.3 && " +
-                "(am start -n com.android.camera/.Camera || monkey -p com.android.camera -c android.intent.category.LAUNCHER 1)"
+                "/sdcard/Android/data/com.android.camera/files/cam_exif_trace.log 2>/dev/null || true; " +
+                "sleep 0.3 2>/dev/null || sleep 1; " +
+                startCmd +
+                "; }"
             val exitCode = runCatching {
                 val proc = ProcessBuilder("su", "-c", cmd)
                     .redirectErrorStream(true)
@@ -619,10 +634,9 @@ class MainActivity : AppCompatActivity() {
 
             if (exitCode != 0) {
                 runOnUiThread {
-                    val launchIntent = packageManager.getLaunchIntentForPackage("com.android.camera")
                     if (launchIntent != null) {
                         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        startActivity(launchIntent)
+                        runCatching { startActivity(launchIntent) }
                     } else {
                         Toast.makeText(
                             this,

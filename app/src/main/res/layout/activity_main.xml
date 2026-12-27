@@ -463,7 +463,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Leica &amp; Quyền riêng tư"
+                        android:text="Leica / Watermark &amp; Quyền riêng tư"
                         android:textColor="@color/md_theme_text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
@@ -482,7 +482,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Mặc định TẮT để giữ full thông tin Leica &amp; sửa ảnh trong Gallery."
+                        android:text="Mặc định TẮT để giữ full thông tin Leica / Xiaomi &amp; sửa ảnh trong Gallery."
                         android:textColor="@color/md_theme_text_secondary"
                         android:textSize="12.5sp" />
 

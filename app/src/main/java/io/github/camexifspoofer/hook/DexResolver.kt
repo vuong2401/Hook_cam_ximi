@@ -9,13 +9,22 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import org.luckypray.dexkit.DexKitBridge
-import org.luckypray.dexkit.query.enums.StringMatchType
+import java.io.File
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipFile
+
+data class ApkIdentity(
+    val versionCode: Long,
+    val versionName: String,
+    val fingerprint: String
+)
 
 data class ResolvedTargets(
-    val exifSyncMethod: Method?,            // Lvf/b;->Z()V
-    val exifWriteBytesMethod: Method?,      // Lvf/b;->f0([B)[B
+    val exifSyncMethod: Method?,            // Optional on HyperOS 1 non-Leica (Lvf/b;->Z()V)
+    val exifWriteBytesMethod: Method?,      // Lvf/b;->f0([B)[B (or saveJpeg/saveAttributes fallback)
     val exifSetAttrMethod: Method?,         // Lvf/b;->U(String, String)V
     val exifRemoveAttrMethod: Method?,      // Lvf/b;->N(String)V
     val exifGetAttrMethod: Method?,         // Lvf/b;->f(String)String
@@ -38,15 +47,29 @@ data class ResolvedTargets(
     val wmNativeImgLoadMethod: Method?,     // LDs/b;->f(Context, String)V
     val wmRenderEntryMethods: List<Method>, // Render/export methods on watermark.a
     val wmCanvasDrawMethods: List<Method>,  // Canvas draw methods on vs.g / Ds.b / vs.o / vs.a
-    val wmLocationMethods: List<Method>     // Methods on watermark.a taking android.location.Location
+    val wmLocationMethods: List<Method>,    // Methods on watermark.a taking android.location.Location
+    val wmClassicTextMethod: Method? = null // Optional classic non-Leica device watermark text getter
 ) {
-    fun hasAllCoreAndLogoTargets(): Boolean {
+    fun hasCoreExifTargets(): Boolean {
+        return exifSetAttrMethod != null && (exifWriteBytesMethod != null || exifSyncMethod != null)
+    }
+
+    fun hasAll680022300Targets(): Boolean {
         return exifSyncMethod != null &&
+            exifWriteBytesMethod != null &&
             exifSetAttrMethod != null &&
+            exifRemoveAttrMethod != null &&
+            exifGetAttrMethod != null &&
             wmSetDeviceMethod != null &&
+            wmSetMixExifMethod != null &&
+            wmSetStdExifMethod != null &&
             wmEnableIconMethod != null &&
             wmModelUpdateMethod != null &&
+            wmTextSerializeMethod != null &&
             wmImgSerializeMethod != null &&
+            wmImgGetPathMethod != null &&
+            wmImgGetDefaultPathMethod != null &&
+            wmBaseGetIdMethod != null &&
             wmNativeImgLoadMethod != null
     }
 }
@@ -61,7 +84,10 @@ data class ExtraWatermarkTargets(
 
 object DexResolver {
     private const val TAG = "CamExifDexResolver"
-    private const val KEY_CACHE_VER = "dex_cache_version_code_v4"
+    private const val TARGET_680022300_VERSION_CODE = 680022300L
+    private const val TARGET_680022300_VERSION_NAME = "6.8.002230.0"
+
+    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v5"
 
     private const val K_EXIF_CLS = "dex_exif_cls"
     private const val K_EXIF_SYNC = "dex_exif_sync"
@@ -82,79 +108,237 @@ object DexResolver {
     private const val K_WM_IMG_SER = "dex_wm_img_ser"
     private const val K_WM_NATIVE_CLS = "dex_wm_native_cls"
     private const val K_WM_NATIVE_LOAD = "dex_wm_native_load"
-    private const val K_EXTRA_WM_VER = "dex_extra_wm_ver_v2"
+    private const val K_WM_CLASSIC_TEXT = "dex_wm_classic_text"
+    private const val K_EXTRA_WM_FP = "dex_extra_wm_fp_v3"
     private const val K_EXTRA_MIVI_LIST = "dex_extra_mivi_methods"
     private const val K_EXTRA_SUB_SER = "dex_extra_sub_ser"
     private const val K_EXTRA_SUB_DRAW = "dex_extra_sub_draw"
     private const val K_EXTRA_SUB_LOC = "dex_extra_sub_loc"
     private const val K_EXTRA_STR_LOC = "dex_extra_str_loc"
 
+    fun readApkIdentity(apkPath: String, packageName: String): ApkIdentity {
+        var versionCode = 0L
+        var versionName = ""
+
+        runCatching {
+            val atCls = Class.forName("android.app.ActivityThread")
+            val app = runCatching {
+                atCls.getMethod("currentApplication").invoke(null) as? android.app.Application
+            }.getOrNull()
+            val ctx = app ?: runCatching {
+                val at = atCls.getMethod("currentActivityThread").invoke(null)
+                at?.let { atCls.getMethod("getSystemContext").invoke(it) as? Context }
+            }.getOrNull()
+            val pi = ctx?.packageManager?.getPackageInfo(packageName, 0)
+            if (pi != null) {
+                versionCode = pi.longVersionCode
+                versionName = pi.versionName.orEmpty()
+            }
+        }
+
+        val apkFile = File(apkPath)
+        val length = runCatching { apkFile.length() }.getOrDefault(0L)
+        val lastModified = runCatching { apkFile.lastModified() }.getOrDefault(0L)
+        var dexCrc = 0L
+
+        runCatching {
+            ZipFile(apkPath).use { zip ->
+                dexCrc = zip.getEntry("classes.dex")?.crc ?: 0L
+                if (versionCode <= 0L || versionName.isEmpty()) {
+                    val manifestEntry = zip.getEntry("AndroidManifest.xml")
+                    if (manifestEntry != null) {
+                        val manifestBytes = zip.getInputStream(manifestEntry).use { it.readBytes() }
+                        val (parsedCode, parsedName) = parseVersionFromManifestXml(manifestBytes)
+                        if (versionCode <= 0L && parsedCode > 0L) versionCode = parsedCode
+                        if (versionName.isEmpty() && parsedName.isNotEmpty()) versionName = parsedName
+                    }
+                }
+            }
+        }
+
+        val fingerprint = buildString {
+            if (versionCode > 0L) append("vc").append(versionCode)
+            if (length > 0L) {
+                if (isNotEmpty()) append('_')
+                append("len").append(length)
+            }
+            if (lastModified != 0L) {
+                if (isNotEmpty()) append('_')
+                append("ts").append(lastModified)
+            }
+            if (dexCrc != 0L) {
+                if (isNotEmpty()) append('_')
+                append("crc").append(dexCrc)
+            }
+        }
+
+        return ApkIdentity(versionCode, versionName, fingerprint)
+    }
+
+    private fun parseVersionFromManifestXml(bytes: ByteArray): Pair<Long, String> {
+        if (bytes.size < 8) return 0L to ""
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val rootType = buf.getShort(0).toInt() and 0xFFFF
+        val rootHdrSize = buf.getShort(2).toInt() and 0xFFFF
+        if (rootType != 0x0003 || rootHdrSize < 8) return 0L to ""
+
+        var pos = rootHdrSize
+        var strings: List<String> = emptyList()
+        var resIds = IntArray(0)
+        var vcLow = -1L
+        var vcMajor = 0L
+        var vName = ""
+
+        while (pos + 8 <= bytes.size) {
+            val type = buf.getShort(pos).toInt() and 0xFFFF
+            val hdrSize = buf.getShort(pos + 2).toInt() and 0xFFFF
+            val chunkSize = buf.getInt(pos + 4)
+            if (chunkSize < 8 || pos + chunkSize > bytes.size) break
+
+            when (type) {
+                0x0001 -> { // RES_XML_STRING_POOL_TYPE
+                    if (pos + 28 <= pos + chunkSize) {
+                        val strCount = buf.getInt(pos + 8)
+                        val flags = buf.getInt(pos + 16)
+                        val stringsStart = buf.getInt(pos + 20)
+                        val isUtf8 = (flags and 0x100) != 0
+                        val dataBase = pos + stringsStart
+                        val list = ArrayList<String>(strCount.coerceIn(0, 4096))
+                        for (i in 0 until strCount) {
+                            val offPos = pos + hdrSize + i * 4
+                            if (offPos + 4 > pos + chunkSize) break
+                            var p = dataBase + buf.getInt(offPos)
+                            if (p < dataBase || p >= pos + chunkSize) {
+                                list.add("")
+                                continue
+                            }
+                            if (isUtf8) {
+                                val c0 = bytes[p++].toInt() and 0xFF
+                                if ((c0 and 0x80) != 0) p++
+                                if (p >= pos + chunkSize) {
+                                    list.add("")
+                                    continue
+                                }
+                                val b0 = bytes[p++].toInt() and 0xFF
+                                val byteLen = if ((b0 and 0x80) != 0 && p < pos + chunkSize) {
+                                    ((b0 and 0x7F) shl 8) or (bytes[p++].toInt() and 0xFF)
+                                } else {
+                                    b0
+                                }
+                                if (p + byteLen <= pos + chunkSize) {
+                                    list.add(String(bytes, p, byteLen, Charsets.UTF_8))
+                                } else {
+                                    list.add("")
+                                }
+                            } else {
+                                if (p + 2 > pos + chunkSize) {
+                                    list.add("")
+                                    continue
+                                }
+                                val u0 = buf.getShort(p).toInt() and 0xFFFF
+                                p += 2
+                                val charLen = if ((u0 and 0x8000) != 0 && p + 2 <= pos + chunkSize) {
+                                    val u1 = buf.getShort(p).toInt() and 0xFFFF
+                                    p += 2
+                                    ((u0 and 0x7FFF) shl 16) or u1
+                                } else {
+                                    u0
+                                }
+                                val byteLen = charLen * 2
+                                if (p + byteLen <= pos + chunkSize) {
+                                    list.add(String(bytes, p, byteLen, Charsets.UTF_16LE))
+                                } else {
+                                    list.add("")
+                                }
+                            }
+                        }
+                        strings = list
+                    }
+                }
+                0x0180 -> { // RES_XML_RESOURCE_MAP_TYPE
+                    val count = (chunkSize - hdrSize) / 4
+                    if (count > 0 && pos + hdrSize + count * 4 <= pos + chunkSize) {
+                        resIds = IntArray(count) { idx -> buf.getInt(pos + hdrSize + idx * 4) }
+                    }
+                }
+                0x0102 -> { // RES_XML_START_ELEMENT_TYPE
+                    if (pos + hdrSize + 14 <= pos + chunkSize) {
+                        val elemNameIdx = buf.getInt(pos + hdrSize + 4)
+                        val elemName = strings.getOrNull(elemNameIdx)
+                        if (elemName == "manifest") {
+                            val attrStart = buf.getShort(pos + hdrSize + 8).toInt() and 0xFFFF
+                            val attrSize = buf.getShort(pos + hdrSize + 10).toInt() and 0xFFFF
+                            val attrCount = buf.getShort(pos + hdrSize + 12).toInt() and 0xFFFF
+                            if (attrSize >= 20) {
+                                for (k in 0 until attrCount) {
+                                    val aPos = pos + hdrSize + attrStart + k * attrSize
+                                    if (aPos + 20 > pos + chunkSize) break
+                                    val nameIdx = buf.getInt(aPos + 4)
+                                    val rawIdx = buf.getInt(aPos + 8)
+                                    val dataType = bytes[aPos + 15].toInt() and 0xFF
+                                    val data = buf.getInt(aPos + 16)
+                                    val resId = if (nameIdx in resIds.indices) resIds[nameIdx] else 0
+                                    val attrName = strings.getOrNull(nameIdx)
+                                    if (resId == 0x0101021b || attrName == "versionCode") {
+                                        if (dataType == 0x10 || dataType == 0x11) {
+                                            vcLow = data.toLong() and 0xFFFFFFFFL
+                                        }
+                                    } else if (resId == 0x01010576 || attrName == "versionCodeMajor") {
+                                        if (dataType == 0x10 || dataType == 0x11) {
+                                            vcMajor = data.toLong() and 0xFFFFFFFFL
+                                        }
+                                    } else if (resId == 0x0101021c || attrName == "versionName") {
+                                        vName = if (dataType == 0x03) {
+                                            strings.getOrNull(data).orEmpty()
+                                        } else {
+                                            strings.getOrNull(rawIdx).orEmpty()
+                                        }
+                                    }
+                                }
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+            pos += chunkSize
+        }
+
+        val fullVc = if (vcLow >= 0L) (vcMajor shl 32) or vcLow else 0L
+        return fullVc to vName
+    }
+
     fun resolve(
         apkPath: String,
-        versionCode: Long,
+        identity: ApkIdentity,
         classLoader: ClassLoader,
         cachePrefs: SharedPreferences?
     ): ResolvedTargets {
-        // 1. Instant fast-path reflection check for MiuiCamera 6.8.002230.0 (<1ms, avoids DexKit delay)
-        val fast = resolveKnown680022300(classLoader)
-        if (fast.hasAllCoreAndLogoTargets()) {
-            Log.i(TAG, "Resolved all targets via fast-path reflection")
-            return fast
+        // 1. Instant fast-path reflection only when MiuiCamera 6.8.002230.0 is verified AND all signatures match
+        val isKnown680022300 = identity.versionCode == TARGET_680022300_VERSION_CODE ||
+            identity.versionName == TARGET_680022300_VERSION_NAME
+        if (isKnown680022300) {
+            val fast = resolveKnown680022300(classLoader)
+            if (fast.hasAll680022300Targets()) {
+                Log.i(TAG, "Resolved all targets via fast-path reflection (MiuiCamera 6.8.002230.0)")
+                return fast
+            }
         }
 
-        // 2. Try cached mapping for this exact MiuiCamera versionCode
-        if (cachePrefs != null && versionCode > 0L && cachePrefs.getLong(KEY_CACHE_VER, -1L) == versionCode) {
+        // 2. Try cached mapping keyed by APK fingerprint (works for both Leica & non-Leica builds)
+        if (cachePrefs != null &&
+            identity.fingerprint.isNotEmpty() &&
+            cachePrefs.getString(KEY_CACHE_FP, "") == identity.fingerprint
+        ) {
             val cached = loadFromCache(cachePrefs, classLoader)
-            if (cached != null && cached.hasAllCoreAndLogoTargets()) {
-                Log.i(TAG, "Loaded cached hook targets for MiuiCamera v$versionCode")
+            if (cached != null && cached.hasCoreExifTargets()) {
+                Log.i(TAG, "Loaded cached hook targets for ${identity.fingerprint}")
                 return cached
             }
         }
 
-        // 3. Dynamic DexKit scan by stable string anchors
-        val scanned = scanWithDexKit(apkPath, classLoader, cachePrefs, versionCode)
-        if (scanned.exifSyncMethod != null || scanned.wmSetDeviceMethod != null) {
-            return mergeTargets(scanned, fast)
-        }
-
-        return fast
-    }
-
-    private fun mergeTargets(primary: ResolvedTargets, fallback: ResolvedTargets): ResolvedTargets {
-        val wmCls = primary.wmCls ?: fallback.wmCls
-        val wmTextBaseCls = primary.wmTextBaseCls ?: fallback.wmTextBaseCls
-        val wmImgCls = primary.wmImgCls ?: fallback.wmImgCls
-        val wmBaseCls = primary.wmBaseCls ?: fallback.wmBaseCls
-        val wmNativeCls = primary.wmNativeCls ?: fallback.wmNativeCls
-        return ResolvedTargets(
-            exifSyncMethod = primary.exifSyncMethod ?: fallback.exifSyncMethod,
-            exifWriteBytesMethod = primary.exifWriteBytesMethod ?: fallback.exifWriteBytesMethod,
-            exifSetAttrMethod = primary.exifSetAttrMethod ?: fallback.exifSetAttrMethod,
-            exifRemoveAttrMethod = primary.exifRemoveAttrMethod ?: fallback.exifRemoveAttrMethod,
-            exifGetAttrMethod = primary.exifGetAttrMethod ?: fallback.exifGetAttrMethod,
-            wmCls = wmCls,
-            wmModelCls = primary.wmModelCls ?: fallback.wmModelCls,
-            wmTextBaseCls = wmTextBaseCls,
-            wmImgCls = wmImgCls,
-            wmBaseCls = wmBaseCls,
-            wmNativeCls = wmNativeCls,
-            wmSetDeviceMethod = primary.wmSetDeviceMethod ?: fallback.wmSetDeviceMethod,
-            wmSetMixExifMethod = primary.wmSetMixExifMethod ?: fallback.wmSetMixExifMethod,
-            wmSetStdExifMethod = primary.wmSetStdExifMethod ?: fallback.wmSetStdExifMethod,
-            wmEnableIconMethod = primary.wmEnableIconMethod ?: fallback.wmEnableIconMethod,
-            wmModelUpdateMethod = primary.wmModelUpdateMethod ?: fallback.wmModelUpdateMethod,
-            wmTextSerializeMethod = primary.wmTextSerializeMethod ?: fallback.wmTextSerializeMethod,
-            wmImgSerializeMethod = primary.wmImgSerializeMethod ?: fallback.wmImgSerializeMethod,
-            wmImgGetPathMethod = primary.wmImgGetPathMethod ?: fallback.wmImgGetPathMethod,
-            wmImgGetDefaultPathMethod = primary.wmImgGetDefaultPathMethod ?: fallback.wmImgGetDefaultPathMethod,
-            wmBaseGetIdMethod = primary.wmBaseGetIdMethod ?: fallback.wmBaseGetIdMethod,
-            wmNativeImgLoadMethod = primary.wmNativeImgLoadMethod ?: fallback.wmNativeImgLoadMethod,
-            wmRenderEntryMethods = primary.wmRenderEntryMethods.ifEmpty { collectRenderEntryMethods(wmCls) },
-            wmCanvasDrawMethods = primary.wmCanvasDrawMethods.ifEmpty {
-                collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls)
-            },
-            wmLocationMethods = primary.wmLocationMethods.ifEmpty { collectLocationMethods(wmCls) }
-        )
+        // 3. Dynamic DexKit scan by stable string anchors with per-hook graceful degradation
+        return scanWithDexKit(apkPath, classLoader, cachePrefs, identity)
     }
 
     private fun resolveKnown680022300(cl: ClassLoader): ResolvedTargets {
@@ -172,46 +356,51 @@ object DexResolver {
         val wmImgSer = findWmSerializeMethod(wmImgCls, "e")
 
         return ResolvedTargets(
-            exifSyncMethod = exifCls?.findDeclared("Z"),
-            exifWriteBytesMethod = exifCls?.findDeclared("f0", ByteArray::class.java),
-            exifSetAttrMethod = exifCls?.findDeclared("U", String::class.java, String::class.java),
-            exifRemoveAttrMethod = exifCls?.findDeclared("N", String::class.java),
-            exifGetAttrMethod = exifCls?.findDeclared("f", String::class.java),
+            exifSyncMethod = exifCls?.findDeclaredWithReturn("Z", Void.TYPE),
+            exifWriteBytesMethod = exifCls?.findDeclaredWithReturn("f0", ByteArray::class.java, ByteArray::class.java),
+            exifSetAttrMethod = exifCls?.findDeclaredWithReturn("U", Void.TYPE, String::class.java, String::class.java),
+            exifRemoveAttrMethod = exifCls?.findDeclaredWithReturn("N", Void.TYPE, String::class.java),
+            exifGetAttrMethod = exifCls?.findDeclaredWithReturn("f", String::class.java, String::class.java),
             wmCls = wmCls,
             wmModelCls = wmModelCls,
             wmTextBaseCls = wmTextBaseCls,
             wmImgCls = wmImgCls,
             wmBaseCls = wmBaseCls,
             wmNativeCls = wmNativeCls,
-            wmSetDeviceMethod = wmCls?.findDeclared(
+            wmSetDeviceMethod = wmCls?.findDeclaredWithReturn(
                 "J0",
+                Void.TYPE,
                 String::class.java,
                 String::class.java,
                 Boolean::class.javaPrimitiveType!!
             ),
-            wmSetMixExifMethod = wmCls?.findDeclared(
+            wmSetMixExifMethod = wmCls?.findDeclaredWithReturn(
                 "E0",
+                Void.TYPE,
                 Int::class.javaPrimitiveType!!,
                 Int::class.javaPrimitiveType!!,
                 String::class.java,
                 String::class.java,
                 Float::class.javaPrimitiveType!!
             ),
-            wmSetStdExifMethod = wmCls?.findDeclared(
+            wmSetStdExifMethod = wmCls?.findDeclaredWithReturn(
                 "v0",
+                Void.TYPE,
                 Int::class.javaPrimitiveType!!,
                 String::class.java,
                 Float::class.javaPrimitiveType!!,
                 Int::class.javaPrimitiveType!!
             ),
-            wmEnableIconMethod = wmCls?.findDeclared(
+            wmEnableIconMethod = wmCls?.findDeclaredWithReturn(
                 "g",
+                Void.TYPE,
                 String::class.java,
                 String::class.java,
                 Boolean::class.javaPrimitiveType!!
             ),
-            wmModelUpdateMethod = wmModelCls?.findDeclared(
+            wmModelUpdateMethod = wmModelCls?.findDeclaredWithReturn(
                 "o",
+                Void.TYPE,
                 String::class.java,
                 String::class.java,
                 Boolean::class.javaPrimitiveType!!,
@@ -219,13 +408,14 @@ object DexResolver {
             ),
             wmTextSerializeMethod = wmTextSer,
             wmImgSerializeMethod = wmImgSer,
-            wmImgGetPathMethod = wmImgCls?.findDeclared("i"),
-            wmImgGetDefaultPathMethod = wmImgCls?.findDeclared("j"),
-            wmBaseGetIdMethod = wmBaseCls?.findDeclared("h"),
-            wmNativeImgLoadMethod = wmNativeCls?.findDeclared("f", Context::class.java, String::class.java),
+            wmImgGetPathMethod = wmImgCls?.findDeclaredWithReturn("i", String::class.java),
+            wmImgGetDefaultPathMethod = wmImgCls?.findDeclaredWithReturn("j", String::class.java),
+            wmBaseGetIdMethod = wmBaseCls?.findDeclaredWithReturn("h", String::class.java),
+            wmNativeImgLoadMethod = wmNativeCls?.findDeclaredWithReturn("f", Void.TYPE, Context::class.java, String::class.java),
             wmRenderEntryMethods = collectRenderEntryMethods(wmCls),
             wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls),
-            wmLocationMethods = collectLocationMethods(wmCls)
+            wmLocationMethods = collectLocationMethods(wmCls),
+            wmClassicTextMethod = null
         )
     }
 
@@ -301,165 +491,280 @@ object DexResolver {
         apkPath: String,
         cl: ClassLoader,
         cachePrefs: SharedPreferences?,
-        versionCode: Long
+        identity: ApkIdentity
     ): ResolvedTargets {
         return try {
             System.loadLibrary("dexkit")
             DexKitBridge.create(apkPath).use { bridge ->
-                val syncData = bridge.findMethod {
-                    matcher {
-                        usingStrings("XiaomiInfo")
-                        paramCount = 0
-                        returnType = "void"
-                    }
-                }.firstOrNull()
-
-                val exifClassName = syncData?.declaredClassName
-                val exifCls = exifClassName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
-
-                val writeData = if (exifClassName != null) {
-                    bridge.findMethod {
-                        searchPackages(exifClassName.substringBeforeLast('.', ""))
-                        matcher {
-                            declaredClass = exifClassName
-                            usingStrings("writeExifSegment error ")
-                            paramTypes("byte[]")
-                        }
-                    }.firstOrNull()
-                } else null
-
-                val setAttrData = if (exifClassName != null) {
+                // Group 1: Core EXIF (must work independently even if Leica/XiaomiInfo hooks are absent)
+                val setAttrMatches = runCatching {
                     bridge.findMethod {
                         matcher {
-                            declaredClass = exifClassName
                             usingStrings("setAttribute overrun IFD length tag = ")
                             paramTypes("java.lang.String", "java.lang.String")
                             returnType = "void"
                         }
+                    }.toList()
+                }.getOrDefault(emptyList())
+
+                val writeMatches = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("writeExifSegment error ")
+                            paramTypes("byte[]")
+                        }
+                    }.toList()
+                }.getOrDefault(emptyList()).ifEmpty {
+                    runCatching {
+                        bridge.findMethod {
+                            matcher {
+                                usingStrings("writeExifSegment error ")
+                            }
+                        }.toList()
+                    }.getOrDefault(emptyList())
+                }
+
+                val syncMatches = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("XiaomiInfo")
+                            paramCount = 0
+                            returnType = "void"
+                        }
+                    }.toList()
+                }.getOrDefault(emptyList())
+
+                val exifClassName = setAttrMatches.firstOrNull { s ->
+                    writeMatches.any { it.declaredClassName == s.declaredClassName }
+                }?.declaredClassName
+                    ?: setAttrMatches.firstOrNull()?.declaredClassName
+                    ?: writeMatches.firstOrNull()?.declaredClassName
+                    ?: syncMatches.firstOrNull()?.declaredClassName
+
+                val exifCls = exifClassName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+
+                val setAttrMethod = runCatching {
+                    val md = setAttrMatches.firstOrNull { it.declaredClassName == exifClassName }
+                        ?: setAttrMatches.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val writeMethod = runCatching {
+                    val md = writeMatches.firstOrNull { it.declaredClassName == exifClassName }
+                        ?: writeMatches.firstOrNull()
+                        ?: if (exifClassName != null) {
+                            bridge.findMethod {
+                                matcher {
+                                    declaredClass = exifClassName
+                                    usingStrings("saveJpegAttributes starting with")
+                                }
+                            }.firstOrNull() ?: bridge.findMethod {
+                                matcher {
+                                    declaredClass = exifClassName
+                                    usingStrings("Failed to save new file. Original file is stored in ")
+                                    paramCount = 0
+                                    returnType = "void"
+                                }
+                            }.firstOrNull()
+                        } else null
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                // Optional on HyperOS 1 non-Leica builds
+                val syncMethod = runCatching {
+                    val md = syncMatches.firstOrNull { it.declaredClassName == exifClassName }
+                        ?: syncMatches.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val getAttrMethod = runCatching {
+                    if (exifClassName == null) return@runCatching null
+                    val md = bridge.findMethod {
+                        matcher {
+                            declaredClass = exifClassName
+                            usingStrings("tag shouldn't be null")
+                            paramTypes("java.lang.String")
+                            returnType = "java.lang.String"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            declaredClass = exifClassName
+                            usingStrings("GPSTimeStamp")
+                            paramTypes("java.lang.String")
+                            returnType = "java.lang.String"
+                        }
                     }.firstOrNull()
-                } else null
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                        ?: exifCls?.findDeclaredWithReturn("f", String::class.java, String::class.java)
+                        ?: exifCls?.declaredMethods?.singleOrNull { m ->
+                            m.returnType == String::class.java &&
+                                m.parameterTypes.size == 1 &&
+                                m.parameterTypes[0] == String::class.java
+                        }?.apply { isAccessible = true }
+                }.getOrNull()
 
-                val removeAttrMethod = exifCls?.declaredMethods?.firstOrNull { m ->
-                    m.returnType == Void.TYPE &&
-                        m.parameterTypes.size == 1 &&
-                        m.parameterTypes[0] == String::class.java &&
-                        m.name == "N"
-                } ?: exifCls?.declaredMethods?.firstOrNull { m ->
-                    m.returnType == Void.TYPE &&
-                        m.parameterTypes.size == 1 &&
-                        m.parameterTypes[0] == String::class.java
-                }
+                val removeAttrMethod = runCatching {
+                    if (exifCls == null || exifClassName == null) return@runCatching null
+                    val loadPathNames = bridge.findMethod {
+                        matcher {
+                            declaredClass = exifClassName
+                            usingStrings("filename cannot be null")
+                            paramTypes("java.lang.String")
+                            returnType = "void"
+                        }
+                    }.mapNotNull { runCatching { it.getMethodInstance(cl).name }.getOrNull() }.toSet()
 
-                val getAttrMethod = exifCls?.declaredMethods?.firstOrNull { m ->
-                    m.returnType == String::class.java &&
-                        m.parameterTypes.size == 1 &&
-                        m.parameterTypes[0] == String::class.java &&
-                        m.name == "f"
-                } ?: exifCls?.declaredMethods?.firstOrNull { m ->
-                    m.returnType == String::class.java &&
-                        m.parameterTypes.size == 1 &&
-                        m.parameterTypes[0] == String::class.java
-                }
-
-                val wmDevData = bridge.findMethod {
-                    matcher {
-                        usingStrings("deviceLogo", "deviceName")
-                        paramTypes("java.lang.String", "java.lang.String", "boolean")
-                        returnType = "void"
+                    val candidates = exifCls.declaredMethods.filter { m ->
+                        m.returnType == Void.TYPE &&
+                            m.parameterTypes.size == 1 &&
+                            m.parameterTypes[0] == String::class.java &&
+                            m.name !in loadPathNames
                     }
-                }.firstOrNull()
+                    (candidates.firstOrNull { it.name == "N" } ?: candidates.singleOrNull())
+                        ?.apply { isAccessible = true }
+                }.getOrNull()
 
-                val wmClassName = wmDevData?.declaredClassName ?: "com.xiaomi.cam.watermark.a"
-                val wmCls = runCatching { cl.loadClass(wmClassName) }.getOrNull()
+                // Group 2: Leica / MIVI Watermark (all optional; isolate every lookup independently)
+                val wmDevData = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("deviceLogo", "deviceName")
+                            paramTypes("java.lang.String", "java.lang.String", "boolean")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                }.getOrNull()
 
-                val wmMixData = bridge.findMethod {
-                    matcher {
-                        declaredClass = wmClassName
-                        usingStrings("updateMixTextExifString start: ")
-                        paramTypes("int", "int", "java.lang.String", "java.lang.String", "float")
-                        returnType = "void"
-                    }
-                }.firstOrNull()
+                val wmMixData = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            wmDevData?.declaredClassName?.let { declaredClass = it }
+                            usingStrings("updateMixTextExifString start: ")
+                            paramTypes("int", "int", "java.lang.String", "java.lang.String", "float")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                }.getOrNull()
 
-                val wmIconData = bridge.findMethod {
-                    matcher {
-                        declaredClass = wmClassName
-                        usingStrings("mi_logo", "mi_logo_switch")
-                        paramTypes("java.lang.String", "java.lang.String", "boolean")
-                        returnType = "void"
-                    }
-                }.firstOrNull()
+                val wmIconData = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            (wmDevData?.declaredClassName ?: wmMixData?.declaredClassName)?.let { declaredClass = it }
+                            usingStrings("mi_logo", "mi_logo_switch")
+                            paramTypes("java.lang.String", "java.lang.String", "boolean")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                }.getOrNull()
 
-                val wmStdMethod = wmCls?.declaredMethods?.firstOrNull { m ->
-                    m.returnType == Void.TYPE &&
-                        m.parameterTypes.contentEquals(
-                            arrayOf(
-                                Int::class.javaPrimitiveType,
-                                String::class.java,
-                                Float::class.javaPrimitiveType,
-                                Int::class.javaPrimitiveType
+                val wmClassName = wmDevData?.declaredClassName
+                    ?: wmMixData?.declaredClassName
+                    ?: wmIconData?.declaredClassName
+                val wmCls = wmClassName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+
+                val wmStdMethod = runCatching {
+                    wmCls?.declaredMethods?.firstOrNull { m ->
+                        m.returnType == Void.TYPE &&
+                            m.parameterTypes.contentEquals(
+                                arrayOf(
+                                    Int::class.javaPrimitiveType,
+                                    String::class.java,
+                                    Float::class.javaPrimitiveType,
+                                    Int::class.javaPrimitiveType
+                                )
                             )
-                        )
-                }?.apply { isAccessible = true }
+                    }?.apply { isAccessible = true }
+                }.getOrNull()
 
-                val wmModelUpdData = bridge.findMethod {
-                    matcher {
-                        usingStrings("updateModelString: ")
-                        paramTypes("java.lang.String", "java.lang.String", "boolean", "boolean")
-                        returnType = "void"
-                    }
-                }.firstOrNull()
+                val wmModelUpdData = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("updateModelString: ")
+                            paramTypes("java.lang.String", "java.lang.String", "boolean", "boolean")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                }.getOrNull()
 
-                val wmModelCls = wmModelUpdData?.declaredClassName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+                val wmModelCls = wmModelUpdData?.declaredClassName?.let {
+                    runCatching { cl.loadClass(it) }.getOrNull()
+                }
 
-                val wmImgSerData = bridge.findMethod {
-                    matcher {
-                        usingStrings("imageMiviPath", "imagePathDefault")
-                        paramCount = 4
-                        returnType = "void"
-                    }
-                }.firstOrNull()
+                val wmImgSerData = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("imageMiviPath", "imagePathDefault")
+                            paramCount = 4
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                }.getOrNull()
 
-                val wmImgCls = wmImgSerData?.declaredClassName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+                val wmImgCls = wmImgSerData?.declaredClassName?.let {
+                    runCatching { cl.loadClass(it) }.getOrNull()
+                }
                 val wmBaseCls = wmImgCls?.superclass?.takeIf { it != Any::class.java }
                 val wmTextBaseCls = wmModelCls?.superclass?.takeIf { it != Any::class.java && it != wmBaseCls }
 
-                val wmNativeLoadData = bridge.findMethod {
-                    matcher {
-                        usingStrings("native_device_logo", "native_leica_logo")
-                        paramTypes("android.content.Context", "java.lang.String")
-                        returnType = "void"
-                    }
-                }.firstOrNull()
+                val wmNativeLoadData = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("native_device_logo", "native_leica_logo")
+                            paramTypes("android.content.Context", "java.lang.String")
+                            returnType = "void"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            usingStrings("native_device_logo")
+                            paramTypes("android.content.Context", "java.lang.String")
+                            returnType = "void"
+                        }
+                    }.singleOrNull()
+                }.getOrNull()
 
-                val wmNativeCls = wmNativeLoadData?.declaredClassName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+                val wmNativeCls = wmNativeLoadData?.declaredClassName?.let {
+                    runCatching { cl.loadClass(it) }.getOrNull()
+                }
 
-                val syncMethod = syncData?.getMethodInstance(cl)?.apply { isAccessible = true }
-                val writeMethod = writeData?.getMethodInstance(cl)?.apply { isAccessible = true }
-                val setAttrMethod = setAttrData?.getMethodInstance(cl)?.apply { isAccessible = true }
-                val wmDevMethod = wmDevData?.getMethodInstance(cl)?.apply { isAccessible = true }
-                val wmMixMethod = wmMixData?.getMethodInstance(cl)?.apply { isAccessible = true }
-                val wmIconMethod = wmIconData?.getMethodInstance(cl)?.apply { isAccessible = true }
-                val wmModelUpdMethod = wmModelUpdData?.getMethodInstance(cl)?.apply { isAccessible = true }
-                val wmTextSerMethod = findWmSerializeMethod(wmTextBaseCls, "e")
-                val wmImgSerMethod = wmImgSerData?.getMethodInstance(cl)?.apply { isAccessible = true }
-                val wmNativeLoadMethod = wmNativeLoadData?.getMethodInstance(cl)?.apply { isAccessible = true }
+                val wmDevMethod = runCatching { wmDevData?.getMethodInstance(cl)?.apply { isAccessible = true } }.getOrNull()
+                val wmMixMethod = runCatching { wmMixData?.getMethodInstance(cl)?.apply { isAccessible = true } }.getOrNull()
+                val wmIconMethod = runCatching { wmIconData?.getMethodInstance(cl)?.apply { isAccessible = true } }.getOrNull()
+                val wmModelUpdMethod = runCatching { wmModelUpdData?.getMethodInstance(cl)?.apply { isAccessible = true } }.getOrNull()
+                val wmTextSerMethod = runCatching { findWmSerializeMethod(wmTextBaseCls, "e") }.getOrNull()
+                val wmImgSerMethod = runCatching { wmImgSerData?.getMethodInstance(cl)?.apply { isAccessible = true } }.getOrNull()
+                val wmNativeLoadMethod = runCatching { wmNativeLoadData?.getMethodInstance(cl)?.apply { isAccessible = true } }.getOrNull()
 
-                val wmImgGetPath = wmImgCls?.findDeclared("i")
-                val wmImgGetDefaultPath = wmImgCls?.findDeclared("j")
-                val wmBaseGetId = wmBaseCls?.findDeclared("h")
+                val wmImgGetPath = wmImgCls?.findDeclaredWithReturn("i", String::class.java)
+                val wmImgGetDefaultPath = wmImgCls?.findDeclaredWithReturn("j", String::class.java)
+                val wmBaseGetId = wmBaseCls?.findDeclaredWithReturn("h", String::class.java)
 
-                if (cachePrefs != null && versionCode > 0L && exifClassName != null && syncMethod != null && setAttrMethod != null) {
+                val wmRenderEntryMethods = runCatching { collectRenderEntryMethods(wmCls) }.getOrDefault(emptyList())
+                val wmCanvasDrawMethods = runCatching {
+                    collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls)
+                }.getOrDefault(emptyList())
+                val wmLocationMethods = runCatching { collectLocationMethods(wmCls) }.getOrDefault(emptyList())
+
+                // Group 3: Classic non-Leica device watermark text (optional, strict single-match)
+                val wmClassicTextMethod = runCatching {
+                    resolveClassicWatermarkTextMethod(bridge, cl)
+                }.getOrNull()
+
+                if (cachePrefs != null &&
+                    identity.fingerprint.isNotEmpty() &&
+                    exifClassName != null &&
+                    setAttrMethod != null &&
+                    (writeMethod != null || syncMethod != null)
+                ) {
                     runCatching {
                         cachePrefs.edit()
-                            .putLong(KEY_CACHE_VER, versionCode)
+                            .putString(KEY_CACHE_FP, identity.fingerprint)
                             .putString(K_EXIF_CLS, exifClassName)
-                            .putString(K_EXIF_SYNC, syncMethod.name)
-                            .putString(K_EXIF_WRITE, writeMethod?.name ?: "")
+                            .putString(K_EXIF_SYNC, syncMethod?.name ?: "")
+                            .putString(K_EXIF_WRITE, serializeMethods(listOfNotNull(writeMethod)))
                             .putString(K_EXIF_SET, setAttrMethod.name)
                             .putString(K_EXIF_REM, removeAttrMethod?.name ?: "")
                             .putString(K_EXIF_GET, getAttrMethod?.name ?: "")
-                            .putString(K_WM_CLS, wmClassName)
+                            .putString(K_WM_CLS, wmClassName ?: "")
                             .putString(K_WM_DEV, wmDevMethod?.name ?: "")
                             .putString(K_WM_MIX, wmMixMethod?.name ?: "")
                             .putString(K_WM_STD, wmStdMethod?.name ?: "")
@@ -472,21 +777,25 @@ object DexResolver {
                             .putString(K_WM_IMG_SER, wmImgSerMethod?.name ?: "")
                             .putString(K_WM_NATIVE_CLS, wmNativeLoadData?.declaredClassName ?: "")
                             .putString(K_WM_NATIVE_LOAD, wmNativeLoadMethod?.name ?: "")
+                            .putString(K_WM_CLASSIC_TEXT, serializeMethods(listOfNotNull(wmClassicTextMethod)))
                             .apply()
                     }
                 }
 
                 Log.i(
                     TAG,
-                    "DexKit resolved exif=$exifClassName, wm=$wmClassName, img=${wmImgSerData?.declaredClassName}, native=${wmNativeLoadData?.declaredClassName}"
+                    "DexKit resolved fp=${identity.fingerprint}, exif=$exifClassName(set=${setAttrMethod != null}, " +
+                        "write=${writeMethod != null}, sync=${syncMethod != null}), " +
+                        "wm=$wmClassName, img=${wmImgSerData?.declaredClassName}, " +
+                        "native=${wmNativeLoadData?.declaredClassName}, classic=${wmClassicTextMethod != null}"
                 )
 
                 ResolvedTargets(
                     exifSyncMethod = syncMethod,
                     exifWriteBytesMethod = writeMethod,
                     exifSetAttrMethod = setAttrMethod,
-                    exifRemoveAttrMethod = removeAttrMethod?.apply { isAccessible = true },
-                    exifGetAttrMethod = getAttrMethod?.apply { isAccessible = true },
+                    exifRemoveAttrMethod = removeAttrMethod,
+                    exifGetAttrMethod = getAttrMethod,
                     wmCls = wmCls,
                     wmModelCls = wmModelCls,
                     wmTextBaseCls = wmTextBaseCls,
@@ -504,9 +813,10 @@ object DexResolver {
                     wmImgGetDefaultPathMethod = wmImgGetDefaultPath,
                     wmBaseGetIdMethod = wmBaseGetId,
                     wmNativeImgLoadMethod = wmNativeLoadMethod,
-                    wmRenderEntryMethods = collectRenderEntryMethods(wmCls),
-                    wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls),
-                    wmLocationMethods = collectLocationMethods(wmCls)
+                    wmRenderEntryMethods = wmRenderEntryMethods,
+                    wmCanvasDrawMethods = wmCanvasDrawMethods,
+                    wmLocationMethods = wmLocationMethods,
+                    wmClassicTextMethod = wmClassicTextMethod
                 )
             }
         } catch (t: Throwable) {
@@ -516,14 +826,104 @@ object DexResolver {
                 null, null, null, null, null, null,
                 null, null, null, null, null, null,
                 null, null, null, null, null,
-                emptyList(), emptyList(), emptyList()
+                emptyList(), emptyList(), emptyList(),
+                null
             )
         }
     }
 
+    private fun resolveClassicWatermarkTextMethod(bridge: DexKitBridge, cl: ClassLoader): Method? {
+        fun isAllowedCandidate(m: Method): Boolean {
+            if (Modifier.isAbstract(m.modifiers) || Modifier.isNative(m.modifiers)) return false
+            if (m.returnType != String::class.java) return false
+            val params = m.parameterTypes
+            if (params.size > 1) return false
+            if (params.size == 1) {
+                val p0 = params[0]
+                if (p0 != String::class.java &&
+                    p0 != Boolean::class.javaPrimitiveType &&
+                    p0 != Int::class.javaPrimitiveType &&
+                    p0 != Context::class.java
+                ) {
+                    return false
+                }
+            }
+            val clsName = m.declaringClass.name
+            if (clsName.contains("Activity") ||
+                clsName.contains("Fragment") ||
+                clsName.contains("Preference") ||
+                clsName.contains("Dialog") ||
+                clsName.contains("Setting") ||
+                clsName.contains("Keyboard") ||
+                clsName.contains("Signature")
+            ) {
+                return false
+            }
+            val mName = m.name
+            if (mName == "<init>" ||
+                mName == "<clinit>" ||
+                mName == "toString" ||
+                mName == "getTAG" ||
+                mName.contains("lambda$") ||
+                mName.contains("Time", ignoreCase = true) ||
+                mName.contains("Date", ignoreCase = true)
+            ) {
+                return false
+            }
+            return true
+        }
+
+        val strategies: List<Pair<String, () -> List<Method>>> = listOf(
+            "SHOT ON " to {
+                bridge.findMethod {
+                    matcher {
+                        usingStrings(listOf("SHOT ON "), StringMatchType.Contains, false)
+                        returnType = "java.lang.String"
+                    }
+                }.mapNotNull { md ->
+                    runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }.getOrNull()
+                }
+            },
+            "pref_camera_device_watermark_key" to {
+                bridge.findMethod {
+                    matcher {
+                        usingStrings("pref_camera_device_watermark_key")
+                        returnType = "java.lang.String"
+                    }
+                }.mapNotNull { md ->
+                    runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }.getOrNull()
+                }
+            },
+            "custom_watermark" to {
+                bridge.findMethod {
+                    matcher {
+                        usingStrings("custom_watermark")
+                        returnType = "java.lang.String"
+                    }
+                }.mapNotNull { md ->
+                    runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }.getOrNull()
+                }
+            }
+        )
+
+        var skipDetail = "no match"
+        for ((label, query) in strategies) {
+            val matches = runCatching { query().filter(::isAllowedCandidate).distinct() }.getOrNull().orEmpty()
+            if (matches.size == 1) {
+                val chosen = matches[0]
+                Log.i(TAG, "Resolved classic watermark method via '$label': ${chosen.declaringClass.name}#${chosen.name}")
+                return chosen
+            } else if (matches.size > 1) {
+                skipDetail = "anchor '$label' matched ${matches.size} methods (ambiguous)"
+            }
+        }
+        Log.i(TAG, "Skipped classic non-Leica watermark hook ($skipDetail)")
+        return null
+    }
+
     private fun loadFromCache(prefs: SharedPreferences, cl: ClassLoader): ResolvedTargets? {
         return try {
-            val exifClsName = prefs.getString(K_EXIF_CLS, null) ?: return null
+            val exifClsName = prefs.getString(K_EXIF_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
             val exifCls = cl.loadClass(exifClsName)
             val wmCls = prefs.getString(K_WM_CLS, null)?.takeIf { it.isNotEmpty() }
                 ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
@@ -546,17 +946,26 @@ object DexResolver {
                 findWmSerializeMethod(wmImgCls, wmImgSerName)
             } else null
 
+            val rawWrite = prefs.getString(K_EXIF_WRITE, "").orEmpty()
+            val exifWriteMethod = when {
+                rawWrite.isEmpty() -> null
+                rawWrite.contains('#') -> deserializeMethods(rawWrite, cl).firstOrNull()
+                else -> exifCls.findDeclaredWithReturn(rawWrite, ByteArray::class.java, ByteArray::class.java)
+            }
+
+            val classicMethod = deserializeMethods(prefs.getString(K_WM_CLASSIC_TEXT, "").orEmpty(), cl)
+                .firstOrNull()
+
             ResolvedTargets(
                 exifSyncMethod = prefs.getString(K_EXIF_SYNC, "")?.takeIf { it.isNotEmpty() }
-                    ?.let { exifCls.findDeclared(it) },
-                exifWriteBytesMethod = prefs.getString(K_EXIF_WRITE, "")?.takeIf { it.isNotEmpty() }
-                    ?.let { exifCls.findDeclared(it, ByteArray::class.java) },
+                    ?.let { exifCls.findDeclaredWithReturn(it, Void.TYPE) },
+                exifWriteBytesMethod = exifWriteMethod,
                 exifSetAttrMethod = prefs.getString(K_EXIF_SET, "")?.takeIf { it.isNotEmpty() }
-                    ?.let { exifCls.findDeclared(it, String::class.java, String::class.java) },
+                    ?.let { exifCls.findDeclaredWithReturn(it, Void.TYPE, String::class.java, String::class.java) },
                 exifRemoveAttrMethod = prefs.getString(K_EXIF_REM, "")?.takeIf { it.isNotEmpty() }
-                    ?.let { exifCls.findDeclared(it, String::class.java) },
+                    ?.let { exifCls.findDeclaredWithReturn(it, Void.TYPE, String::class.java) },
                 exifGetAttrMethod = prefs.getString(K_EXIF_GET, "")?.takeIf { it.isNotEmpty() }
-                    ?.let { exifCls.findDeclared(it, String::class.java) },
+                    ?.let { exifCls.findDeclaredWithReturn(it, String::class.java, String::class.java) },
                 wmCls = wmCls,
                 wmModelCls = wmModelCls,
                 wmTextBaseCls = wmTextBaseCls,
@@ -564,11 +973,12 @@ object DexResolver {
                 wmBaseCls = wmBaseCls,
                 wmNativeCls = wmNativeCls,
                 wmSetDeviceMethod = prefs.getString(K_WM_DEV, "")?.takeIf { it.isNotEmpty() }
-                    ?.let { wmCls?.findDeclared(it, String::class.java, String::class.java, Boolean::class.javaPrimitiveType!!) },
+                    ?.let { wmCls?.findDeclaredWithReturn(it, Void.TYPE, String::class.java, String::class.java, Boolean::class.javaPrimitiveType!!) },
                 wmSetMixExifMethod = prefs.getString(K_WM_MIX, "")?.takeIf { it.isNotEmpty() }
                     ?.let {
-                        wmCls?.findDeclared(
+                        wmCls?.findDeclaredWithReturn(
                             it,
+                            Void.TYPE,
                             Int::class.javaPrimitiveType!!,
                             Int::class.javaPrimitiveType!!,
                             String::class.java,
@@ -578,8 +988,9 @@ object DexResolver {
                     },
                 wmSetStdExifMethod = prefs.getString(K_WM_STD, "")?.takeIf { it.isNotEmpty() }
                     ?.let {
-                        wmCls?.findDeclared(
+                        wmCls?.findDeclaredWithReturn(
                             it,
+                            Void.TYPE,
                             Int::class.javaPrimitiveType!!,
                             String::class.java,
                             Float::class.javaPrimitiveType!!,
@@ -587,11 +998,12 @@ object DexResolver {
                         )
                     },
                 wmEnableIconMethod = prefs.getString(K_WM_ICON, "")?.takeIf { it.isNotEmpty() }
-                    ?.let { wmCls?.findDeclared(it, String::class.java, String::class.java, Boolean::class.javaPrimitiveType!!) },
+                    ?.let { wmCls?.findDeclaredWithReturn(it, Void.TYPE, String::class.java, String::class.java, Boolean::class.javaPrimitiveType!!) },
                 wmModelUpdateMethod = prefs.getString(K_WM_MODEL_UPD, "")?.takeIf { it.isNotEmpty() }
                     ?.let {
-                        wmModelCls?.findDeclared(
+                        wmModelCls?.findDeclaredWithReturn(
                             it,
+                            Void.TYPE,
                             String::class.java,
                             String::class.java,
                             Boolean::class.javaPrimitiveType!!,
@@ -600,14 +1012,17 @@ object DexResolver {
                     },
                 wmTextSerializeMethod = wmTextSer,
                 wmImgSerializeMethod = wmImgSer,
-                wmImgGetPathMethod = wmImgCls?.findDeclared("i"),
-                wmImgGetDefaultPathMethod = wmImgCls?.findDeclared("j"),
-                wmBaseGetIdMethod = wmBaseCls?.findDeclared("h"),
+                wmImgGetPathMethod = wmImgCls?.findDeclaredWithReturn("i", String::class.java),
+                wmImgGetDefaultPathMethod = wmImgCls?.findDeclaredWithReturn("j", String::class.java),
+                wmBaseGetIdMethod = wmBaseCls?.findDeclaredWithReturn("h", String::class.java),
                 wmNativeImgLoadMethod = prefs.getString(K_WM_NATIVE_LOAD, "")?.takeIf { it.isNotEmpty() }
-                    ?.let { wmNativeCls?.findDeclared(it, Context::class.java, String::class.java) },
-                wmRenderEntryMethods = collectRenderEntryMethods(wmCls),
-                wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls),
-                wmLocationMethods = collectLocationMethods(wmCls)
+                    ?.let { wmNativeCls?.findDeclaredWithReturn(it, Void.TYPE, Context::class.java, String::class.java) },
+                wmRenderEntryMethods = runCatching { collectRenderEntryMethods(wmCls) }.getOrDefault(emptyList()),
+                wmCanvasDrawMethods = runCatching {
+                    collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls)
+                }.getOrDefault(emptyList()),
+                wmLocationMethods = runCatching { collectLocationMethods(wmCls) }.getOrDefault(emptyList()),
+                wmClassicTextMethod = classicMethod
             )
         } catch (_: Throwable) {
             null
@@ -616,20 +1031,21 @@ object DexResolver {
 
     fun resolveExtraWatermarkAndHalTargets(
         apkPath: String,
-        versionCode: Long,
+        identity: ApkIdentity,
         cl: ClassLoader,
         cachePrefs: SharedPreferences?,
         targets: ResolvedTargets
     ): ExtraWatermarkTargets {
-        if (cachePrefs != null && versionCode > 0L && cachePrefs.getLong(K_EXTRA_WM_VER, -1L) == versionCode) {
+        if (cachePrefs != null &&
+            identity.fingerprint.isNotEmpty() &&
+            cachePrefs.getString(K_EXTRA_WM_FP, "") == identity.fingerprint
+        ) {
             val mivi = deserializeMethods(cachePrefs.getString(K_EXTRA_MIVI_LIST, "").orEmpty(), cl)
             val subSer = deserializeMethods(cachePrefs.getString(K_EXTRA_SUB_SER, "").orEmpty(), cl)
             val subDraw = deserializeMethods(cachePrefs.getString(K_EXTRA_SUB_DRAW, "").orEmpty(), cl)
             val subLoc = deserializeMethods(cachePrefs.getString(K_EXTRA_SUB_LOC, "").orEmpty(), cl)
             val strLoc = deserializeMethods(cachePrefs.getString(K_EXTRA_STR_LOC, "").orEmpty(), cl)
-            if (mivi.isNotEmpty() || subSer.isNotEmpty() || subDraw.isNotEmpty() || strLoc.isNotEmpty()) {
-                return ExtraWatermarkTargets(mivi, subSer, subDraw, subLoc, strLoc)
-            }
+            return ExtraWatermarkTargets(mivi, subSer, subDraw, subLoc, strLoc)
         }
 
         return runCatching {
@@ -638,13 +1054,15 @@ object DexResolver {
                 val miviMethods = linkedSetOf<Method>()
                 val anchors = listOf("applyMIVIWatermark length: ", "applySettingsForMIVIWatermark: ")
                 for (anchor in anchors) {
-                    bridge.findMethod {
-                        matcher { usingStrings(anchor) }
-                    }.forEach { md ->
-                        runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }
-                            .getOrNull()
-                            ?.takeIf { !Modifier.isAbstract(it.modifiers) && !Modifier.isNative(it.modifiers) }
-                            ?.let(miviMethods::add)
+                    runCatching {
+                        bridge.findMethod {
+                            matcher { usingStrings(anchor) }
+                        }.forEach { md ->
+                            runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }
+                                .getOrNull()
+                                ?.takeIf { !Modifier.isAbstract(it.modifiers) && !Modifier.isNative(it.modifiers) }
+                                ?.let(miviMethods::add)
+                        }
                     }
                 }
 
@@ -653,38 +1071,46 @@ object DexResolver {
                 val baseCls = targets.wmBaseCls
                 val textBaseCls = targets.wmTextBaseCls
                 if (baseCls != null) {
-                    bridge.findClass {
-                        matcher { superClass = baseCls.name }
-                    }.forEach { cd ->
-                        runCatching { cl.loadClass(cd.name) }.getOrNull()?.let(wmSubClasses::add)
-                    }
-                    bridge.findClass {
-                        matcher {
-                            superClass {
-                                superClass = baseCls.name
-                            }
+                    runCatching {
+                        bridge.findClass {
+                            matcher { superClass = baseCls.name }
+                        }.forEach { cd ->
+                            runCatching { cl.loadClass(cd.name) }.getOrNull()?.let(wmSubClasses::add)
                         }
-                    }.forEach { cd ->
-                        runCatching { cl.loadClass(cd.name) }.getOrNull()?.let(wmSubClasses::add)
+                    }
+                    runCatching {
+                        bridge.findClass {
+                            matcher {
+                                superClass {
+                                    superClass = baseCls.name
+                                }
+                            }
+                        }.forEach { cd ->
+                            runCatching { cl.loadClass(cd.name) }.getOrNull()?.let(wmSubClasses::add)
+                        }
                     }
                     val pkg = baseCls.name.substringBeforeLast('.', "")
                     if (pkg.isNotEmpty()) {
-                        bridge.findClass {
-                            searchPackages(pkg)
-                        }.forEach { cd ->
-                            runCatching { cl.loadClass(cd.name) }.getOrNull()?.let { c ->
-                                if (baseCls.isAssignableFrom(c)) {
-                                    wmSubClasses.add(c)
+                        runCatching {
+                            bridge.findClass {
+                                searchPackages(pkg)
+                            }.forEach { cd ->
+                                runCatching { cl.loadClass(cd.name) }.getOrNull()?.let { c ->
+                                    if (baseCls.isAssignableFrom(c)) {
+                                        wmSubClasses.add(c)
+                                    }
                                 }
                             }
                         }
                     }
                 }
                 if (textBaseCls != null) {
-                    bridge.findClass {
-                        matcher { superClass = textBaseCls.name }
-                    }.forEach { cd ->
-                        runCatching { cl.loadClass(cd.name) }.getOrNull()?.let(wmSubClasses::add)
+                    runCatching {
+                        bridge.findClass {
+                            matcher { superClass = textBaseCls.name }
+                        }.forEach { cd ->
+                            runCatching { cl.loadClass(cd.name) }.getOrNull()?.let(wmSubClasses::add)
+                        }
                     }
                 }
 
@@ -730,25 +1156,27 @@ object DexResolver {
                         listOf("°") to false
                     )
                     for ((terms, ignoreCase) in queryTerms) {
-                        bridge.findMethod {
-                            matcher {
-                                declaredClass = wmCls.name
-                                usingStrings(terms, StringMatchType.Contains, ignoreCase)
-                            }
-                        }.forEach { md ->
-                            val m = runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }
-                                .getOrNull() ?: return@forEach
-                            if (Modifier.isStatic(m.modifiers) ||
-                                Modifier.isAbstract(m.modifiers) ||
-                                Modifier.isNative(m.modifiers) ||
-                                m in fixedMethods
-                            ) {
-                                return@forEach
-                            }
-                            if (m.returnType == String::class.java ||
-                                m.parameterTypes.any { it == String::class.java }
-                            ) {
-                                strLocMethods.add(m)
+                        runCatching {
+                            bridge.findMethod {
+                                matcher {
+                                    declaredClass = wmCls.name
+                                    usingStrings(terms, StringMatchType.Contains, ignoreCase)
+                                }
+                            }.forEach { md ->
+                                val m = runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }
+                                    .getOrNull() ?: return@forEach
+                                if (Modifier.isStatic(m.modifiers) ||
+                                    Modifier.isAbstract(m.modifiers) ||
+                                    Modifier.isNative(m.modifiers) ||
+                                    m in fixedMethods
+                                ) {
+                                    return@forEach
+                                }
+                                if (m.returnType == String::class.java ||
+                                    m.parameterTypes.any { it == String::class.java }
+                                ) {
+                                    strLocMethods.add(m)
+                                }
                             }
                         }
                     }
@@ -762,15 +1190,17 @@ object DexResolver {
                     wmStringLocationMethods = strLocMethods.toList()
                 )
 
-                if (cachePrefs != null && versionCode > 0L) {
-                    cachePrefs.edit()
-                        .putLong(K_EXTRA_WM_VER, versionCode)
-                        .putString(K_EXTRA_MIVI_LIST, serializeMethods(result.miviHalMethods))
-                        .putString(K_EXTRA_SUB_SER, serializeMethods(result.wmSubSerializeMethods))
-                        .putString(K_EXTRA_SUB_DRAW, serializeMethods(result.wmSubCanvasDrawMethods))
-                        .putString(K_EXTRA_SUB_LOC, serializeMethods(result.wmSubLocationMethods))
-                        .putString(K_EXTRA_STR_LOC, serializeMethods(result.wmStringLocationMethods))
-                        .apply()
+                if (cachePrefs != null && identity.fingerprint.isNotEmpty()) {
+                    runCatching {
+                        cachePrefs.edit()
+                            .putString(K_EXTRA_WM_FP, identity.fingerprint)
+                            .putString(K_EXTRA_MIVI_LIST, serializeMethods(result.miviHalMethods))
+                            .putString(K_EXTRA_SUB_SER, serializeMethods(result.wmSubSerializeMethods))
+                            .putString(K_EXTRA_SUB_DRAW, serializeMethods(result.wmSubCanvasDrawMethods))
+                            .putString(K_EXTRA_SUB_LOC, serializeMethods(result.wmSubLocationMethods))
+                            .putString(K_EXTRA_STR_LOC, serializeMethods(result.wmStringLocationMethods))
+                            .apply()
+                    }
                 }
                 result
             }
@@ -834,5 +1264,17 @@ object DexResolver {
 
     private fun Class<*>.findDeclared(name: String, vararg params: Class<*>): Method? {
         return runCatching { getDeclaredMethod(name, *params).apply { isAccessible = true } }.getOrNull()
+    }
+
+    private fun Class<*>.findDeclaredWithReturn(
+        name: String,
+        expectedReturnType: Class<*>,
+        vararg params: Class<*>
+    ): Method? {
+        return runCatching {
+            getDeclaredMethod(name, *params)
+                .takeIf { it.returnType == expectedReturnType }
+                ?.apply { isAccessible = true }
+        }.getOrNull()
     }
 }

@@ -14,7 +14,6 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.lang.reflect.Array as ReflectArray
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -38,6 +37,10 @@ class CamExifModule : XposedModule() {
         )
         private val DMS_SINGLE_REGEX = Regex(
             """\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[NSEW]"""
+        )
+        private val DUP_SHOT_ON_REGEX = Regex(
+            """^(?:SHOT\s+ON\s+)+""",
+            RegexOption.IGNORE_CASE
         )
 
         private val GPS_EXIF_TAGS = listOf(
@@ -71,33 +74,53 @@ class CamExifModule : XposedModule() {
         if (!installed.compareAndSet(false, true)) return
 
         val apkPath = param.applicationInfo.sourceDir
-        val apkStamp = runCatching { File(apkPath).lastModified() }.getOrDefault(0L)
+        val identity = runCatching { DexResolver.readApkIdentity(apkPath, TARGET_PKG) }
+            .getOrElse { ApkIdentity(0L, "", "") }
         val cachePrefs = runCatching { getRemotePreferences(CACHE_PREF_NAME) }.getOrNull()
-        val targets = DexResolver.resolve(apkPath, apkStamp, param.classLoader, cachePrefs)
+        val targets = runCatching {
+            DexResolver.resolve(apkPath, identity, param.classLoader, cachePrefs)
+        }.getOrElse { t ->
+            Log.e(TAG, "DexResolver.resolve failed", t)
+            ResolvedTargets(
+                null, null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, null,
+                emptyList(), emptyList(), emptyList(), null
+            )
+        }
 
-        installExifHooks(targets)
-        installWatermarkHooks(targets)
+        runCatching { installExifHooks(targets) }
+            .onFailure { Log.e(TAG, "installExifHooks failed", it) }
+        runCatching { installWatermarkHooks(targets) }
+            .onFailure { Log.w(TAG, "installWatermarkHooks failed", it) }
 
         Thread({
-            val extra = DexResolver.resolveExtraWatermarkAndHalTargets(
-                apkPath,
-                apkStamp,
-                param.classLoader,
-                cachePrefs,
-                targets
-            )
-            installMiviHalHooks(extra.miviHalMethods)
-            installElementSerializeHooks(extra.wmSubSerializeMethods, targets)
-            installCanvasDrawHooks(extra.wmSubCanvasDrawMethods, targets)
-            installLocationSetterHooks(extra.wmSubLocationMethods)
-            installStringLocationHooks(extra.wmStringLocationMethods)
+            runCatching {
+                val extra = DexResolver.resolveExtraWatermarkAndHalTargets(
+                    apkPath,
+                    identity,
+                    param.classLoader,
+                    cachePrefs,
+                    targets
+                )
+                installMiviHalHooks(extra.miviHalMethods)
+                installElementSerializeHooks(extra.wmSubSerializeMethods, targets)
+                installCanvasDrawHooks(extra.wmSubCanvasDrawMethods, targets)
+                installLocationSetterHooks(extra.wmSubLocationMethods)
+                installStringLocationHooks(extra.wmStringLocationMethods)
+            }.onFailure {
+                Log.w(TAG, "Extra watermark init skipped", it)
+            }
         }, "CamExifExtraInit").start()
 
         Log.i(
             TAG,
-            "Hooks installed for $TARGET_PKG (icon=${targets.wmEnableIconMethod != null}, " +
+            "Hooks installed for $TARGET_PKG (fp=${identity.fingerprint}, " +
+                "exifSet=${targets.exifSetAttrMethod != null}, exifWrite=${targets.exifWriteBytesMethod != null}, " +
+                "exifSync=${targets.exifSyncMethod != null}, icon=${targets.wmEnableIconMethod != null}, " +
                 "textSer=${targets.wmTextSerializeMethod != null}, imgSer=${targets.wmImgSerializeMethod != null}, " +
-                "nativeLoad=${targets.wmNativeImgLoadMethod != null}, " +
+                "nativeLoad=${targets.wmNativeImgLoadMethod != null}, classicWm=${targets.wmClassicTextMethod != null}, " +
                 "renderEntries=${targets.wmRenderEntryMethods.size}, canvasDraw=${targets.wmCanvasDrawMethods.size}, " +
                 "wmLoc=${targets.wmLocationMethods.size})"
         )
@@ -347,6 +370,27 @@ class CamExifModule : XposedModule() {
 
         // 10. Intercept android.location.Location setters on com.xiaomi.cam.watermark.a
         installLocationSetterHooks(targets.wmLocationMethods)
+
+        // 11. Classic non-Leica text watermark (e.g. "SHOT ON REDMI ..." / custom watermark text)
+        targets.wmClassicTextMethod?.let { m ->
+            tryHook(m) { chain ->
+                val ret = chain.proceed()
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook ret
+                val cleanName = cfg.resolveWatermarkDeviceName()
+                if (cleanName.isEmpty()) return@tryHook ret
+                cleanClassicWatermarkName(cleanName)
+            }
+        }
+    }
+
+    private fun cleanClassicWatermarkName(rawName: String): String {
+        val trimmed = rawName.trim()
+        return if (DUP_SHOT_ON_REGEX.containsMatchIn(trimmed)) {
+            trimmed.replaceFirst(DUP_SHOT_ON_REGEX, "").trim().ifEmpty { trimmed }
+        } else {
+            trimmed
+        }
     }
 
     private fun installElementSerializeHooks(methods: List<Method>, targets: ResolvedTargets) {
