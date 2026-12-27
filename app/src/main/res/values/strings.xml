@@ -164,6 +164,11 @@
     <string name="toast_custom_bg_applied">Đã áp dụng ảnh nền tùy chỉnh</string>
     <string name="toast_custom_bg_removed">Đã xóa ảnh nền tùy chỉnh</string>
     <string name="toast_custom_bg_failed">Không thể đọc hoặc xử lý ảnh đã chọn</string>
+    <string name="crop_bg_title">Cắt ảnh nền</string>
+    <string name="crop_bg_hint">Kéo và phóng to để chọn vùng hiển thị</string>
+    <string name="crop_bg_reset">Đặt lại</string>
+    <string name="crop_bg_apply">Áp dụng</string>
+    <string name="btn_recrop_bg">Cắt lại</string>
 
     <string name="settings_color_engine_title">Bộ máy màu Material 3</string>
     <string name="settings_dynamic_color_title">Màu sắc động theo hệ thống</string>

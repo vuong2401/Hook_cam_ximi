@@ -1437,29 +1437,41 @@
                             android:textSize="12.5sp"
                             android:textStyle="bold" />
 
-                        <LinearLayout
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPickCustomBg"
+                            style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
+                            android:text="@string/settings_btn_pick_bg"
+                            android:textColor="@color/md_theme_onPrimaryContainer"
+                            app:backgroundTint="@color/md_theme_primaryContainer" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
                             android:layout_marginBottom="12dp"
                             android:orientation="horizontal">
 
                             <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnPickCustomBg"
-                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:id="@+id/btnRecropCustomBg"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_marginEnd="8dp"
                                 android:layout_weight="1"
-                                android:text="@string/settings_btn_pick_bg"
-                                android:textColor="@color/md_theme_onPrimaryContainer"
-                                app:backgroundTint="@color/md_theme_primaryContainer" />
+                                android:text="@string/btn_recrop_bg"
+                                android:textColor="@color/md_theme_primary"
+                                android:visibility="gone"
+                                app:strokeColor="@color/md_theme_primary" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnRemoveCustomBg"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="wrap_content"
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
+                                android:layout_weight="1"
                                 android:enabled="false"
                                 android:text="@string/settings_btn_remove_bg"
                                 android:textColor="@color/md_theme_primary"

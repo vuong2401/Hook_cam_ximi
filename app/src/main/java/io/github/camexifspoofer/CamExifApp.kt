@@ -35,6 +35,7 @@ class CamExifApp : Application() {
         const val KEY_BG_DIM_ALPHA = "bg_dim_alpha"
 
         const val CUSTOM_BG_FILE_NAME = "custom_bg.jpg"
+        const val CUSTOM_BG_SOURCE_FILE_NAME = "custom_bg_source.jpg"
         const val DEFAULT_GLASS_OPACITY = 55
         const val DEFAULT_GLASS_BLUR_DP = 18
         const val DEFAULT_BG_BLUR_DP = 6

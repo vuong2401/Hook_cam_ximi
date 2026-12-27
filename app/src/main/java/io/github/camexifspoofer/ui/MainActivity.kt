@@ -77,8 +77,9 @@ class MainActivity : AppCompatActivity() {
         private const val TAB_SPOOF = 1
         private const val TAB_PRIVACY = 2
         const val TAB_SETTINGS = 3
-        private const val CUSTOM_BG_MAX_EDGE_PX = 2160
-        private const val CUSTOM_BG_JPEG_QUALITY = 90
+        private const val CUSTOM_BG_SOURCE_MAX_EDGE_PX = 2400
+        private const val CUSTOM_BG_SOURCE_JPEG_QUALITY = 92
+        private const val CUSTOM_BG_PENDING_SOURCE_FILE_NAME = "custom_bg_source_pending.jpg"
     }
 
     // Top chrome, background layers & tabs
@@ -200,6 +201,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCustomBgSubtitle: TextView
     private lateinit var tvCustomBgStatus: TextView
     private lateinit var btnPickCustomBg: MaterialButton
+    private lateinit var btnRecropCustomBg: MaterialButton
     private lateinit var btnRemoveCustomBg: MaterialButton
     private lateinit var layoutCustomBgSliders: LinearLayout
     private lateinit var tvBgBlurValue: TextView
@@ -228,6 +230,7 @@ class MainActivity : AppCompatActivity() {
     private var isBindingUi: Boolean = false
     private var loadedFromRemoteOnce: Boolean = false
     private var customBgBitmap: Bitmap? = null
+    private var isImportingCustomBg: Boolean = false
     private var saveLogDialog: AlertDialog? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -364,6 +367,15 @@ class MainActivity : AppCompatActivity() {
 
         CamExifApp.addServiceListener(serviceListener)
         LogRecorderService.addListener(logRecorderListener)
+
+        supportFragmentManager.setFragmentResultListener(
+            BackgroundCropDialogFragment.REQUEST_KEY,
+            this
+        ) { _, bundle ->
+            if (bundle.getBoolean(BackgroundCropDialogFragment.RESULT_APPLIED, false)) {
+                reloadCustomBackgroundAfterCrop()
+            }
+        }
 
         if (savedInstanceState == null) {
             showPreflightCheckDialog(autoDismissWhenAllOk = true)
@@ -568,6 +580,7 @@ class MainActivity : AppCompatActivity() {
         tvCustomBgSubtitle = findViewById(R.id.tvCustomBgSubtitle)
         tvCustomBgStatus = findViewById(R.id.tvCustomBgStatus)
         btnPickCustomBg = findViewById(R.id.btnPickCustomBg)
+        btnRecropCustomBg = findViewById(R.id.btnRecropCustomBg)
         btnRemoveCustomBg = findViewById(R.id.btnRemoveCustomBg)
         layoutCustomBgSliders = findViewById(R.id.layoutCustomBgSliders)
         tvBgBlurValue = findViewById(R.id.tvBgBlurValue)
@@ -657,6 +670,10 @@ class MainActivity : AppCompatActivity() {
             .coerceIn(0, 85)
 
     private fun customBgFile(): File = File(filesDir, CamExifApp.CUSTOM_BG_FILE_NAME)
+
+    private fun customBgSourceFile(): File = File(filesDir, CamExifApp.CUSTOM_BG_SOURCE_FILE_NAME)
+
+    private fun customBgPendingSourceFile(): File = File(filesDir, CUSTOM_BG_PENDING_SOURCE_FILE_NAME)
 
     private fun hasActiveCustomBackground(): Boolean = isCustomBgEnabled() && customBgBitmap != null
 
@@ -958,6 +975,7 @@ class MainActivity : AppCompatActivity() {
         styleTonalButton(btnChoosePreset, p)
         styleOutlinedButton(btnSavePreset, p)
         styleTonalButton(btnPickCustomBg, p)
+        styleOutlinedButton(btnRecropCustomBg, p)
         styleOutlinedButton(btnRemoveCustomBg, p)
         styleOutlinedButton(btnClearDexCache, p)
         updateLogRecorderUi()
@@ -1296,6 +1314,10 @@ class MainActivity : AppCompatActivity() {
             launchCustomBackgroundPicker()
         }
 
+        btnRecropCustomBg.setOnClickListener {
+            openRecropDialog()
+        }
+
         btnRemoveCustomBg.setOnClickListener {
             removeCustomBackground()
         }
@@ -1363,10 +1385,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateCustomBgControlsState(active: Boolean) {
         val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val hasSource = customBgSourceFile().exists()
         tvCustomBgStatus.text = getString(
             if (active) R.string.settings_custom_bg_status_active
             else R.string.settings_custom_bg_status_none
         )
+        btnRecropCustomBg.visibility = if (hasSource) View.VISIBLE else View.GONE
         btnRemoveCustomBg.isEnabled = active
         btnRemoveCustomBg.alpha = if (active) 1f else 0.45f
         layoutCustomBgSliders.alpha = if (active) 1f else 0.45f
@@ -1421,21 +1445,79 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun importCustomBackgroundFromUri(uri: Uri) {
+    private fun reloadCustomBackgroundAfterCrop() {
+        val file = customBgFile()
+        if (!file.exists()) {
+            updateCustomBgControlsState(false)
+            applySurfaceAndCardAppearance()
+            return
+        }
+
         Thread {
-            val processed = runCatching { decodeAndSaveCustomBackground(uri) }.getOrNull()
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (processed != null) {
-                    CamExifApp.getUiPrefs(this).edit()
-                        .putBoolean(CamExifApp.KEY_CUSTOM_BG_ENABLED, true)
-                        .apply()
-                    customBgBitmap = processed
-                    ivCustomBg.setImageBitmap(processed)
+                if (bmp != null) {
+                    customBgBitmap = bmp
+                    ivCustomBg.setImageBitmap(bmp)
                     updateCustomBgControlsState(true)
                     applySurfaceAndCardAppearance()
                     liquidGlassNavBar.refreshBackdropBlur()
                     Toast.makeText(this, R.string.toast_custom_bg_applied, Toast.LENGTH_SHORT).show()
+                } else {
+                    updateCustomBgControlsState(isCustomBgEnabled() && customBgFile().exists())
+                    Toast.makeText(this, R.string.toast_custom_bg_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun openRecropDialog() {
+        val sourceFile = customBgSourceFile()
+        if (!sourceFile.exists()) {
+            updateCustomBgControlsState(isCustomBgEnabled() && customBgFile().exists())
+            return
+        }
+        if (supportFragmentManager.isStateSaved ||
+            supportFragmentManager.findFragmentByTag(BackgroundCropDialogFragment.TAG) != null
+        ) {
+            return
+        }
+        BackgroundCropDialogFragment.newInstance(
+            sourceFilePath = sourceFile.absolutePath,
+            isPendingImport = false
+        ).show(supportFragmentManager, BackgroundCropDialogFragment.TAG)
+    }
+
+    private fun importCustomBackgroundFromUri(uri: Uri) {
+        if (isImportingCustomBg) return
+        isImportingCustomBg = true
+        btnPickCustomBg.isEnabled = false
+
+        Thread {
+            val pendingFile = runCatching { decodeAndSaveSourceBackground(uri) }.getOrNull()
+            runOnUiThread {
+                isImportingCustomBg = false
+                if (isFinishing || isDestroyed) {
+                    if (pendingFile != null) runCatching { pendingFile.delete() }
+                    return@runOnUiThread
+                }
+                btnPickCustomBg.isEnabled = true
+
+                if (pendingFile != null && pendingFile.exists()) {
+                    if (!supportFragmentManager.isStateSaved &&
+                        supportFragmentManager.findFragmentByTag(BackgroundCropDialogFragment.TAG) == null
+                    ) {
+                        BackgroundCropDialogFragment.newInstance(
+                            sourceFilePath = pendingFile.absolutePath,
+                            isPendingImport = true
+                        ).show(supportFragmentManager, BackgroundCropDialogFragment.TAG)
+                    } else {
+                        runCatching { pendingFile.delete() }
+                    }
                 } else {
                     Toast.makeText(this, R.string.toast_custom_bg_failed, Toast.LENGTH_SHORT).show()
                 }
@@ -1443,7 +1525,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun decodeAndSaveCustomBackground(uri: Uri): Bitmap? {
+    private fun decodeAndSaveSourceBackground(uri: Uri): File? {
         // 1. Read EXIF orientation so portrait photos never rotate sideways
         val orientation = contentResolver.openInputStream(uri)?.use { stream ->
             runCatching {
@@ -1465,11 +1547,11 @@ class MainActivity : AppCompatActivity() {
 
         var sampleSize = 1
         val longestOrig = max(origW, origH)
-        while (longestOrig / (sampleSize * 2) >= CUSTOM_BG_MAX_EDGE_PX) {
+        while (longestOrig / (sampleSize * 2) >= CUSTOM_BG_SOURCE_MAX_EDGE_PX) {
             sampleSize *= 2
         }
 
-        // 3. Decode downsampled ARGB_8888 bitmap (software-safe for backdrop blur canvas capture)
+        // 3. Decode downsampled ARGB_8888 bitmap (avoids OOM on 50MP/200MP photos)
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -1478,7 +1560,7 @@ class MainActivity : AppCompatActivity() {
             BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: return null
 
-        // 4. Apply EXIF orientation + cap longest edge at 2160px
+        // 4. Apply EXIF orientation + cap longest edge at 2400px
         val matrix = Matrix()
         when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
@@ -1497,8 +1579,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val longestDecoded = max(decoded.width, decoded.height)
-        if (longestDecoded > CUSTOM_BG_MAX_EDGE_PX) {
-            val scale = CUSTOM_BG_MAX_EDGE_PX.toFloat() / longestDecoded.toFloat()
+        if (longestDecoded > CUSTOM_BG_SOURCE_MAX_EDGE_PX) {
+            val scale = CUSTOM_BG_SOURCE_MAX_EDGE_PX.toFloat() / longestDecoded.toFloat()
             matrix.postScale(scale, scale)
         }
 
@@ -1510,26 +1592,33 @@ class MainActivity : AppCompatActivity() {
             decoded
         }
 
-        // 5. Persist atomically to filesDir/custom_bg.jpg (JPEG quality 90)
-        val targetFile = customBgFile()
-        val tmpFile = File(filesDir, "custom_bg.tmp")
-        FileOutputStream(tmpFile).use { fos ->
-            if (!finalBmp.compress(Bitmap.CompressFormat.JPEG, CUSTOM_BG_JPEG_QUALITY, fos)) {
-                return null
+        // 5. Persist normalized source image to a pending file until user taps Apply in the crop dialog
+        val pendingFile = customBgPendingSourceFile()
+        val tmpFile = File(filesDir, "custom_bg_source.tmp")
+        try {
+            FileOutputStream(tmpFile).use { fos ->
+                if (!finalBmp.compress(Bitmap.CompressFormat.JPEG, CUSTOM_BG_SOURCE_JPEG_QUALITY, fos)) {
+                    return null
+                }
+                fos.flush()
             }
-            fos.flush()
+            if (pendingFile.exists()) pendingFile.delete()
+            if (!tmpFile.renameTo(pendingFile)) {
+                tmpFile.copyTo(pendingFile, overwrite = true)
+                tmpFile.delete()
+            }
+            return pendingFile
+        } finally {
+            if (!finalBmp.isRecycled) finalBmp.recycle()
         }
-        if (targetFile.exists()) targetFile.delete()
-        if (!tmpFile.renameTo(targetFile)) {
-            tmpFile.copyTo(targetFile, overwrite = true)
-            tmpFile.delete()
-        }
-        return finalBmp
     }
 
     private fun removeCustomBackground() {
         runCatching { customBgFile().delete() }
         runCatching { File(filesDir, "custom_bg.tmp").delete() }
+        runCatching { customBgSourceFile().delete() }
+        runCatching { File(filesDir, "custom_bg_source.tmp").delete() }
+        runCatching { customBgPendingSourceFile().delete() }
         CamExifApp.getUiPrefs(this).edit()
             .putBoolean(CamExifApp.KEY_CUSTOM_BG_ENABLED, false)
             .apply()

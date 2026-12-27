@@ -164,6 +164,11 @@
     <string name="toast_custom_bg_applied">Custom background applied</string>
     <string name="toast_custom_bg_removed">Custom background removed</string>
     <string name="toast_custom_bg_failed">Unable to load or process the selected image</string>
+    <string name="crop_bg_title">Crop background</string>
+    <string name="crop_bg_hint">Drag and pinch to adjust display area</string>
+    <string name="crop_bg_reset">Reset</string>
+    <string name="crop_bg_apply">Apply</string>
+    <string name="btn_recrop_bg">Re-crop</string>
 
     <string name="settings_color_engine_title">Material 3 Color Engine</string>
     <string name="settings_dynamic_color_title">System Dynamic Color</string>
