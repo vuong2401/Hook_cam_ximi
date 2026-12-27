@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable
 import android.location.Location
 import android.util.Log
 import io.github.camexifspoofer.CamExifApp
+import io.github.camexifspoofer.model.FocalLengthCalculator
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.camexifspoofer.model.TagMode
 import io.github.libxposed.api.XposedInterface
@@ -1343,6 +1344,9 @@ class CamExifModule : XposedModule() {
         if (cfg.customOpticalEnabled) {
             cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }?.let { f35 ->
                 setTag("FocalLengthIn35mmFilm", f35.toString())
+                FocalLengthCalculator.computePhysicalFocalMm(f35, cfg.focalCalcMode)?.let { physicalMm ->
+                    setTag("FocalLength", FocalLengthCalculator.toExifRational(physicalMm))
+                }
             }
             cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").toDoubleOrNull()
                 ?.takeIf { it > 0.0 && it.isFinite() }

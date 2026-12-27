@@ -21,6 +21,7 @@ data class SpoofConfig(
     val stripGps: Boolean = false,
     val customOpticalEnabled: Boolean = false,
     val focalLength35mm: String = "",
+    val focalCalcMode: FocalCalcMode = FocalCalcMode.AUTO_PHONE,
     val fNumber: String = "",
     val exposureTime: String = "",
     val iso: String = "",
@@ -77,6 +78,7 @@ data class SpoofConfig(
             .putBoolean(KEY_STRIP_GPS, stripGps)
             .putBoolean(KEY_CUSTOM_OPTICAL, customOpticalEnabled)
             .putString(KEY_FOCAL_35MM, focalLength35mm)
+            .putString(KEY_FOCAL_CALC_MODE, focalCalcMode.key)
             .putString(KEY_FNUMBER, fNumber)
             .putString(KEY_EXPOSURE, exposureTime)
             .putString(KEY_ISO, iso)
@@ -104,6 +106,7 @@ data class SpoofConfig(
         const val KEY_STRIP_GPS = "strip_gps"
         const val KEY_CUSTOM_OPTICAL = "custom_optical_enabled"
         const val KEY_FOCAL_35MM = "focal_35mm"
+        const val KEY_FOCAL_CALC_MODE = "focal_calc_mode"
         const val KEY_FNUMBER = "fnumber"
         const val KEY_EXPOSURE = "exposure_time"
         const val KEY_ISO = "iso"
@@ -131,6 +134,7 @@ data class SpoofConfig(
                 stripGps = prefs.getBoolean(KEY_STRIP_GPS, false),
                 customOpticalEnabled = prefs.getBoolean(KEY_CUSTOM_OPTICAL, false),
                 focalLength35mm = prefs.getString(KEY_FOCAL_35MM, "").orEmpty(),
+                focalCalcMode = FocalCalcMode.fromKey(prefs.getString(KEY_FOCAL_CALC_MODE, null)),
                 fNumber = prefs.getString(KEY_FNUMBER, "").orEmpty(),
                 exposureTime = prefs.getString(KEY_EXPOSURE, "").orEmpty(),
                 iso = prefs.getString(KEY_ISO, "").orEmpty(),

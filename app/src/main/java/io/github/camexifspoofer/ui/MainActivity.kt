@@ -36,6 +36,8 @@ import com.google.android.material.textfield.TextInputLayout
 import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.R
 import io.github.camexifspoofer.model.DevicePreset
+import io.github.camexifspoofer.model.FocalCalcMode
+import io.github.camexifspoofer.model.FocalLengthCalculator
 import io.github.camexifspoofer.model.PresetRepository
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.camexifspoofer.model.TagMode
@@ -61,9 +63,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swCustomOptical: MaterialSwitch
     private lateinit var layoutOpticalFields: LinearLayout
     private lateinit var etFocal35: TextInputEditText
+    private lateinit var cardFocalCalcMode: MaterialCardView
+    private lateinit var tvFocalCalcModeValue: TextView
+    private lateinit var tvFocalPreview: TextView
     private lateinit var etFNumber: TextInputEditText
     private lateinit var etExposure: TextInputEditText
     private lateinit var etIso: TextInputEditText
+    private var selectedFocalCalcMode: FocalCalcMode = FocalCalcMode.AUTO_PHONE
 
     private lateinit var swStripXiaomi: MaterialSwitch
     private lateinit var swStripGps: MaterialSwitch
@@ -147,6 +153,9 @@ class MainActivity : AppCompatActivity() {
         swCustomOptical = findViewById(R.id.swCustomOptical)
         layoutOpticalFields = findViewById(R.id.layoutOpticalFields)
         etFocal35 = findViewById(R.id.etFocal35)
+        cardFocalCalcMode = findViewById(R.id.cardFocalCalcMode)
+        tvFocalCalcModeValue = findViewById(R.id.tvFocalCalcModeValue)
+        tvFocalPreview = findViewById(R.id.tvFocalPreview)
         etFNumber = findViewById(R.id.etFNumber)
         etExposure = findViewById(R.id.etExposure)
         etIso = findViewById(R.id.etIso)
@@ -279,6 +288,18 @@ class MainActivity : AppCompatActivity() {
         etMake.addTextChangedListener(watcher)
         etModel.addTextChangedListener(watcher)
         etCustomWm.addTextChangedListener(watcher)
+
+        etFocal35.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                updateFocalPreview()
+            }
+        })
+
+        cardFocalCalcMode.setOnClickListener {
+            showFocalCalcModePicker()
+        }
 
         swCustomOptical.setOnCheckedChangeListener { _, isChecked ->
             layoutOpticalFields.visibility = if (isChecked) View.VISIBLE else View.GONE
@@ -492,7 +513,10 @@ class MainActivity : AppCompatActivity() {
 
         swCustomOptical.isChecked = cfg.customOpticalEnabled
         layoutOpticalFields.visibility = if (cfg.customOpticalEnabled) View.VISIBLE else View.GONE
+        selectedFocalCalcMode = cfg.focalCalcMode
         etFocal35.setText(cfg.focalLength35mm)
+        updateFocalModeUi()
+        updateFocalPreview()
         etFNumber.setText(cfg.fNumber)
         etExposure.setText(cfg.exposureTime)
         etIso.setText(cfg.iso)
@@ -538,6 +562,7 @@ class MainActivity : AppCompatActivity() {
             stripGps = swStripGps.isChecked,
             customOpticalEnabled = swCustomOptical.isChecked,
             focalLength35mm = etFocal35.text?.toString().orEmpty().trim(),
+            focalCalcMode = selectedFocalCalcMode,
             fNumber = etFNumber.text?.toString().orEmpty().trim(),
             exposureTime = etExposure.text?.toString().orEmpty().trim(),
             iso = etIso.text?.toString().orEmpty().trim(),
@@ -609,6 +634,31 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Khung Watermark sẽ in: $preview"
         }
+    }
+
+    private fun showFocalCalcModePicker() {
+        val modes = FocalCalcMode.entries
+        val labels = modes.map { it.label }.toTypedArray()
+        val currentIdx = modes.indexOf(selectedFocalCalcMode).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Tính tiêu cự vật lý (EXIF)")
+            .setSingleChoiceItems(labels, currentIdx) { dlg, which ->
+                selectedFocalCalcMode = modes[which]
+                updateFocalModeUi()
+                updateFocalPreview()
+                dlg.dismiss()
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun updateFocalModeUi() {
+        tvFocalCalcModeValue.text = "${selectedFocalCalcMode.label} ▾"
+    }
+
+    private fun updateFocalPreview() {
+        val focalInput = etFocal35.text?.toString().orEmpty()
+        tvFocalPreview.text = FocalLengthCalculator.buildPreviewText(focalInput, selectedFocalCalcMode)
     }
 
     private fun showPresetPicker() {
