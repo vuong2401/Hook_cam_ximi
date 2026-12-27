@@ -1,9 +1,11 @@
 package io.github.camexifspoofer
 
 import android.app.Application
+import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
@@ -14,12 +16,28 @@ class CamExifApp : Application() {
     companion object {
         private const val TAG = "CamExifApp"
         const val PREF_NAME = "cam_exif_config"
+        const val CACHE_PREF_NAME = "cam_exif_dex_cache"
         const val UI_PREF_NAME = "cam_exif_ui_prefs"
+
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_FLOATING_NAV = "floating_nav"
+        const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        const val KEY_COLOR_SPEC = "color_spec"
+        const val KEY_PALETTE_STYLE = "palette_style"
+        const val KEY_LANGUAGE = "app_language"
 
         const val THEME_SYSTEM = 0
         const val THEME_DARK = 1
         const val THEME_LIGHT = 2
+
+        const val LANG_VI = "vi"
+        const val LANG_EN = "en"
+
+        const val COLOR_SPEC_2021 = "2021"
+        const val COLOR_SPEC_2025 = "2025"
+
+        const val PALETTE_TONAL_SPOT = "TONAL_SPOT"
+        const val PALETTE_EXPRESSIVE = "EXPRESSIVE"
 
         @Volatile
         var xposedService: XposedService? = null
@@ -36,6 +54,11 @@ class CamExifApp : Application() {
             listeners.remove(listener)
         }
 
+        fun getUiPrefs(context: Context): SharedPreferences {
+            return context.createDeviceProtectedStorageContext()
+                .getSharedPreferences(UI_PREF_NAME, MODE_PRIVATE)
+        }
+
         fun applyThemeMode(mode: Int) {
             val nightMode = when (mode) {
                 THEME_DARK -> AppCompatDelegate.MODE_NIGHT_YES
@@ -44,12 +67,27 @@ class CamExifApp : Application() {
             }
             AppCompatDelegate.setDefaultNightMode(nightMode)
         }
+
+        fun applyLanguage(langTag: String) {
+            val normalized = if (langTag.equals(LANG_EN, ignoreCase = true)) LANG_EN else LANG_VI
+            val target = LocaleListCompat.forLanguageTags(normalized)
+            val current = AppCompatDelegate.getApplicationLocales()
+            if (current.toLanguageTags() != target.toLanguageTags()) {
+                AppCompatDelegate.setApplicationLocales(target)
+            }
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
-        val uiPrefs = getSharedPreferences(UI_PREF_NAME, MODE_PRIVATE)
-        applyThemeMode(uiPrefs.getInt(KEY_THEME_MODE, THEME_SYSTEM))
+        val dpUiPrefs = getUiPrefs(this)
+        migrateLegacyUiPrefsIfNeeded(dpUiPrefs)
+
+        applyThemeMode(dpUiPrefs.getInt(KEY_THEME_MODE, THEME_SYSTEM))
+        val savedLang = dpUiPrefs.getString(KEY_LANGUAGE, null)
+        if (!savedLang.isNullOrBlank()) {
+            applyLanguage(savedLang)
+        }
 
         try {
             XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
@@ -70,6 +108,18 @@ class CamExifApp : Application() {
             })
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to register XposedService listener", t)
+        }
+    }
+
+    private fun migrateLegacyUiPrefsIfNeeded(dpUiPrefs: SharedPreferences) {
+        if (dpUiPrefs.contains(KEY_THEME_MODE)) return
+        runCatching {
+            val legacy = getSharedPreferences(UI_PREF_NAME, MODE_PRIVATE)
+            if (legacy.contains(KEY_THEME_MODE)) {
+                dpUiPrefs.edit()
+                    .putInt(KEY_THEME_MODE, legacy.getInt(KEY_THEME_MODE, THEME_SYSTEM))
+                    .apply()
+            }
         }
     }
 
@@ -95,5 +145,24 @@ class CamExifApp : Application() {
             }
         }
         return createDeviceProtectedStorageContext().getSharedPreferences(PREF_NAME, MODE_PRIVATE)
+    }
+
+    fun clearDexKitCache(): Boolean {
+        var cleared = false
+        xposedService?.let { svc ->
+            runCatching {
+                svc.getRemotePreferences(CACHE_PREF_NAME).edit().clear().commit()
+                cleared = true
+            }
+        }
+        runCatching {
+            createDeviceProtectedStorageContext()
+                .getSharedPreferences(CACHE_PREF_NAME, MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+            cleared = true
+        }
+        return cleared
     }
 }

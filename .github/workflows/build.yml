@@ -34,8 +34,8 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          V_CODE=${{ github.run_number }}
-          V_NAME="1.$((V_CODE - 1))"
+          V_CODE=$((200 + ${{ github.run_number }}))
+          V_NAME="2.0.${{ github.run_number }}"
           APK_NAME="cam_exif_spoofer_${V_NAME}.apk"
           echo "V_NAME=$V_NAME" >> $GITHUB_ENV
           echo "APK_NAME=$APK_NAME" >> $GITHUB_ENV

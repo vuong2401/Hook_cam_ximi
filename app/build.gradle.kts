@@ -2,8 +2,8 @@ plugins {
     id("com.android.application")
 }
 
-val buildVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 1
-val buildVersionName = project.findProperty("versionName")?.toString() ?: "1.0"
+val buildVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 200
+val buildVersionName = project.findProperty("versionName")?.toString() ?: "2.0"
 
 android {
     namespace = "io.github.camexifspoofer"
@@ -15,6 +15,10 @@ android {
         targetSdk = 36
         versionCode = buildVersionCode
         versionName = buildVersionName
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {

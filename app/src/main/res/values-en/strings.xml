@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CamExifSpoofer</string>
+    <string name="module_description">LSPosed API 102 module for MiuiCamera to spoof EXIF &amp; Leica Watermark while preserving UltraHDR GainMap and HyperOS Gallery editing.</string>
+
+    <!-- Bottom Navigation Tabs -->
+    <string name="nav_home">Home</string>
+    <string name="nav_spoof">Spoof</string>
+    <string name="nav_privacy">Privacy</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Common Actions -->
+    <string name="action_save_apply">Save &amp; Apply</string>
+    <string name="action_close">Close</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_save_txt">Save .txt</string>
+    <string name="action_share">Share</string>
+    <string name="action_recheck">Re-check</string>
+    <string name="action_enter_app">Continue</string>
+
+    <!-- Tab 1: Home -->
+    <string name="home_master_title">Enable CamExifSpoofer</string>
+    <string name="home_master_subtitle">Sync spoofed EXIF and watermark across MiuiCamera</string>
+    <string name="home_summary_active">Active • %1$s</string>
+    <string name="home_summary_inactive">Disabled • Keeping native EXIF &amp; watermark</string>
+    <string name="home_summary_optical_on">Optics: Custom</string>
+    <string name="home_summary_optical_off">Optics: Native</string>
+    <string name="home_summary_gps_strip">GPS: Stripped</string>
+    <string name="home_summary_gps_keep">GPS: Kept</string>
+
+    <string name="home_system_status_title">System Status (Root &amp; LSPosed)</string>
+    <string name="home_lsposed_label">LSPosed API 102</string>
+    <string name="home_lsposed_active">Active (API %1$d)</string>
+    <string name="home_lsposed_inactive">Inactive</string>
+    <string name="home_root_label">Root Access (su)</string>
+    <string name="home_root_checking">Checking…</string>
+    <string name="home_root_granted">Granted</string>
+    <string name="home_root_denied">Not granted</string>
+    <string name="home_status_tap_hint">Tap this card to re-run LSPosed &amp; Root pre-flight check.</string>
+
+    <string name="home_device_info_title">Device &amp; Version Info</string>
+    <string name="home_info_device">Device</string>
+    <string name="home_info_os">Operating System</string>
+    <string name="home_info_camera">Camera App</string>
+    <string name="home_info_module">CamExifSpoofer Version</string>
+    <string name="home_camera_not_found">Not found (com.android.camera)</string>
+
+    <!-- Pre-flight Dialog -->
+    <string name="preflight_title">LSPosed &amp; Root Check</string>
+    <string name="preflight_lsposed_ok_title">✓ LSPosed API %1$d: Active</string>
+    <string name="preflight_lsposed_ok_desc">Required to hook EXIF &amp; watermark in com.android.camera.</string>
+    <string name="preflight_lsposed_fail_title">✕ LSPosed API 102: Inactive</string>
+    <string name="preflight_lsposed_fail_desc">Enable the module in LSPosed and select com.android.camera in scope.</string>
+    <string name="preflight_root_checking_title">… Root Access (su): Checking…</string>
+    <string name="preflight_root_checking_desc">Used to auto force-stop and relaunch Camera on Save.</string>
+    <string name="preflight_root_ok_title">✓ Root Access (su): Granted</string>
+    <string name="preflight_root_ok_desc">Ready to automatically restart Camera after saving settings.</string>
+    <string name="preflight_root_fail_title">! Root Access (su): Not granted (optional)</string>
+    <string name="preflight_root_fail_desc">Hooks still work, but you must manually restart Camera after changing settings.</string>
+
+    <!-- Tab 2: Spoof -->
+    <string name="spoof_device_card_title">Device (EXIF &amp; Watermark)</string>
+    <string name="spoof_btn_choose_preset">Choose Preset</string>
+    <string name="spoof_btn_save_preset">Save Preset</string>
+    <string name="spoof_hint_make">Make / Manufacturer (EXIF only, e.g. Apple Inc.)</string>
+    <string name="spoof_hint_model">Model / Device Name (EXIF &amp; auto Watermark)</string>
+    <string name="spoof_hint_custom_wm">Custom Watermark Text (blank = use Model)</string>
+    <string name="spoof_wm_preview_default">Watermark text: (keep default)</string>
+    <string name="spoof_wm_preview_value">Watermark will print: %1$s</string>
+
+    <string name="spoof_optical_switch">Custom Camera Parameters (EXIF + Watermark)</string>
+    <string name="spoof_optical_subtitle">OFF = keep real camera optics. ON = override and print directly on watermark.</string>
+    <string name="spoof_hint_focal">Focal length (mm, e.g. 50)</string>
+    <string name="spoof_hint_fnumber">Aperture (e.g. 1.4)</string>
+    <string name="spoof_hint_exposure">Shutter speed (e.g. 1/250)</string>
+    <string name="spoof_hint_iso">ISO (1–65535, e.g. 100)</string>
+    <string name="spoof_focal_mode_title">Physical Focal Length (EXIF)</string>
+    <string name="focal_mode_auto_phone">Auto (Smartphone)</string>
+    <string name="focal_mode_full_frame">Full-Frame (1.0x)</string>
+    <string name="focal_mode_apsc">APS-C (1.5x)</string>
+    <string name="focal_mode_medium_format">Medium Format (0.79x)</string>
+    <string name="focal_mode_keep_native">Keep native lens</string>
+    <string name="focal_preview_empty_keep">Expected EXIF: Keep native lens (no 35mm focal entered)</string>
+    <string name="focal_preview_empty_auto">Expected EXIF: Unchanged (enter 35mm focal to auto-calculate)</string>
+    <string name="focal_preview_keep_with_35">Expected EXIF: Keep native lens (Equivalent focal length %1$dmm)</string>
+    <string name="focal_preview_computed">Expected EXIF: %1$s (Equivalent focal length %2$dmm)</string>
+
+    <!-- Preset Dialogs -->
+    <string name="preset_picker_title">Choose Device Category</string>
+    <string name="preset_count_fmt">%1$d presets</string>
+    <string name="preset_category_phones">Phones</string>
+    <string name="preset_category_custom">Custom</string>
+    <string name="preset_delete_custom_btn">Delete Custom Preset</string>
+    <string name="preset_delete_dialog_title">Select preset to delete</string>
+    <string name="preset_deleted_toast">Deleted preset %1$s</string>
+    <string name="preset_save_dialog_title">Save Current Config as Preset</string>
+    <string name="preset_save_hint">Preset Display Name (e.g. My Leica Q3)</string>
+    <string name="preset_saved_toast">Saved preset \'%1$s\'</string>
+
+    <!-- Tab 3: Privacy & Extended EXIF -->
+    <string name="privacy_extended_title">Extended EXIF Tags</string>
+    <string name="privacy_extended_subtitle">Customize or strip individual extended EXIF tags when saving photos.</string>
+    <string name="tag_mode_keep">Keep</string>
+    <string name="tag_mode_custom">Custom</string>
+    <string name="tag_mode_remove">Remove</string>
+    <string name="ext_hint_software">Software (e.g. iOS 20.0)</string>
+    <string name="ext_hint_lens_make">LensMake (e.g. Leica)</string>
+    <string name="ext_hint_lens_model">LensModel (e.g. APO-Summicron-M 50 f/2)</string>
+    <string name="ext_hint_artist">Artist (Author name)</string>
+    <string name="ext_hint_copyright">Copyright</string>
+    <string name="ext_hint_user_comment">UserComment (Note)</string>
+
+    <string name="privacy_gallery_title">Privacy &amp; Gallery Compatibility</string>
+    <string name="privacy_strip_gps_title">Strip GPS Coordinates (EXIF + Watermark)</string>
+    <string name="privacy_strip_gps_subtitle">Removes location metadata from photos and prevents coordinates from printing on watermarks.</string>
+    <string name="privacy_strip_xiaomi_title">Strip Xiaomi Metadata (stripXiaomiTags)</string>
+    <string name="privacy_strip_xiaomi_subtitle">Keep OFF to preserve UltraHDR GainMap, Leica filter/watermark tags, and HyperOS Gallery editing (micamedit).</string>
+
+    <!-- Tab 4: Settings -->
+    <string name="settings_appearance_title">Appearance &amp; Language</string>
+    <string name="settings_language_title">Language</string>
+    <string name="settings_language_vi">Tiếng Việt</string>
+    <string name="settings_language_en">English</string>
+    <string name="settings_theme_title">Theme Mode</string>
+    <string name="settings_theme_system">System Default</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_floating_nav_title">Apple-style Floating Bottom Bar</string>
+    <string name="settings_floating_nav_subtitle">ON = centered capsule floating bar. OFF = standard full-width docked navigation bar.</string>
+
+    <string name="settings_color_engine_title">Material 3 Color Engine</string>
+    <string name="settings_dynamic_color_title">System Dynamic Color</string>
+    <string name="settings_dynamic_color_subtitle">OFF = Leica Red (#D32F2F). ON = extract wallpaper accent color (Android 12+).</string>
+    <string name="settings_dynamic_color_unsupported">Requires Android 12+ for System Dynamic Color.</string>
+    <string name="settings_color_spec_title">Color Spec</string>
+    <string name="settings_color_spec_2021">2021 (Material 3 Classic)</string>
+    <string name="settings_color_spec_2025">2025 (Material 3 Expressive)</string>
+    <string name="settings_palette_style_title">Palette Style</string>
+    <string name="settings_palette_tonal_spot">Tonal Spot</string>
+    <string name="settings_palette_expressive">Expressive</string>
+
+    <string name="settings_diagnostics_title">Diagnostics &amp; Bug Logs</string>
+    <string name="settings_diagnostics_subtitle">Capture CamExifSpoofer/LSPosed logcat with device info and Camera version for bug reporting.</string>
+    <string name="settings_btn_capture_logs">Capture &amp; Export Logs</string>
+    <string name="settings_btn_clear_dex_cache">Clear DexKit Cache</string>
+
+    <!-- Diagnostics & Feedback Toasts -->
+    <string name="log_capturing">Capturing system diagnostics…</string>
+    <string name="log_preview_title">Diagnostic Log Report</string>
+    <string name="log_copied_toast">Log copied to clipboard</string>
+    <string name="log_saved_toast">Log saved successfully</string>
+    <string name="log_save_failed_toast">Failed to save log file</string>
+    <string name="log_share_chooser">Share CamExifSpoofer Log</string>
+    <string name="log_share_failed_toast">Failed to prepare shared log file</string>
+
+    <string name="clear_dex_confirm_title">Clear DexKit Cache?</string>
+    <string name="clear_dex_confirm_msg">This will clear the cached DEX resolution map (cam_exif_dex_cache) and restart MiuiCamera for a fresh scan.</string>
+    <string name="clear_dex_confirm_action">Clear &amp; Restart</string>
+    <string name="clear_dex_done_toast">DexKit cache cleared! Restarting Camera…</string>
+
+    <string name="toast_saved_restarting">Saved! Restarting Camera…</string>
+    <string name="toast_master_enabled">CamExifSpoofer enabled</string>
+    <string name="toast_master_disabled">CamExifSpoofer disabled</string>
+    <string name="toast_restart_failed">Unable to force-stop Camera (please check Root permission).</string>
+</resources>

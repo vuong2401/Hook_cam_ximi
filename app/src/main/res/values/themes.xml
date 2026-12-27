@@ -6,14 +6,20 @@
         <item name="colorPrimaryContainer">@color/md_theme_primaryContainer</item>
         <item name="colorOnPrimaryContainer">@color/md_theme_onPrimaryContainer</item>
         <item name="colorSecondary">@color/md_theme_secondary</item>
+        <item name="colorOnSecondary">@color/md_theme_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/md_theme_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/md_theme_onSecondaryContainer</item>
         <item name="android:colorBackground">@color/md_theme_surface</item>
         <item name="colorSurface">@color/md_theme_card</item>
         <item name="colorSurfaceContainer">@color/md_theme_card</item>
-        <item name="colorSurfaceContainerHigh">@color/md_theme_card</item>
+        <item name="colorSurfaceContainerHigh">@color/md_theme_surface_high</item>
         <item name="colorOnSurface">@color/md_theme_text_primary</item>
         <item name="colorOnSurfaceVariant">@color/md_theme_text_secondary</item>
         <item name="colorOutline">@color/md_theme_outline</item>
+        <item name="colorOutlineVariant">@color/md_theme_card_stroke</item>
         <item name="android:textColorPrimary">@color/md_theme_text_primary</item>
         <item name="android:textColorSecondary">@color/md_theme_text_secondary</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>

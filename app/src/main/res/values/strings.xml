@@ -2,4 +2,166 @@
 <resources>
     <string name="app_name">CamExifSpoofer</string>
     <string name="module_description">Hook MiuiCamera (LSPosed API 102) để tùy chỉnh EXIF &amp; Watermark theo thiết bị mong muốn, giữ nguyên UltraHDR và khả năng sửa ảnh trong Gallery.</string>
+
+    <!-- Bottom Navigation Tabs -->
+    <string name="nav_home">Trang chủ</string>
+    <string name="nav_spoof">Giả lập</string>
+    <string name="nav_privacy">Mở rộng</string>
+    <string name="nav_settings">Cài đặt</string>
+
+    <!-- Common Actions -->
+    <string name="action_save_apply">Lưu &amp; Áp dụng ngay</string>
+    <string name="action_close">Đóng</string>
+    <string name="action_cancel">Hủy</string>
+    <string name="action_save">Lưu</string>
+    <string name="action_copy">Sao chép</string>
+    <string name="action_save_txt">Lưu .txt</string>
+    <string name="action_share">Chia sẻ</string>
+    <string name="action_recheck">Kiểm tra lại</string>
+    <string name="action_enter_app">Vào app</string>
+
+    <!-- Tab 1: Home -->
+    <string name="home_master_title">Bật giả lập CamExifSpoofer</string>
+    <string name="home_master_subtitle">Đồng bộ EXIF và khung Watermark cho MiuiCamera</string>
+    <string name="home_summary_active">Đang bật • %1$s</string>
+    <string name="home_summary_inactive">Đang tắt • Giữ nguyên EXIF &amp; Watermark gốc</string>
+    <string name="home_summary_optical_on">Quang học: Tùy chỉnh</string>
+    <string name="home_summary_optical_off">Quang học: Gốc</string>
+    <string name="home_summary_gps_strip">GPS: Xóa</string>
+    <string name="home_summary_gps_keep">GPS: Giữ</string>
+
+    <string name="home_system_status_title">Trạng thái hệ thống (Root &amp; LSPosed)</string>
+    <string name="home_lsposed_label">LSPosed API 102</string>
+    <string name="home_lsposed_active">Đã kích hoạt (API %1$d)</string>
+    <string name="home_lsposed_inactive">Chưa kích hoạt</string>
+    <string name="home_root_label">Quyền Root (su)</string>
+    <string name="home_root_checking">Đang kiểm tra…</string>
+    <string name="home_root_granted">Đã cấp</string>
+    <string name="home_root_denied">Chưa cấp</string>
+    <string name="home_status_tap_hint">Chạm thẻ này để chạy lại kiểm tra LSPosed &amp; Root.</string>
+
+    <string name="home_device_info_title">Thông tin thiết bị &amp; Phiên bản</string>
+    <string name="home_info_device">Tên máy</string>
+    <string name="home_info_os">Hệ điều hành</string>
+    <string name="home_info_camera">Ứng dụng Camera</string>
+    <string name="home_info_module">Phiên bản CamExifSpoofer</string>
+    <string name="home_camera_not_found">Không tìm thấy (com.android.camera)</string>
+
+    <!-- Pre-flight Dialog -->
+    <string name="preflight_title">Kiểm tra LSPosed &amp; Root</string>
+    <string name="preflight_lsposed_ok_title">✓ LSPosed API %1$d: Đã kích hoạt</string>
+    <string name="preflight_lsposed_ok_desc">Bắt buộc để hook EXIF &amp; Watermark của com.android.camera.</string>
+    <string name="preflight_lsposed_fail_title">✕ LSPosed API 102: Chưa kích hoạt</string>
+    <string name="preflight_lsposed_fail_desc">Hãy bật module trong LSPosed và chọn scope com.android.camera.</string>
+    <string name="preflight_root_checking_title">… Quyền Root (su): Đang kiểm tra…</string>
+    <string name="preflight_root_checking_desc">Dùng để tự động Force-Stop và mở lại Camera khi bấm Lưu.</string>
+    <string name="preflight_root_ok_title">✓ Quyền Root (su): Đã cấp</string>
+    <string name="preflight_root_ok_desc">Sẵn sàng tự động khởi động lại Camera sau khi lưu cấu hình.</string>
+    <string name="preflight_root_fail_title">! Quyền Root (su): Chưa cấp (tùy chọn)</string>
+    <string name="preflight_root_fail_desc">Module vẫn hook bình thường, nhưng bạn sẽ cần tự đóng mở lại Camera sau khi đổi cấu hình.</string>
+
+    <!-- Tab 2: Spoof -->
+    <string name="spoof_device_card_title">Thiết bị (EXIF &amp; Watermark)</string>
+    <string name="spoof_btn_choose_preset">Chọn Preset</string>
+    <string name="spoof_btn_save_preset">Lưu Preset</string>
+    <string name="spoof_hint_make">Make / Hãng (chỉ ghi EXIF, VD: Apple Inc.)</string>
+    <string name="spoof_hint_model">Model / Tên thiết bị (EXIF &amp; tự in Watermark)</string>
+    <string name="spoof_hint_custom_wm">Chữ in Watermark riêng (để trống = lấy theo Model)</string>
+    <string name="spoof_wm_preview_default">Khung Watermark: (giữ nguyên mặc định)</string>
+    <string name="spoof_wm_preview_value">Khung Watermark sẽ in: %1$s</string>
+
+    <string name="spoof_optical_switch">Tùy chỉnh thông số Camera (EXIF + Watermark)</string>
+    <string name="spoof_optical_subtitle">Tắt = giữ nguyên thông số thật của camera. Bật = sửa và in trực tiếp lên khung Watermark.</string>
+    <string name="spoof_hint_focal">Tiêu cự (mm, VD: 50)</string>
+    <string name="spoof_hint_fnumber">Khẩu độ (VD: 1.4)</string>
+    <string name="spoof_hint_exposure">Tốc màn trập (VD: 1/250)</string>
+    <string name="spoof_hint_iso">ISO (1–65535, VD: 100)</string>
+    <string name="spoof_focal_mode_title">Tính tiêu cự vật lý (EXIF)</string>
+    <string name="focal_mode_auto_phone">Tự động (Smartphone)</string>
+    <string name="focal_mode_full_frame">Full-Frame (1.0x)</string>
+    <string name="focal_mode_apsc">APS-C (1.5x)</string>
+    <string name="focal_mode_medium_format">Medium Format (0.79x)</string>
+    <string name="focal_mode_keep_native">Giữ ống kính gốc</string>
+    <string name="focal_preview_empty_keep">EXIF dự kiến: Giữ ống kính thật (chưa nhập tiêu cự 35mm)</string>
+    <string name="focal_preview_empty_auto">EXIF dự kiến: Giữ nguyên (nhập tiêu cự 35mm để tự tính)</string>
+    <string name="focal_preview_keep_with_35">EXIF dự kiến: Giữ ống kính thật (Tiêu cự quy đổi 35mm: %1$dmm)</string>
+    <string name="focal_preview_computed">EXIF dự kiến: %1$s (Tiêu cự quy đổi 35mm: %2$dmm)</string>
+
+    <!-- Preset Dialogs -->
+    <string name="preset_picker_title">Chọn nhóm thiết bị</string>
+    <string name="preset_count_fmt">%1$d preset</string>
+    <string name="preset_category_phones">Điện thoại</string>
+    <string name="preset_category_custom">Tự tạo</string>
+    <string name="preset_delete_custom_btn">Xóa preset tự tạo</string>
+    <string name="preset_delete_dialog_title">Chọn preset muốn xóa</string>
+    <string name="preset_deleted_toast">Đã xóa preset %1$s</string>
+    <string name="preset_save_dialog_title">Lưu cấu hình hiện tại làm Preset</string>
+    <string name="preset_save_hint">Tên hiển thị Preset (VD: My Leica Q3)</string>
+    <string name="preset_saved_toast">Đã lưu preset \'%1$s\'</string>
+
+    <!-- Tab 3: Privacy & Extended EXIF -->
+    <string name="privacy_extended_title">Tag EXIF mở rộng</string>
+    <string name="privacy_extended_subtitle">Tùy chỉnh hoặc xóa từng thẻ EXIF nâng cao khi lưu ảnh.</string>
+    <string name="tag_mode_keep">Giữ nguyên</string>
+    <string name="tag_mode_custom">Tùy chỉnh</string>
+    <string name="tag_mode_remove">Xóa tag</string>
+    <string name="ext_hint_software">Software (VD: iOS 20.0)</string>
+    <string name="ext_hint_lens_make">LensMake (VD: Leica)</string>
+    <string name="ext_hint_lens_model">LensModel (VD: APO-Summicron-M 50 f/2)</string>
+    <string name="ext_hint_artist">Artist (Tên tác giả)</string>
+    <string name="ext_hint_copyright">Copyright (Bản quyền)</string>
+    <string name="ext_hint_user_comment">UserComment (Ghi chú)</string>
+
+    <string name="privacy_gallery_title">Quyền riêng tư &amp; Tương thích Thư viện</string>
+    <string name="privacy_strip_gps_title">Xóa tọa độ GPS (EXIF + Watermark)</string>
+    <string name="privacy_strip_gps_subtitle">Loại bỏ vị trí địa lý trong metadata ảnh và ngăn in tọa độ lên watermark.</string>
+    <string name="privacy_strip_xiaomi_title">Xóa siêu dữ liệu Xiaomi (stripXiaomiTags)</string>
+    <string name="privacy_strip_xiaomi_subtitle">Nên giữ TẮT để bảo toàn UltraHDR GainMap, thẻ bộ lọc/watermark Leica và khả năng sửa ảnh trong HyperOS Gallery (micamedit).</string>
+
+    <!-- Tab 4: Settings -->
+    <string name="settings_appearance_title">Giao diện &amp; Ngôn ngữ</string>
+    <string name="settings_language_title">Ngôn ngữ</string>
+    <string name="settings_language_vi">Tiếng Việt</string>
+    <string name="settings_language_en">English</string>
+    <string name="settings_theme_title">Chủ đề</string>
+    <string name="settings_theme_system">Theo hệ thống</string>
+    <string name="settings_theme_dark">Tối (Dark)</string>
+    <string name="settings_theme_light">Sáng (Light)</string>
+    <string name="settings_floating_nav_title">Thanh điều hướng nổi kiểu Apple</string>
+    <string name="settings_floating_nav_subtitle">Bật = thanh viên thuốc nổi bo tròn. Tắt = thanh điều hướng gắn đáy tiêu chuẩn.</string>
+
+    <string name="settings_color_engine_title">Bộ máy màu Material 3</string>
+    <string name="settings_dynamic_color_title">Màu sắc động theo hệ thống</string>
+    <string name="settings_dynamic_color_subtitle">Tắt = Đỏ Leica (#D32F2F). Bật = lấy màu nhấn từ hình nền hệ thống (Android 12+).</string>
+    <string name="settings_dynamic_color_unsupported">Yêu cầu Android 12 trở lên để dùng Màu sắc động.</string>
+    <string name="settings_color_spec_title">Thông số màu (Color Spec)</string>
+    <string name="settings_color_spec_2021">2021 (Material 3 Classic)</string>
+    <string name="settings_color_spec_2025">2025 (Material 3 Expressive)</string>
+    <string name="settings_palette_style_title">Kiểu bảng màu (Palette Style)</string>
+    <string name="settings_palette_tonal_spot">Tonal Spot</string>
+    <string name="settings_palette_expressive">Expressive</string>
+
+    <string name="settings_diagnostics_title">Gỡ lỗi &amp; Lấy Log</string>
+    <string name="settings_diagnostics_subtitle">Thu thập logcat CamExifSpoofer/LSPosed kèm thông tin thiết bị và phiên bản Camera để báo lỗi.</string>
+    <string name="settings_btn_capture_logs">Lấy &amp; Xuất Log lỗi</string>
+    <string name="settings_btn_clear_dex_cache">Xóa cache DexKit</string>
+
+    <!-- Diagnostics & Feedback Toasts -->
+    <string name="log_capturing">Đang thu thập log hệ thống…</string>
+    <string name="log_preview_title">Báo cáo Log chẩn đoán</string>
+    <string name="log_copied_toast">Đã sao chép log vào bộ nhớ tạm</string>
+    <string name="log_saved_toast">Đã lưu file log thành công</string>
+    <string name="log_save_failed_toast">Không thể lưu file log</string>
+    <string name="log_share_chooser">Chia sẻ log CamExifSpoofer</string>
+    <string name="log_share_failed_toast">Không thể tạo file chia sẻ log</string>
+
+    <string name="clear_dex_confirm_title">Xóa cache DexKit?</string>
+    <string name="clear_dex_confirm_msg">Thao tác này sẽ xóa toàn bộ cache phân tích DEX (cam_exif_dex_cache) và khởi động lại MiuiCamera để quét lại từ đầu.</string>
+    <string name="clear_dex_confirm_action">Xóa &amp; Khởi động lại</string>
+    <string name="clear_dex_done_toast">Đã xóa cache DexKit! Đang khởi động lại Camera…</string>
+
+    <string name="toast_saved_restarting">Đã lưu! Đang khởi động lại Camera…</string>
+    <string name="toast_master_enabled">Đã bật giả lập CamExifSpoofer</string>
+    <string name="toast_master_disabled">Đã tắt giả lập CamExifSpoofer</string>
+    <string name="toast_restart_failed">Chưa force-stop được Camera (hãy kiểm tra quyền Root).</string>
 </resources>
