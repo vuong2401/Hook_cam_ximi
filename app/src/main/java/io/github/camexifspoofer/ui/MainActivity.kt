@@ -2363,7 +2363,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun displayCategoryName(rawCategory: String): String = when (rawCategory) {
-        "Điện thoại" -> getString(R.string.preset_category_phones)
         "Tự tạo" -> getString(R.string.preset_category_custom)
         else -> rawCategory
     }

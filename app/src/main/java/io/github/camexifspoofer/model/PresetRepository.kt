@@ -17,16 +17,53 @@ object PresetRepository {
     private const val KEY_CUSTOM_PRESETS = "custom_presets_json"
 
     val builtInPresets: List<DevicePreset> = listOf(
-        // Điện thoại (giữ nguyên)
-        DevicePreset("Điện thoại", "iPhone 18 Pro Max", "Apple Inc.", "iPhone 18 Pro Max"),
-        DevicePreset("Điện thoại", "Xiaomi 17 Ultra by Leica", "Xiaomi", "Xiaomi 17 Ultra by Leica"),
-        DevicePreset("Điện thoại", "Xiaomi 18 Pro Max", "Xiaomi", "Xiaomi 18 Pro Max"),
-        DevicePreset("Điện thoại", "OPPO Find X9 Ultra", "OPPO", "OPPO Find X9 Ultra"),
-        DevicePreset("Điện thoại", "OPPO Find X10 Pro Max", "OPPO", "OPPO Find X10 Pro Max"),
-        DevicePreset("Điện thoại", "vivo X300 Ultra", "vivo", "vivo X300 Ultra"),
-        DevicePreset("Điện thoại", "vivo X500 Pro Max", "vivo", "vivo X500 Pro Max"),
-        DevicePreset("Điện thoại", "HUAWEI Pura 90 Pro Max", "HUAWEI", "HUAWEI Pura 90 Pro Max"),
-        DevicePreset("Điện thoại", "HUAWEI Mate 90 Pro Max", "HUAWEI", "HUAWEI Mate 90 Pro Max"),
+        // Apple (Make chuẩn iOS: "Apple" | Phân khúc: Duo -> Pro Max -> Classic)
+        DevicePreset("Apple", "iPhone Duo", "Apple", "iPhone Duo", "iPhone Duo"),
+        DevicePreset("Apple", "iPhone 18 Pro Max", "Apple", "iPhone 18 Pro Max", "iPhone 18 Pro Max"),
+        DevicePreset("Apple", "iPhone 7 Plus", "Apple", "iPhone 7 Plus", "iPhone 7 Plus"),
+
+        // Samsung (Make: "samsung" | Model: mã phần cứng Global | Phân khúc: TriFold -> Fold Ultra -> S Ultra -> Flip)
+        DevicePreset("Samsung", "Samsung Galaxy Z TriFold", "samsung", "SM-D639B", "Samsung Galaxy Z TriFold"),
+        DevicePreset("Samsung", "Samsung Galaxy Z Fold8 Ultra", "samsung", "SM-F976B", "Samsung Galaxy Z Fold8 Ultra"),
+        DevicePreset("Samsung", "Samsung Galaxy S26 Ultra", "samsung", "SM-S948B", "Samsung Galaxy S26 Ultra"),
+        DevicePreset("Samsung", "Samsung Galaxy Z Flip8", "samsung", "SM-F776B", "Samsung Galaxy Z Flip8"),
+
+        // Xiaomi (Make: "Xiaomi" | Phân khúc: Fold -> Pro Max -> Ultra -> Standard)
+        DevicePreset("Xiaomi", "Xiaomi 18 Fold", "Xiaomi", "Xiaomi 18 Fold", "Xiaomi 18 Fold"),
+        DevicePreset("Xiaomi", "Xiaomi 18 Pro Max", "Xiaomi", "Xiaomi 18 Pro Max", "Xiaomi 18 Pro Max"),
+        DevicePreset("Xiaomi", "Xiaomi 17 Ultra by Leica", "Xiaomi", "Xiaomi 17 Ultra by Leica", "Xiaomi 17 Ultra by Leica"),
+        DevicePreset("Xiaomi", "Xiaomi 18", "Xiaomi", "Xiaomi 18", "Xiaomi 18"),
+
+        // HUAWEI (Make: "HUAWEI" | Model: mã phần cứng HarmonyOS | Phân khúc: Mate XT -> Mate X -> Mate -> Pura -> Pura X)
+        DevicePreset("HUAWEI", "HUAWEI Mate XT 2", "HUAWEI", "LAP-AL10", "HUAWEI Mate XT 2"),
+        DevicePreset("HUAWEI", "HUAWEI Mate X8", "HUAWEI", "SKY-AL00", "HUAWEI Mate X8"),
+        DevicePreset("HUAWEI", "HUAWEI Mate 90 Pro Max", "HUAWEI", "CMM-AL10", "HUAWEI Mate 90 Pro Max"),
+        DevicePreset("HUAWEI", "HUAWEI Pura 90 Pro Max", "HUAWEI", "SCA-AL00", "HUAWEI Pura 90 Pro Max"),
+        DevicePreset("HUAWEI", "HUAWEI Pura X View", "HUAWEI", "VOL-AL00", "HUAWEI Pura X View"),
+
+        // HONOR (Make: "HONOR" | Model: mã phần cứng MagicOS | Phân khúc: Magic V -> Magic Pro Max)
+        DevicePreset("HONOR", "HONOR Magic V6", "HONOR", "PNM-N49", "HONOR Magic V6"),
+        DevicePreset("HONOR", "HONOR Magic 9 Pro Max", "HONOR", "WKL-AN20", "HONOR Magic 9 Pro Max"),
+
+        // OPPO (Make: "OPPO" | Phân khúc: Find N -> Find X10 -> Find X9)
+        DevicePreset("OPPO", "OPPO Find N6", "OPPO", "OPPO Find N6", "OPPO Find N6"),
+        DevicePreset("OPPO", "OPPO Find X10 Pro Max", "OPPO", "OPPO Find X10 Pro Max", "OPPO Find X10 Pro Max"),
+        DevicePreset("OPPO", "OPPO Find X9 Ultra", "OPPO", "OPPO Find X9 Ultra", "OPPO Find X9 Ultra"),
+
+        // OnePlus (Make: "OnePlus")
+        DevicePreset("OnePlus", "OnePlus 16", "OnePlus", "OnePlus 16", "OnePlus 16"),
+
+        // realme (Make: "realme" | Model chuẩn EXIF: "realme GT 8 Pro")
+        DevicePreset("realme", "realme GT 8 Pro", "realme", "realme GT 8 Pro", "realme GT 8 Pro"),
+
+        // vivo (Make: "vivo" | Phân khúc: X Fold -> X500 -> X300)
+        DevicePreset("vivo", "vivo X Fold6", "vivo", "vivo X Fold6", "vivo X Fold6"),
+        DevicePreset("vivo", "vivo X500 Pro Max", "vivo", "vivo X500 Pro Max", "vivo X500 Pro Max"),
+        DevicePreset("vivo", "vivo X300 Ultra", "vivo", "vivo X300 Ultra", "vivo X300 Ultra"),
+
+        // iQOO (Make thực tế trên máy: "vivo" | Model & Watermark: "iQOO ...")
+        DevicePreset("iQOO", "iQOO 16", "vivo", "iQOO 16", "iQOO 16"),
+        DevicePreset("iQOO", "iQOO 15 Ultra", "vivo", "iQOO 15 Ultra", "iQOO 15 Ultra"),
 
         // Leica (Phân khúc: M -> SL -> Q -> D-Lux | M: "Leica Camera AG", SL/Q/D-Lux: "LEICA CAMERA AG")
         // -- Dòng M (3 đời: M11/M EV1 -> M10 -> M Typ 240)

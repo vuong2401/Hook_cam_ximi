@@ -101,7 +101,6 @@
     <!-- Preset Dialogs -->
     <string name="preset_picker_title">Chọn nhóm thiết bị</string>
     <string name="preset_count_fmt">%1$d preset</string>
-    <string name="preset_category_phones">Điện thoại</string>
     <string name="preset_category_custom">Tự tạo</string>
     <string name="preset_delete_custom_btn">Xóa preset tự tạo</string>
     <string name="preset_delete_dialog_title">Chọn preset muốn xóa</string>

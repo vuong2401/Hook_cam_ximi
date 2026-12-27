@@ -101,7 +101,6 @@
     <!-- Preset Dialogs -->
     <string name="preset_picker_title">Choose Device Category</string>
     <string name="preset_count_fmt">%1$d presets</string>
-    <string name="preset_category_phones">Phones</string>
     <string name="preset_category_custom">Custom</string>
     <string name="preset_delete_custom_btn">Delete Custom Preset</string>
     <string name="preset_delete_dialog_title">Select preset to delete</string>
