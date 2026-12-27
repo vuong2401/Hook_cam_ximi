@@ -4,10 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.location.Location
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.query.enums.StringMatchType
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -35,7 +37,8 @@ data class ResolvedTargets(
     val wmBaseGetIdMethod: Method?,         // Lvs/a;->h()String
     val wmNativeImgLoadMethod: Method?,     // LDs/b;->f(Context, String)V
     val wmRenderEntryMethods: List<Method>, // Render/export methods on watermark.a
-    val wmCanvasDrawMethods: List<Method>   // Canvas draw methods on vs.g / Ds.b
+    val wmCanvasDrawMethods: List<Method>,  // Canvas draw methods on vs.g / Ds.b / vs.o / vs.a
+    val wmLocationMethods: List<Method>     // Methods on watermark.a taking android.location.Location
 ) {
     fun hasAllCoreAndLogoTargets(): Boolean {
         return exifSyncMethod != null &&
@@ -47,6 +50,14 @@ data class ResolvedTargets(
             wmNativeImgLoadMethod != null
     }
 }
+
+data class ExtraWatermarkTargets(
+    val miviHalMethods: List<Method>,
+    val wmSubSerializeMethods: List<Method>,
+    val wmSubCanvasDrawMethods: List<Method>,
+    val wmSubLocationMethods: List<Method>,
+    val wmStringLocationMethods: List<Method>
+)
 
 object DexResolver {
     private const val TAG = "CamExifDexResolver"
@@ -71,8 +82,12 @@ object DexResolver {
     private const val K_WM_IMG_SER = "dex_wm_img_ser"
     private const val K_WM_NATIVE_CLS = "dex_wm_native_cls"
     private const val K_WM_NATIVE_LOAD = "dex_wm_native_load"
-    private const val K_MIVI_HAL_VER = "dex_mivi_hal_ver_v1"
-    private const val K_MIVI_HAL_LIST = "dex_mivi_hal_methods"
+    private const val K_EXTRA_WM_VER = "dex_extra_wm_ver_v2"
+    private const val K_EXTRA_MIVI_LIST = "dex_extra_mivi_methods"
+    private const val K_EXTRA_SUB_SER = "dex_extra_sub_ser"
+    private const val K_EXTRA_SUB_DRAW = "dex_extra_sub_draw"
+    private const val K_EXTRA_SUB_LOC = "dex_extra_sub_loc"
+    private const val K_EXTRA_STR_LOC = "dex_extra_str_loc"
 
     fun resolve(
         apkPath: String,
@@ -107,7 +122,9 @@ object DexResolver {
 
     private fun mergeTargets(primary: ResolvedTargets, fallback: ResolvedTargets): ResolvedTargets {
         val wmCls = primary.wmCls ?: fallback.wmCls
+        val wmTextBaseCls = primary.wmTextBaseCls ?: fallback.wmTextBaseCls
         val wmImgCls = primary.wmImgCls ?: fallback.wmImgCls
+        val wmBaseCls = primary.wmBaseCls ?: fallback.wmBaseCls
         val wmNativeCls = primary.wmNativeCls ?: fallback.wmNativeCls
         return ResolvedTargets(
             exifSyncMethod = primary.exifSyncMethod ?: fallback.exifSyncMethod,
@@ -117,9 +134,9 @@ object DexResolver {
             exifGetAttrMethod = primary.exifGetAttrMethod ?: fallback.exifGetAttrMethod,
             wmCls = wmCls,
             wmModelCls = primary.wmModelCls ?: fallback.wmModelCls,
-            wmTextBaseCls = primary.wmTextBaseCls ?: fallback.wmTextBaseCls,
+            wmTextBaseCls = wmTextBaseCls,
             wmImgCls = wmImgCls,
-            wmBaseCls = primary.wmBaseCls ?: fallback.wmBaseCls,
+            wmBaseCls = wmBaseCls,
             wmNativeCls = wmNativeCls,
             wmSetDeviceMethod = primary.wmSetDeviceMethod ?: fallback.wmSetDeviceMethod,
             wmSetMixExifMethod = primary.wmSetMixExifMethod ?: fallback.wmSetMixExifMethod,
@@ -133,7 +150,10 @@ object DexResolver {
             wmBaseGetIdMethod = primary.wmBaseGetIdMethod ?: fallback.wmBaseGetIdMethod,
             wmNativeImgLoadMethod = primary.wmNativeImgLoadMethod ?: fallback.wmNativeImgLoadMethod,
             wmRenderEntryMethods = primary.wmRenderEntryMethods.ifEmpty { collectRenderEntryMethods(wmCls) },
-            wmCanvasDrawMethods = primary.wmCanvasDrawMethods.ifEmpty { collectCanvasDrawMethods(wmImgCls, wmNativeCls) }
+            wmCanvasDrawMethods = primary.wmCanvasDrawMethods.ifEmpty {
+                collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls)
+            },
+            wmLocationMethods = primary.wmLocationMethods.ifEmpty { collectLocationMethods(wmCls) }
         )
     }
 
@@ -204,7 +224,8 @@ object DexResolver {
             wmBaseGetIdMethod = wmBaseCls?.findDeclared("h"),
             wmNativeImgLoadMethod = wmNativeCls?.findDeclared("f", Context::class.java, String::class.java),
             wmRenderEntryMethods = collectRenderEntryMethods(wmCls),
-            wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls)
+            wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls),
+            wmLocationMethods = collectLocationMethods(wmCls)
         )
     }
 
@@ -238,29 +259,42 @@ object DexResolver {
         }.onEach { it.isAccessible = true }
     }
 
-    private fun collectCanvasDrawMethods(wmImgCls: Class<*>?, wmNativeCls: Class<*>?): List<Method> {
+    private fun collectCanvasDrawMethods(vararg classes: Class<*>?): List<Method> {
         val result = mutableListOf<Method>()
         val candidates = buildList {
-            if (wmImgCls != null) add(wmImgCls)
-            if (wmNativeCls != null) {
-                add(wmNativeCls)
-                val sup = wmNativeCls.superclass
-                if (sup != null && sup != Any::class.java &&
-                    sup.name.substringBeforeLast('.', "") == wmNativeCls.name.substringBeforeLast('.', "")
-                ) {
-                    add(sup)
+            for (c in classes) {
+                if (c != null) {
+                    add(c)
+                    val sup = c.superclass
+                    if (sup != null && sup != Any::class.java &&
+                        sup.name.substringBeforeLast('.', "") == c.name.substringBeforeLast('.', "")
+                    ) {
+                        add(sup)
+                    }
                 }
             }
         }
         for (c in candidates.distinct()) {
             c.declaredMethods.filterTo(result) { m ->
                 !Modifier.isStatic(m.modifiers) &&
+                    !Modifier.isAbstract(m.modifiers) &&
+                    !Modifier.isNative(m.modifiers) &&
                     m.returnType == Void.TYPE &&
                     m.parameterTypes.any { p -> p == Canvas::class.java }
             }
         }
         result.forEach { it.isAccessible = true }
         return result.distinct()
+    }
+
+    private fun collectLocationMethods(cls: Class<*>?): List<Method> {
+        if (cls == null) return emptyList()
+        return cls.declaredMethods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                !Modifier.isAbstract(m.modifiers) &&
+                !Modifier.isNative(m.modifiers) &&
+                m.parameterTypes.any { p -> p == Location::class.java }
+        }.onEach { it.isAccessible = true }
     }
 
     private fun scanWithDexKit(
@@ -471,7 +505,8 @@ object DexResolver {
                     wmBaseGetIdMethod = wmBaseGetId,
                     wmNativeImgLoadMethod = wmNativeLoadMethod,
                     wmRenderEntryMethods = collectRenderEntryMethods(wmCls),
-                    wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls)
+                    wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls),
+                    wmLocationMethods = collectLocationMethods(wmCls)
                 )
             }
         } catch (t: Throwable) {
@@ -481,7 +516,7 @@ object DexResolver {
                 null, null, null, null, null, null,
                 null, null, null, null, null, null,
                 null, null, null, null, null,
-                emptyList(), emptyList()
+                emptyList(), emptyList(), emptyList()
             )
         }
     }
@@ -571,72 +606,230 @@ object DexResolver {
                 wmNativeImgLoadMethod = prefs.getString(K_WM_NATIVE_LOAD, "")?.takeIf { it.isNotEmpty() }
                     ?.let { wmNativeCls?.findDeclared(it, Context::class.java, String::class.java) },
                 wmRenderEntryMethods = collectRenderEntryMethods(wmCls),
-                wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls)
+                wmCanvasDrawMethods = collectCanvasDrawMethods(wmImgCls, wmNativeCls, wmTextBaseCls, wmBaseCls),
+                wmLocationMethods = collectLocationMethods(wmCls)
             )
         } catch (_: Throwable) {
             null
         }
     }
 
-    fun resolveMiviHalWatermarkMethods(
+    fun resolveExtraWatermarkAndHalTargets(
         apkPath: String,
         versionCode: Long,
         cl: ClassLoader,
-        cachePrefs: SharedPreferences?
-    ): List<Method> {
-        if (cachePrefs != null && versionCode > 0L && cachePrefs.getLong(K_MIVI_HAL_VER, -1L) == versionCode) {
-            val raw = cachePrefs.getString(K_MIVI_HAL_LIST, "").orEmpty()
-            if (raw.isNotEmpty()) {
-                val cached = raw.lineSequence()
-                    .map { it.trim() }
-                    .filter { it.contains("#") }
-                    .flatMap { entry ->
-                        val clsName = entry.substringBefore('#')
-                        val methodName = entry.substringAfter('#')
-                        val cls = runCatching { cl.loadClass(clsName) }.getOrNull()
-                        cls?.declaredMethods
-                            ?.filter { it.name == methodName }
-                            ?.onEach { it.isAccessible = true }
-                            ?.asSequence()
-                            ?: emptySequence()
-                    }
-                    .distinct()
-                    .toList()
-                if (cached.isNotEmpty()) {
-                    return cached
-                }
+        cachePrefs: SharedPreferences?,
+        targets: ResolvedTargets
+    ): ExtraWatermarkTargets {
+        if (cachePrefs != null && versionCode > 0L && cachePrefs.getLong(K_EXTRA_WM_VER, -1L) == versionCode) {
+            val mivi = deserializeMethods(cachePrefs.getString(K_EXTRA_MIVI_LIST, "").orEmpty(), cl)
+            val subSer = deserializeMethods(cachePrefs.getString(K_EXTRA_SUB_SER, "").orEmpty(), cl)
+            val subDraw = deserializeMethods(cachePrefs.getString(K_EXTRA_SUB_DRAW, "").orEmpty(), cl)
+            val subLoc = deserializeMethods(cachePrefs.getString(K_EXTRA_SUB_LOC, "").orEmpty(), cl)
+            val strLoc = deserializeMethods(cachePrefs.getString(K_EXTRA_STR_LOC, "").orEmpty(), cl)
+            if (mivi.isNotEmpty() || subSer.isNotEmpty() || subDraw.isNotEmpty() || strLoc.isNotEmpty()) {
+                return ExtraWatermarkTargets(mivi, subSer, subDraw, subLoc, strLoc)
             }
         }
 
         return runCatching {
             System.loadLibrary("dexkit")
             DexKitBridge.create(apkPath).use { bridge ->
+                val miviMethods = linkedSetOf<Method>()
                 val anchors = listOf("applyMIVIWatermark length: ", "applySettingsForMIVIWatermark: ")
-                val methods = linkedSetOf<Method>()
                 for (anchor in anchors) {
-                    val matches = bridge.findMethod {
-                        matcher {
-                            usingStrings(anchor)
-                        }
-                    }
-                    for (md in matches) {
+                    bridge.findMethod {
+                        matcher { usingStrings(anchor) }
+                    }.forEach { md ->
                         runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }
                             .getOrNull()
-                            ?.let(methods::add)
+                            ?.takeIf { !Modifier.isAbstract(it.modifiers) && !Modifier.isNative(it.modifiers) }
+                            ?.let(miviMethods::add)
                     }
                 }
-                if (cachePrefs != null && versionCode > 0L && methods.isNotEmpty()) {
-                    val serialized = methods.joinToString("\n") { "${it.declaringClass.name}#${it.name}" }
+
+                // Collect all concrete watermark element subclasses of vs.a / vs.o
+                val wmSubClasses = linkedSetOf<Class<*>>()
+                val baseCls = targets.wmBaseCls
+                val textBaseCls = targets.wmTextBaseCls
+                if (baseCls != null) {
+                    bridge.findClass {
+                        matcher { superClass = baseCls.name }
+                    }.forEach { cd ->
+                        runCatching { cl.loadClass(cd.name) }.getOrNull()?.let(wmSubClasses::add)
+                    }
+                    bridge.findClass {
+                        matcher {
+                            superClass {
+                                superClass = baseCls.name
+                            }
+                        }
+                    }.forEach { cd ->
+                        runCatching { cl.loadClass(cd.name) }.getOrNull()?.let(wmSubClasses::add)
+                    }
+                    val pkg = baseCls.name.substringBeforeLast('.', "")
+                    if (pkg.isNotEmpty()) {
+                        bridge.findClass {
+                            searchPackages(pkg)
+                        }.forEach { cd ->
+                            runCatching { cl.loadClass(cd.name) }.getOrNull()?.let { c ->
+                                if (baseCls.isAssignableFrom(c)) {
+                                    wmSubClasses.add(c)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (textBaseCls != null) {
+                    bridge.findClass {
+                        matcher { superClass = textBaseCls.name }
+                    }.forEach { cd ->
+                        runCatching { cl.loadClass(cd.name) }.getOrNull()?.let(wmSubClasses::add)
+                    }
+                }
+
+                val subSerMethods = linkedSetOf<Method>()
+                val subDrawMethods = linkedSetOf<Method>()
+                val subLocMethods = linkedSetOf<Method>()
+                for (cls in wmSubClasses) {
+                    if (cls == targets.wmImgCls || cls == baseCls) continue
+                    for (m in cls.declaredMethods) {
+                        if (Modifier.isStatic(m.modifiers) ||
+                            Modifier.isAbstract(m.modifiers) ||
+                            Modifier.isNative(m.modifiers)
+                        ) {
+                            continue
+                        }
+                        if (m.returnType == Void.TYPE && m.parameterTypes.any { it == JSONArray::class.java }) {
+                            m.isAccessible = true
+                            subSerMethods.add(m)
+                        }
+                        if (m.returnType == Void.TYPE && m.parameterTypes.any { it == Canvas::class.java }) {
+                            m.isAccessible = true
+                            subDrawMethods.add(m)
+                        }
+                        if (m.parameterTypes.any { it == Location::class.java }) {
+                            m.isAccessible = true
+                            subLocMethods.add(m)
+                        }
+                    }
+                }
+
+                val strLocMethods = linkedSetOf<Method>()
+                val wmCls = targets.wmCls
+                if (wmCls != null) {
+                    val fixedMethods = setOfNotNull(
+                        targets.wmSetDeviceMethod,
+                        targets.wmSetMixExifMethod,
+                        targets.wmSetStdExifMethod,
+                        targets.wmEnableIconMethod
+                    ) + targets.wmRenderEntryMethods + targets.wmLocationMethods
+                    val queryTerms = listOf(
+                        listOf("location") to true,
+                        listOf("gps") to true,
+                        listOf("°") to false
+                    )
+                    for ((terms, ignoreCase) in queryTerms) {
+                        bridge.findMethod {
+                            matcher {
+                                declaredClass = wmCls.name
+                                usingStrings(terms, StringMatchType.Contains, ignoreCase)
+                            }
+                        }.forEach { md ->
+                            val m = runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }
+                                .getOrNull() ?: return@forEach
+                            if (Modifier.isStatic(m.modifiers) ||
+                                Modifier.isAbstract(m.modifiers) ||
+                                Modifier.isNative(m.modifiers) ||
+                                m in fixedMethods
+                            ) {
+                                return@forEach
+                            }
+                            if (m.returnType == String::class.java ||
+                                m.parameterTypes.any { it == String::class.java }
+                            ) {
+                                strLocMethods.add(m)
+                            }
+                        }
+                    }
+                }
+
+                val result = ExtraWatermarkTargets(
+                    miviHalMethods = miviMethods.toList(),
+                    wmSubSerializeMethods = subSerMethods.toList(),
+                    wmSubCanvasDrawMethods = subDrawMethods.toList(),
+                    wmSubLocationMethods = subLocMethods.toList(),
+                    wmStringLocationMethods = strLocMethods.toList()
+                )
+
+                if (cachePrefs != null && versionCode > 0L) {
                     cachePrefs.edit()
-                        .putLong(K_MIVI_HAL_VER, versionCode)
-                        .putString(K_MIVI_HAL_LIST, serialized)
+                        .putLong(K_EXTRA_WM_VER, versionCode)
+                        .putString(K_EXTRA_MIVI_LIST, serializeMethods(result.miviHalMethods))
+                        .putString(K_EXTRA_SUB_SER, serializeMethods(result.wmSubSerializeMethods))
+                        .putString(K_EXTRA_SUB_DRAW, serializeMethods(result.wmSubCanvasDrawMethods))
+                        .putString(K_EXTRA_SUB_LOC, serializeMethods(result.wmSubLocationMethods))
+                        .putString(K_EXTRA_STR_LOC, serializeMethods(result.wmStringLocationMethods))
                         .apply()
                 }
-                methods.toList()
+                result
             }
         }.onFailure {
-            Log.e(TAG, "resolveMiviHalWatermarkMethods failed", it)
-        }.getOrDefault(emptyList())
+            Log.e(TAG, "resolveExtraWatermarkAndHalTargets failed", it)
+        }.getOrDefault(
+            ExtraWatermarkTargets(
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList()
+            )
+        )
+    }
+
+    private fun serializeMethods(methods: Collection<Method>): String {
+        return methods.joinToString("\n") { m ->
+            val params = m.parameterTypes.joinToString(",") { it.name }
+            "${m.declaringClass.name}#${m.name}($params)"
+        }
+    }
+
+    private fun deserializeMethods(raw: String, cl: ClassLoader): List<Method> {
+        if (raw.isEmpty()) return emptyList()
+        return raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.contains("#") && it.contains("(") && it.endsWith(")") }
+            .mapNotNull { entry ->
+                val clsName = entry.substringBefore('#')
+                val rest = entry.substringAfter('#')
+                val methodName = rest.substringBefore('(')
+                val paramsPart = rest.substringAfter('(').dropLast(1)
+                val cls = runCatching { cl.loadClass(clsName) }.getOrNull() ?: return@mapNotNull null
+                val paramClasses = if (paramsPart.isEmpty()) {
+                    emptyArray()
+                } else {
+                    val resolved = paramsPart.split(',').map { loadTypeByName(it, cl) ?: return@mapNotNull null }
+                    resolved.toTypedArray()
+                }
+                cls.findDeclared(methodName, *paramClasses)
+            }
+            .distinct()
+            .toList()
+    }
+
+    private fun loadTypeByName(name: String, cl: ClassLoader): Class<*>? {
+        return when (name) {
+            "boolean" -> Boolean::class.javaPrimitiveType
+            "byte" -> Byte::class.javaPrimitiveType
+            "short" -> Short::class.javaPrimitiveType
+            "int" -> Int::class.javaPrimitiveType
+            "long" -> Long::class.javaPrimitiveType
+            "float" -> Float::class.javaPrimitiveType
+            "double" -> Double::class.javaPrimitiveType
+            "char" -> Char::class.javaPrimitiveType
+            "void" -> Void.TYPE
+            else -> runCatching { Class.forName(name, false, cl) }.getOrNull()
+        }
     }
 
     private fun Class<*>.findDeclared(name: String, vararg params: Class<*>): Method? {

@@ -3,6 +3,7 @@ package io.github.camexifspoofer.hook
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
+import android.location.Location
 import android.util.Log
 import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.model.SpoofConfig
@@ -18,7 +19,11 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.round
 
 class CamExifModule : XposedModule() {
 
@@ -26,9 +31,36 @@ class CamExifModule : XposedModule() {
         private const val TAG = "CamExifSpoofer"
         private const val TARGET_PKG = "com.android.camera"
         private const val CACHE_PREF_NAME = "cam_exif_dex_cache"
+
+        private val DMS_PAIR_REGEX = Regex(
+            """\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[NS][\s,;]+\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[EW]"""
+        )
+        private val DMS_SINGLE_REGEX = Regex(
+            """\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[NSEW]"""
+        )
+
+        private val GPS_EXIF_TAGS = listOf(
+            "GPSVersionID",
+            "GPSLatitude", "GPSLatitudeRef",
+            "GPSLongitude", "GPSLongitudeRef",
+            "GPSAltitude", "GPSAltitudeRef",
+            "GPSTimeStamp", "GPSDateStamp",
+            "GPSSatellites", "GPSStatus", "GPSMeasureMode", "GPSDOP",
+            "GPSSpeedRef", "GPSSpeed",
+            "GPSTrackRef", "GPSTrack",
+            "GPSImgDirectionRef", "GPSImgDirection",
+            "GPSMapDatum",
+            "GPSDestLatitudeRef", "GPSDestLatitude",
+            "GPSDestLongitudeRef", "GPSDestLongitude",
+            "GPSDestBearingRef", "GPSDestBearing",
+            "GPSDestDistanceRef", "GPSDestDistance",
+            "GPSProcessingMethod", "GPSAreaInformation",
+            "GPSDifferential", "GPSHPositioningError"
+        )
     }
 
     private val installed = AtomicBoolean(false)
+    private val hookedMethodKeys = ConcurrentHashMap.newKeySet<String>()
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         if (param.packageName != TARGET_PKG) {
@@ -46,22 +78,48 @@ class CamExifModule : XposedModule() {
         installWatermarkHooks(targets)
 
         Thread({
-            val halMethods = DexResolver.resolveMiviHalWatermarkMethods(
+            val extra = DexResolver.resolveExtraWatermarkAndHalTargets(
                 apkPath,
                 apkStamp,
                 param.classLoader,
-                cachePrefs
+                cachePrefs,
+                targets
             )
-            installMiviHalHooks(halMethods)
-        }, "CamExifMiviHalInit").start()
+            installMiviHalHooks(extra.miviHalMethods)
+            installElementSerializeHooks(extra.wmSubSerializeMethods, targets)
+            installCanvasDrawHooks(extra.wmSubCanvasDrawMethods, targets)
+            installLocationSetterHooks(extra.wmSubLocationMethods)
+            installStringLocationHooks(extra.wmStringLocationMethods)
+        }, "CamExifExtraInit").start()
 
         Log.i(
             TAG,
             "Hooks installed for $TARGET_PKG (icon=${targets.wmEnableIconMethod != null}, " +
                 "textSer=${targets.wmTextSerializeMethod != null}, imgSer=${targets.wmImgSerializeMethod != null}, " +
                 "nativeLoad=${targets.wmNativeImgLoadMethod != null}, " +
-                "renderEntries=${targets.wmRenderEntryMethods.size}, canvasDraw=${targets.wmCanvasDrawMethods.size})"
+                "renderEntries=${targets.wmRenderEntryMethods.size}, canvasDraw=${targets.wmCanvasDrawMethods.size}, " +
+                "wmLoc=${targets.wmLocationMethods.size})"
         )
+    }
+
+    private fun methodKey(m: Method): String {
+        val params = m.parameterTypes.joinToString(",") { it.name }
+        return "${m.declaringClass.name}#${m.name}($params)"
+    }
+
+    private fun tryHook(m: Method, callback: (XposedInterface.Chain) -> Any?): Boolean {
+        if (Modifier.isAbstract(m.modifiers) || Modifier.isNative(m.modifiers)) return false
+        if (!hookedMethodKeys.add(methodKey(m))) return false
+        return runCatching {
+            hook(m)
+                .setPriority(XposedInterface.PRIORITY_DEFAULT)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain -> callback(chain) }
+            true
+        }.onFailure {
+            hookedMethodKeys.remove(methodKey(m))
+            Log.w(TAG, "Failed to hook ${methodKey(m)}", it)
+        }.getOrDefault(false)
     }
 
     private fun readConfig(): SpoofConfig {
@@ -88,337 +146,548 @@ class CamExifModule : XposedModule() {
         }
 
         targets.exifSyncMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    chain.thisObject?.let(applyToExif)
-                    chain.proceed()
-                }
+            tryHook(m) { chain ->
+                chain.thisObject?.let(applyToExif)
+                chain.proceed()
+            }
         }
 
         targets.exifWriteBytesMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    chain.thisObject?.let(applyToExif)
-                    chain.proceed()
-                }
+            tryHook(m) { chain ->
+                chain.thisObject?.let(applyToExif)
+                chain.proceed()
+            }
         }
     }
 
     private fun installWatermarkHooks(targets: ResolvedTargets) {
         // 1. Watermark device name: J0(String deviceLogo, String deviceName, boolean ...)
         targets.wmSetDeviceMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (!cfg.enabled) return@intercept chain.proceed()
-                    val cleanName = cfg.resolveWatermarkDeviceName()
-                    if (cleanName.isEmpty()) return@intercept chain.proceed()
-
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+                val cleanName = cfg.resolveWatermarkDeviceName()
+                if (cleanName.isNotEmpty() || cfg.stripGps) {
                     chain.thisObject?.let { wmObj ->
-                        runCatching { purgeXiaomiLogoFromTree(wmObj, targets) }
+                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
                     }
-
-                    val newArgs = chain.args.toTypedArray()
-                    if (newArgs.size >= 2) {
-                        newArgs[0] = ""
-                        newArgs[1] = cleanName
-                    }
-                    chain.proceed(newArgs)
                 }
+                if (cleanName.isEmpty()) return@tryHook chain.proceed()
+
+                val newArgs = chain.args.toTypedArray()
+                if (newArgs.size >= 2) {
+                    newArgs[0] = ""
+                    newArgs[1] = cleanName
+                }
+                chain.proceed(newArgs)
+            }
         }
 
         // 2. WmModelView.o(String logo, String name, boolean isCN, boolean upper)
         targets.wmModelUpdateMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (!cfg.enabled) return@intercept chain.proceed()
-                    val cleanName = cfg.resolveWatermarkDeviceName()
-                    if (cleanName.isEmpty()) return@intercept chain.proceed()
-
-                    val modelView = chain.thisObject
-                    modelView?.let { runCatching { purgeXiaomiLogoFromTree(it, targets) } }
-
-                    val newArgs = chain.args.toTypedArray()
-                    if (newArgs.size >= 2) {
-                        newArgs[0] = ""
-                        newArgs[1] = cleanName
-                    }
-                    val ret = chain.proceed(newArgs)
-
-                    if (modelView != null && extractViewId(modelView, targets) == "model") {
-                        stripLeadingSpaceAndMargin(modelView, cleanName, targets)
-                    }
-                    ret
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+                val cleanName = cfg.resolveWatermarkDeviceName()
+                val modelView = chain.thisObject
+                if (cleanName.isNotEmpty() || cfg.stripGps) {
+                    modelView?.let { runCatching { sanitizeWatermarkTree(it, targets, cfg) } }
                 }
+                if (cleanName.isEmpty()) return@tryHook chain.proceed()
+
+                val newArgs = chain.args.toTypedArray()
+                if (newArgs.size >= 2) {
+                    newArgs[0] = ""
+                    newArgs[1] = cleanName
+                }
+                val ret = chain.proceed(newArgs)
+
+                if (modelView != null && extractViewId(modelView, targets) == "model") {
+                    stripLeadingSpaceAndMargin(modelView, cleanName, targets)
+                }
+                ret
+            }
         }
 
-        // 2b. Clean serialized model text & optional EXIF template in vs.o.e(JSONArray, ...)
+        // 2b. Clean serialized model text, optional EXIF template, and GPS nodes in vs.o.e(JSONArray, ...)
         targets.wmTextSerializeMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (!cfg.enabled) return@intercept chain.proceed()
-
-                    val jsonArr = chain.args.firstOrNull { it is JSONArray } as? JSONArray
-                    val beforeLen = jsonArr?.length() ?: -1
-                    val ret = chain.proceed()
-
-                    if (jsonArr != null && jsonArr.length() > beforeLen) {
-                        val cleanName = cfg.resolveWatermarkDeviceName()
-                        for (idx in beforeLen until jsonArr.length()) {
-                            val item = jsonArr.optJSONObject(idx) ?: continue
-                            when (item.optString("id")) {
-                                "model" -> if (cleanName.isNotEmpty()) {
-                                    item.put("text", cleanName)
-                                    item.put("margin_left", "0.0dp")
-                                }
-                                "exif" -> if (cfg.customOpticalEnabled) {
-                                    val rawText = item.optString("text")
-                                    if (rawText.isNotEmpty()) {
-                                        item.put("text", patchExifTemplateText(rawText, cfg))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    ret
-                }
+            installElementSerializeHooks(listOf(m), targets)
         }
 
-        // 3. Purge Xiaomi logo right before any render/export method on watermark.a measures & draws the layout
+        // 3. Sanitize watermark layout tree right before any render/export method on watermark.a
         targets.wmRenderEntryMethods.forEach { renderMethod ->
-            hook(renderMethod)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (cfg.enabled && cfg.resolveWatermarkDeviceName().isNotEmpty()) {
-                        chain.thisObject?.let { wmObj ->
-                            runCatching { purgeXiaomiLogoFromTree(wmObj, targets) }
-                        }
+            tryHook(renderMethod) { chain ->
+                val cfg = readConfig()
+                if (cfg.enabled && (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps)) {
+                    chain.thisObject?.let { wmObj ->
+                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
                     }
-                    chain.proceed()
                 }
+                chain.proceed()
+            }
         }
 
-        // 4. Force mi_logo / mi_logo_switch icon switch off regardless of parameter position (arg0 or arg1)
+        // 4. Force mi_logo / location icon switch off when configured
         targets.wmEnableIconMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (cfg.enabled && cfg.resolveWatermarkDeviceName().isNotEmpty()) {
-                        val a0 = (chain.args.getOrNull(0) as? String).orEmpty()
-                        val a1 = (chain.args.getOrNull(1) as? String).orEmpty()
-                        val curEnabled = chain.args.getOrNull(2) as? Boolean
-                        if (curEnabled == true && (isMiLogoKey(a0) || isMiLogoKey(a1))) {
-                            val newArgs = chain.args.toTypedArray()
-                            if (newArgs.size >= 3) {
-                                newArgs[2] = false
-                            }
-                            return@intercept chain.proceed(newArgs)
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (cfg.enabled) {
+                    val a0 = (chain.args.getOrNull(0) as? String).orEmpty()
+                    val a1 = (chain.args.getOrNull(1) as? String).orEmpty()
+                    val curEnabled = chain.args.getOrNull(2) as? Boolean
+                    val disableLogo = cfg.resolveWatermarkDeviceName().isNotEmpty() &&
+                        (isMiLogoKey(a0) || isMiLogoKey(a1))
+                    val disableGps = cfg.stripGps && (isLocationOrGpsKey(a0) || isLocationOrGpsKey(a1))
+                    if (curEnabled == true && (disableLogo || disableGps)) {
+                        val newArgs = chain.args.toTypedArray()
+                        if (newArgs.size >= 3) {
+                            newArgs[2] = false
                         }
+                        return@tryHook chain.proceed(newArgs)
                     }
-                    chain.proceed()
                 }
+                chain.proceed()
+            }
         }
 
         // 5. Skip MIVI JSON serialization for Xiaomi graphic logo (vs.g, id="logo") while keeping Leica intact
         targets.wmImgSerializeMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (cfg.enabled && cfg.resolveWatermarkDeviceName().isNotEmpty()) {
-                        val viewObj = chain.thisObject
-                        if (viewObj != null && isXiaomiLogoElement(viewObj, targets)) {
-                            return@intercept null
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (cfg.enabled) {
+                    val viewObj = chain.thisObject
+                    if (viewObj != null) {
+                        if (cfg.resolveWatermarkDeviceName().isNotEmpty() && isXiaomiLogoElement(viewObj, targets)) {
+                            return@tryHook null
+                        }
+                        if (cfg.stripGps && isRemovableGpsNode(viewObj, targets)) {
+                            return@tryHook null
                         }
                     }
-                    chain.proceed()
                 }
+                chain.proceed()
+            }
         }
 
         // 6. Block loading native_device_logo drawable on LDs/b;->f(Context, String)
         targets.wmNativeImgLoadMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (cfg.enabled && cfg.resolveWatermarkDeviceName().isNotEmpty()) {
-                        val pathArg = (chain.args.getOrNull(1) as? String).orEmpty()
-                        if (isXiaomiLogoPath(pathArg)) {
-                            chain.thisObject?.let(::clearCachedGraphics)
-                            return@intercept null
-                        }
-                        val elem = chain.thisObject
-                        if (elem != null && isXiaomiLogoElement(elem, targets)) {
-                            clearCachedGraphics(elem)
-                            return@intercept null
-                        }
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (cfg.enabled && cfg.resolveWatermarkDeviceName().isNotEmpty()) {
+                    val pathArg = (chain.args.getOrNull(1) as? String).orEmpty()
+                    if (isXiaomiLogoPath(pathArg)) {
+                        chain.thisObject?.let(::clearCachedGraphics)
+                        return@tryHook null
                     }
-                    chain.proceed()
+                    val elem = chain.thisObject
+                    if (elem != null && isXiaomiLogoElement(elem, targets)) {
+                        clearCachedGraphics(elem)
+                        return@tryHook null
+                    }
                 }
+                chain.proceed()
+            }
         }
 
-        // 7. Safety net on Canvas draw methods of WmImageView / Native image render elements
-        targets.wmCanvasDrawMethods.forEach { drawMethod ->
-            hook(drawMethod)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (cfg.enabled && cfg.resolveWatermarkDeviceName().isNotEmpty()) {
-                        val elem = chain.thisObject
-                        if (elem != null && isXiaomiLogoElement(elem, targets)) {
-                            return@intercept null
-                        }
-                    }
-                    chain.proceed()
-                }
-        }
+        // 7. Safety net on Canvas draw methods of watermark render elements
+        installCanvasDrawHooks(targets.wmCanvasDrawMethods, targets)
 
         // 8. Watermark optical params (MixTextView): E0(int focal, int iso, String mixId, String speed, float aperture)
         targets.wmSetMixExifMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (!cfg.enabled) return@intercept chain.proceed()
-                    if (cfg.resolveWatermarkDeviceName().isNotEmpty()) {
-                        chain.thisObject?.let { wmObj ->
-                            runCatching { purgeXiaomiLogoFromTree(wmObj, targets) }
-                        }
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+                if (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps) {
+                    chain.thisObject?.let { wmObj ->
+                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
                     }
-                    if (!cfg.customOpticalEnabled) return@intercept chain.proceed()
-                    val newArgs = chain.args.toTypedArray()
-                    if (newArgs.size >= 5) {
-                        cfg.focalLength35mm.trim().toIntOrNull()?.let { newArgs[0] = it }
-                        cfg.iso.trim().toIntOrNull()?.let { newArgs[1] = it }
-                        cfg.exposureTime.trim().takeIf { it.isNotEmpty() }?.let { raw ->
-                            newArgs[3] = formatSpeedForWatermark(raw)
-                        }
-                        cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").toFloatOrNull()?.let {
-                            newArgs[4] = it
-                        }
-                    }
-                    chain.proceed(newArgs)
                 }
+                if (!cfg.customOpticalEnabled) return@tryHook chain.proceed()
+                val newArgs = chain.args.toTypedArray()
+                if (newArgs.size >= 5) {
+                    cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }?.let { newArgs[0] = it }
+                    cfg.iso.trim().toIntOrNull()?.takeIf { it > 0 }?.let { newArgs[1] = it }
+                    cfg.exposureTime.trim().takeIf { it.isNotEmpty() }?.let { raw ->
+                        formatSpeedForWatermark(raw).takeIf { it.isNotEmpty() }?.let { newArgs[3] = it }
+                    }
+                    cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").toFloatOrNull()
+                        ?.takeIf { it > 0f && it.isFinite() }
+                        ?.let { newArgs[4] = it }
+                }
+                chain.proceed(newArgs)
+            }
         }
 
         // 9. Watermark optical params (Standard Leica view): v0(int focal, String speed, float aperture, int iso)
         targets.wmSetStdExifMethod?.let { m ->
-            hook(m)
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val cfg = readConfig()
-                    if (!cfg.enabled) return@intercept chain.proceed()
-                    if (cfg.resolveWatermarkDeviceName().isNotEmpty()) {
-                        chain.thisObject?.let { wmObj ->
-                            runCatching { purgeXiaomiLogoFromTree(wmObj, targets) }
-                        }
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+                if (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps) {
+                    chain.thisObject?.let { wmObj ->
+                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
                     }
-                    if (!cfg.customOpticalEnabled) return@intercept chain.proceed()
-                    val newArgs = chain.args.toTypedArray()
-                    if (newArgs.size >= 4) {
-                        cfg.focalLength35mm.trim().toIntOrNull()?.let { newArgs[0] = it }
-                        cfg.exposureTime.trim().takeIf { it.isNotEmpty() }?.let { raw ->
-                            newArgs[1] = formatSpeedForWatermark(raw)
-                        }
-                        cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").toFloatOrNull()?.let {
-                            newArgs[2] = it
-                        }
-                        cfg.iso.trim().toIntOrNull()?.let { newArgs[3] = it }
-                    }
-                    chain.proceed(newArgs)
                 }
+                if (!cfg.customOpticalEnabled) return@tryHook chain.proceed()
+                val newArgs = chain.args.toTypedArray()
+                if (newArgs.size >= 4) {
+                    cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }?.let { newArgs[0] = it }
+                    cfg.exposureTime.trim().takeIf { it.isNotEmpty() }?.let { raw ->
+                        formatSpeedForWatermark(raw).takeIf { it.isNotEmpty() }?.let { newArgs[1] = it }
+                    }
+                    cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").toFloatOrNull()
+                        ?.takeIf { it > 0f && it.isFinite() }
+                        ?.let { newArgs[2] = it }
+                    cfg.iso.trim().toIntOrNull()?.takeIf { it > 0 }?.let { newArgs[3] = it }
+                }
+                chain.proceed(newArgs)
+            }
+        }
+
+        // 10. Intercept android.location.Location setters on com.xiaomi.cam.watermark.a
+        installLocationSetterHooks(targets.wmLocationMethods)
+    }
+
+    private fun installElementSerializeHooks(methods: List<Method>, targets: ResolvedTargets) {
+        for (m in methods) {
+            if (m == targets.wmImgSerializeMethod) continue
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+
+                val jsonArr = chain.args.firstOrNull { it is JSONArray } as? JSONArray
+                val beforeLen = jsonArr?.length() ?: -1
+                val ret = chain.proceed()
+
+                if (jsonArr != null && beforeLen >= 0 && jsonArr.length() > beforeLen) {
+                    val cleanName = cfg.resolveWatermarkDeviceName()
+                    for (idx in (jsonArr.length() - 1) downTo beforeLen) {
+                        val item = jsonArr.optJSONObject(idx) ?: continue
+                        val itemId = item.optString("id")
+                        if (itemId == "model" && cleanName.isNotEmpty()) {
+                            item.put("text", cleanName)
+                            item.put("margin_left", "0.0dp")
+                        } else if (itemId == "exif" && cfg.customOpticalEnabled) {
+                            val rawText = item.optString("text")
+                            if (rawText.isNotEmpty()) {
+                                item.put("text", patchExifTemplateText(rawText, cfg))
+                            }
+                        }
+                        if (cfg.stripGps && sanitizeSerializedWatermarkItem(item) == 2) {
+                            jsonArr.remove(idx)
+                        }
+                    }
+                }
+                ret
+            }
+        }
+    }
+
+    private fun installCanvasDrawHooks(methods: List<Method>, targets: ResolvedTargets) {
+        for (drawMethod in methods) {
+            tryHook(drawMethod) { chain ->
+                val cfg = readConfig()
+                if (cfg.enabled) {
+                    val elem = chain.thisObject
+                    if (elem != null) {
+                        if (cfg.resolveWatermarkDeviceName().isNotEmpty() && isXiaomiLogoElement(elem, targets)) {
+                            return@tryHook null
+                        }
+                        if (cfg.stripGps) {
+                            if (isRemovableGpsNode(elem, targets)) {
+                                return@tryHook null
+                            }
+                            runCatching { stripDmsFieldsOnObject(elem) }
+                        }
+                    }
+                }
+                chain.proceed()
+            }
+        }
+    }
+
+    private fun installLocationSetterHooks(methods: List<Method>) {
+        for (m in methods) {
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (cfg.enabled && cfg.stripGps) {
+                    if (m.returnType == Void.TYPE &&
+                        m.parameterTypes.size == 1 &&
+                        m.parameterTypes[0] == Location::class.java
+                    ) {
+                        return@tryHook null
+                    }
+                }
+                val ret = chain.proceed()
+                if (cfg.enabled && cfg.stripGps) {
+                    chain.thisObject?.let { runCatching { stripDmsFieldsOnObject(it) } }
+                    if (ret is String && containsDmsCoords(ret)) {
+                        return@tryHook stripDmsCoords(ret)
+                    }
+                }
+                ret
+            }
+        }
+    }
+
+    private fun installStringLocationHooks(methods: List<Method>) {
+        for (m in methods) {
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (!cfg.enabled || !cfg.stripGps) return@tryHook chain.proceed()
+
+                val args = chain.args
+                val hasLocKey = args.any { it is String && isLocationOrGpsKey(it) }
+                var modified = false
+                val newArgs = args.toTypedArray()
+
+                for (i in newArgs.indices) {
+                    val arg = newArgs[i]
+                    if (arg is String && arg.isNotEmpty() && !isAssetOrFilePath(arg)) {
+                        if (containsDmsCoords(arg)) {
+                            val stripped = stripDmsCoords(arg)
+                            if (stripped != arg) {
+                                newArgs[i] = stripped
+                                modified = true
+                            }
+                        } else if (hasLocKey && !isLocationOrGpsKey(arg)) {
+                            newArgs[i] = ""
+                            modified = true
+                        }
+                    } else if (hasLocKey && arg is Boolean && arg) {
+                        newArgs[i] = false
+                        modified = true
+                    }
+                }
+
+                val ret = if (modified) chain.proceed(newArgs) else chain.proceed()
+                if (ret is String && containsDmsCoords(ret)) {
+                    return@tryHook stripDmsCoords(ret)
+                }
+                ret
+            }
         }
     }
 
     private fun installMiviHalHooks(methods: List<Method>) {
         var count = 0
         for (m in methods) {
-            if (Modifier.isAbstract(m.modifiers) || Modifier.isNative(m.modifiers)) continue
-            runCatching {
-                hook(m)
-                    .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                    .intercept { chain ->
-                        val cfg = readConfig()
-                        if (!cfg.enabled) return@intercept chain.proceed()
-                        val cleanName = cfg.resolveWatermarkDeviceName()
-                        if (cleanName.isEmpty()) return@intercept chain.proceed()
+            val hooked = tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+                val cleanName = cfg.resolveWatermarkDeviceName()
+                if (cleanName.isEmpty() && !cfg.stripGps) return@tryHook chain.proceed()
 
-                        var modified = false
-                        val newArgs = chain.args.toTypedArray()
-                        for (i in newArgs.indices) {
-                            when (val arg = newArgs[i]) {
-                                is String -> {
-                                    val updated = runCatching {
-                                        sanitizeMiviHalJson(arg, cleanName)
-                                    }.getOrDefault(arg)
-                                    if (updated != arg) {
-                                        newArgs[i] = updated
-                                        modified = true
-                                    }
-                                }
-                                is ByteArray -> {
-                                    if (arg.isNotEmpty() && arg[0] == '{'.code.toByte()) {
-                                        val str = String(arg, Charsets.UTF_8)
-                                        val updated = runCatching {
-                                            sanitizeMiviHalJson(str, cleanName)
-                                        }.getOrDefault(str)
-                                        if (updated != str) {
-                                            newArgs[i] = updated.toByteArray(Charsets.UTF_8)
-                                            modified = true
-                                        }
-                                    }
+                var modified = false
+                val newArgs = chain.args.toTypedArray()
+                for (i in newArgs.indices) {
+                    when (val arg = newArgs[i]) {
+                        is String -> {
+                            val updated = runCatching {
+                                sanitizeMiviHalJson(arg, cleanName, cfg.stripGps)
+                            }.getOrDefault(arg)
+                            if (updated != arg) {
+                                newArgs[i] = updated
+                                modified = true
+                            }
+                        }
+                        is ByteArray -> {
+                            val firstChar = firstNonWhitespaceByte(arg)
+                            if (firstChar == '{'.code.toByte() || firstChar == '['.code.toByte()) {
+                                val str = String(arg, Charsets.UTF_8)
+                                val updated = runCatching {
+                                    sanitizeMiviHalJson(str, cleanName, cfg.stripGps)
+                                }.getOrDefault(str)
+                                if (updated != str) {
+                                    newArgs[i] = updated.toByteArray(Charsets.UTF_8)
+                                    modified = true
                                 }
                             }
                         }
+                    }
+                }
 
-                        val ret = if (modified) chain.proceed(newArgs) else chain.proceed()
-                        if (ret is String) {
-                            runCatching { sanitizeMiviHalJson(ret, cleanName) }.getOrDefault(ret)
+                val ret = if (modified) chain.proceed(newArgs) else chain.proceed()
+                when (ret) {
+                    is String -> runCatching { sanitizeMiviHalJson(ret, cleanName, cfg.stripGps) }.getOrDefault(ret)
+                    is ByteArray -> {
+                        val firstChar = firstNonWhitespaceByte(ret)
+                        if (firstChar == '{'.code.toByte() || firstChar == '['.code.toByte()) {
+                            val str = String(ret, Charsets.UTF_8)
+                            val updated = runCatching {
+                                sanitizeMiviHalJson(str, cleanName, cfg.stripGps)
+                            }.getOrDefault(str)
+                            if (updated != str) updated.toByteArray(Charsets.UTF_8) else ret
                         } else {
                             ret
                         }
                     }
-                count++
-            }.onFailure {
-                Log.w(TAG, "Failed to hook MIVI HAL method ${m.declaringClass.name}.${m.name}", it)
+                    else -> ret
+                }
             }
+            if (hooked) count++
         }
         if (count > 0) {
             Log.i(TAG, "Installed $count MIVI HAL watermark metadata hook(s)")
         }
     }
 
-    private fun sanitizeMiviHalJson(raw: String, cleanName: String): String {
-        if (!raw.contains("watermark_type") && !raw.contains("cloud_json_name")) return raw
+    private fun firstNonWhitespaceByte(bytes: ByteArray): Byte {
+        for (b in bytes) {
+            if (b != ' '.code.toByte() && b != '\t'.code.toByte() &&
+                b != '\n'.code.toByte() && b != '\r'.code.toByte()
+            ) {
+                return b
+            }
+        }
+        return 0
+    }
+
+    private fun sanitizeMiviHalJson(raw: String, cleanName: String, stripGps: Boolean): String {
         val trimmed = raw.trim()
-        if (!trimmed.startsWith("{")) return raw
-        val json = JSONObject(trimmed)
-        if (json.has("logo")) json.put("logo", "")
-        if (json.has("name")) json.put("name", cleanName)
-        if (json.has("brand")) json.put("brand", cleanName)
-        return json.toString()
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return raw
+
+        val hasWatermarkMeta = raw.contains("watermark_type") || raw.contains("cloud_json_name")
+        val maybeHasGps = stripGps && (
+            raw.contains("location", ignoreCase = true) ||
+                raw.contains("gps", ignoreCase = true) ||
+                raw.contains("latitude", ignoreCase = true) ||
+                raw.contains("longitude", ignoreCase = true) ||
+                containsDmsCoords(raw)
+            )
+        if (!hasWatermarkMeta && !maybeHasGps) return raw
+
+        if (trimmed.startsWith("{")) {
+            val json = JSONObject(trimmed)
+            var changed = false
+            if (cleanName.isNotEmpty() && hasWatermarkMeta) {
+                if (json.has("logo") && json.optString("logo") != "") {
+                    json.put("logo", "")
+                    changed = true
+                }
+                if (json.has("name") && json.optString("name") != cleanName) {
+                    json.put("name", cleanName)
+                    changed = true
+                }
+                if (json.has("brand") && json.optString("brand") != cleanName) {
+                    json.put("brand", cleanName)
+                    changed = true
+                }
+            }
+            if (stripGps && stripGpsFromJsonObject(json)) {
+                changed = true
+            }
+            return if (changed) json.toString() else raw
+        }
+
+        val arr = JSONArray(trimmed)
+        val changed = stripGps && stripGpsFromJsonArray(arr)
+        return if (changed) arr.toString() else raw
+    }
+
+    /** Returns 0 if unchanged, 1 if modified in place, 2 if the entire item should be removed. */
+    private fun sanitizeSerializedWatermarkItem(item: JSONObject): Int {
+        val id = item.optString("id")
+        if (isLocationOrGpsKey(id)) return 2
+
+        var modified = false
+        val rawText = item.optString("text")
+        if (rawText.isNotEmpty() && containsDmsCoords(rawText)) {
+            val stripped = stripDmsCoords(rawText)
+            if (stripped.isEmpty()) return 2
+            if (stripped != rawText) {
+                item.put("text", stripped)
+                modified = true
+            }
+        }
+        if (stripGpsFromJsonObject(item)) {
+            modified = true
+        }
+        return if (modified) 1 else 0
+    }
+
+    private fun stripGpsFromJsonObject(json: JSONObject): Boolean {
+        var changed = false
+        val keys = ArrayList<String>()
+        val iter = json.keys()
+        while (iter.hasNext()) {
+            keys.add(iter.next())
+        }
+        for (key in keys) {
+            val value = json.opt(key) ?: continue
+            if (isLocationOrGpsKey(key)) {
+                when (value) {
+                    is Boolean -> if (value) {
+                        json.put(key, false)
+                        changed = true
+                    }
+                    is String -> if (value.isNotEmpty()) {
+                        json.put(key, "")
+                        changed = true
+                    }
+                    else -> {
+                        json.remove(key)
+                        changed = true
+                    }
+                }
+                continue
+            }
+
+            when (value) {
+                is JSONObject -> if (stripGpsFromJsonObject(value)) changed = true
+                is JSONArray -> if (stripGpsFromJsonArray(value)) changed = true
+                is String -> {
+                    val vTrim = value.trim()
+                    if (vTrim.startsWith("{")) {
+                        val nestedChanged = runCatching {
+                            val nested = JSONObject(vTrim)
+                            if (stripGpsFromJsonObject(nested)) {
+                                json.put(key, nested.toString())
+                                true
+                            } else false
+                        }.getOrDefault(false)
+                        if (nestedChanged) changed = true
+                    } else if (vTrim.startsWith("[")) {
+                        val nestedChanged = runCatching {
+                            val nested = JSONArray(vTrim)
+                            if (stripGpsFromJsonArray(nested)) {
+                                json.put(key, nested.toString())
+                                true
+                            } else false
+                        }.getOrDefault(false)
+                        if (nestedChanged) changed = true
+                    } else if (containsDmsCoords(value)) {
+                        json.put(key, stripDmsCoords(value))
+                        changed = true
+                    }
+                }
+            }
+        }
+        return changed
+    }
+
+    private fun stripGpsFromJsonArray(arr: JSONArray): Boolean {
+        var changed = false
+        for (idx in (arr.length() - 1) downTo 0) {
+            when (val elem = arr.opt(idx)) {
+                is JSONObject -> {
+                    when (sanitizeSerializedWatermarkItem(elem)) {
+                        2 -> {
+                            arr.remove(idx)
+                            changed = true
+                        }
+                        1 -> changed = true
+                    }
+                }
+                is JSONArray -> if (stripGpsFromJsonArray(elem)) changed = true
+                is String -> if (containsDmsCoords(elem)) {
+                    val stripped = stripDmsCoords(elem)
+                    if (stripped.isEmpty()) arr.remove(idx) else arr.put(idx, stripped)
+                    changed = true
+                }
+            }
+        }
+        return changed
     }
 
     private fun stripLeadingSpaceAndMargin(modelView: Any, cleanName: String, targets: ResolvedTargets) {
@@ -451,28 +720,32 @@ class CamExifModule : XposedModule() {
 
     private fun patchExifTemplateText(rawText: String, cfg: SpoofConfig): String {
         var result = rawText
-        cfg.focalLength35mm.trim().toIntOrNull()?.let { f35 ->
+        cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }?.let { f35 ->
             result = result.replace("@{focal}", f35.toString())
         }
-        cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").takeIf { it.toFloatOrNull() != null }?.let { ap ->
-            result = result.replace("@{aperture}", ap)
-        }
+        cfg.fNumber.trim().removePrefix("f/").removePrefix("F/")
+            .takeIf { it.toFloatOrNull()?.let { f -> f > 0f && f.isFinite() } == true }
+            ?.let { ap ->
+                result = result.replace("@{aperture}", ap)
+            }
         cfg.exposureTime.trim().removeSuffix("s").removeSuffix("S").takeIf { it.isNotEmpty() }?.let { sp ->
             result = result.replace("@{speed}", sp)
         }
-        cfg.iso.trim().toIntOrNull()?.let { isoVal ->
+        cfg.iso.trim().toIntOrNull()?.takeIf { it > 0 }?.let { isoVal ->
             result = result.replace("@{iso}", isoVal.toString())
         }
         return result
     }
 
     /**
-     * Proactively disables mi_logo via Xiaomi's own watermark switch API and removes Xiaomi logo
-     * leaf image nodes from parent container lists/arrays before layout measurement & rendering.
+     * Proactively disables mi_logo / location switches and removes Xiaomi logo or GPS location
+     * leaf nodes from parent container lists/arrays before layout measurement & rendering.
      */
-    private fun purgeXiaomiLogoFromTree(root: Any, targets: ResolvedTargets) {
+    private fun sanitizeWatermarkTree(root: Any, targets: ResolvedTargets, cfg: SpoofConfig) {
+        val stripLogo = cfg.resolveWatermarkDeviceName().isNotEmpty()
+        val stripGps = cfg.stripGps
         val enableIcon = targets.wmEnableIconMethod
-        if (enableIcon != null && enableIcon.declaringClass.isInstance(root)) {
+        if (stripLogo && enableIcon != null && enableIcon.declaringClass.isInstance(root)) {
             runCatching { enableIcon.invoke(root, "mi_logo", "mi_logo_switch", false) }
             runCatching { enableIcon.invoke(root, "mi_logo_switch", "mi_logo", false) }
             runCatching { enableIcon.invoke(root, "", "mi_logo_switch", false) }
@@ -484,11 +757,15 @@ class CamExifModule : XposedModule() {
         visited.add(root)
         queue.addLast(root to 0)
 
-        var removedCount = 0
+        var removedLogoCount = 0
+        var removedGpsCount = 0
 
         while (queue.isNotEmpty() && visited.size < 800) {
             val (curr, depth) = queue.removeFirst()
             if (depth > 14) continue
+
+            val currId = if (stripGps) extractViewId(curr, targets) else ""
+            val currIsLocNode = stripGps && isLocationOrGpsKey(currId)
 
             var cls: Class<*>? = curr.javaClass
             while (cls != null && cls != Any::class.java) {
@@ -498,18 +775,50 @@ class CamExifModule : XposedModule() {
                 for (field in cls.declaredFields) {
                     if (Modifier.isStatic(field.modifiers) || field.type.isPrimitive) continue
 
+                    if (stripGps && field.type == Location::class.java) {
+                        runCatching {
+                            field.isAccessible = true
+                            if (field.get(curr) != null) {
+                                field.set(curr, null)
+                            }
+                        }
+                        continue
+                    }
+
                     val value = runCatching {
                         field.isAccessible = true
                         field.get(curr)
                     }.getOrNull() ?: continue
 
+                    if (value is String) {
+                        if (stripGps && value.isNotEmpty()) {
+                            if (currIsLocNode && value != currId && !isAssetOrFilePath(value)) {
+                                runCatching { field.set(curr, "") }
+                            } else if (containsDmsCoords(value) && value != currId) {
+                                val stripped = stripDmsCoords(value)
+                                if (stripped != value) {
+                                    runCatching { field.set(curr, stripped) }
+                                }
+                            }
+                        }
+                        continue
+                    }
+
                     when (value) {
                         is List<*> -> {
                             val matching = value.filterNotNull().filter { elem ->
-                                isRemovableXiaomiLogoNode(elem, targets)
+                                shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)
                             }
                             if (matching.isNotEmpty()) {
-                                matching.forEach { clearCachedGraphics(it) }
+                                matching.forEach { elem ->
+                                    clearCachedGraphics(elem)
+                                    if (stripGps && isRemovableGpsNode(elem, targets)) {
+                                        clearGpsLeafFields(elem, targets)
+                                        removedGpsCount++
+                                    } else {
+                                        removedLogoCount++
+                                    }
+                                }
                                 var mutated = false
                                 if (value is MutableList<*>) {
                                     mutated = runCatching {
@@ -517,7 +826,7 @@ class CamExifModule : XposedModule() {
                                         var anyRemoved = false
                                         while (iter.hasNext()) {
                                             val e = iter.next()
-                                            if (e != null && isRemovableXiaomiLogoNode(e, targets)) {
+                                            if (e != null && shouldRemoveTreeNode(e, targets, stripLogo, stripGps)) {
                                                 iter.remove()
                                                 anyRemoved = true
                                             }
@@ -527,18 +836,12 @@ class CamExifModule : XposedModule() {
                                 }
                                 if (!mutated) {
                                     val filtered = ArrayList(value.filter { elem ->
-                                        elem == null || !isRemovableXiaomiLogoNode(elem, targets)
+                                        elem == null || !shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)
                                     })
-                                    mutated = runCatching {
-                                        field.set(curr, filtered)
-                                        true
-                                    }.getOrDefault(false)
+                                    runCatching { field.set(curr, filtered) }
                                 }
-                                if (mutated) {
-                                    removedCount += matching.size
-                                }
-                                if (enableIcon != null && enableIcon.declaringClass.isInstance(root)) {
-                                    val parentId = extractViewId(curr, targets)
+                                if (stripLogo && enableIcon != null && enableIcon.declaringClass.isInstance(root)) {
+                                    val parentId = currId.ifEmpty { extractViewId(curr, targets) }
                                     if (parentId.isNotEmpty()) {
                                         runCatching { enableIcon.invoke(root, parentId, "mi_logo_switch", false) }
                                         runCatching { enableIcon.invoke(root, parentId, "mi_logo", false) }
@@ -558,10 +861,15 @@ class CamExifModule : XposedModule() {
                                 val iter = value.iterator()
                                 while (iter.hasNext()) {
                                     val elem = iter.next()
-                                    if (elem != null && isRemovableXiaomiLogoNode(elem, targets)) {
+                                    if (elem != null && shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)) {
                                         clearCachedGraphics(elem)
+                                        if (stripGps && isRemovableGpsNode(elem, targets)) {
+                                            clearGpsLeafFields(elem, targets)
+                                            removedGpsCount++
+                                        } else {
+                                            removedLogoCount++
+                                        }
                                         iter.remove()
-                                        removedCount++
                                     }
                                 }
                             }
@@ -577,8 +885,11 @@ class CamExifModule : XposedModule() {
                             if (depth < 14) {
                                 for (elem in value.values) {
                                     if (elem != null && shouldTraverseObject(elem) && visited.add(elem)) {
-                                        if (isRemovableXiaomiLogoNode(elem, targets)) {
+                                        if (shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)) {
                                             clearCachedGraphics(elem)
+                                            if (stripGps && isRemovableGpsNode(elem, targets)) {
+                                                clearGpsLeafFields(elem, targets)
+                                            }
                                         }
                                         queue.addLast(elem to (depth + 1))
                                     }
@@ -593,10 +904,15 @@ class CamExifModule : XposedModule() {
                                 var arrayChanged = false
                                 for (i in 0 until len) {
                                     val elem = ReflectArray.get(value, i)
-                                    if (elem != null && isRemovableXiaomiLogoNode(elem, targets)) {
+                                    if (elem != null && shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)) {
                                         clearCachedGraphics(elem)
+                                        if (stripGps && isRemovableGpsNode(elem, targets)) {
+                                            clearGpsLeafFields(elem, targets)
+                                            removedGpsCount++
+                                        } else {
+                                            removedLogoCount++
+                                        }
                                         arrayChanged = true
-                                        removedCount++
                                     } else {
                                         kept.add(elem)
                                         if (depth < 14 && elem != null && shouldTraverseObject(elem) && visited.add(elem)) {
@@ -614,8 +930,11 @@ class CamExifModule : XposedModule() {
                                     }
                                 }
                             } else if (depth < 14 && shouldTraverseObject(value) && visited.add(value)) {
-                                if (isRemovableXiaomiLogoNode(value, targets)) {
+                                if (shouldRemoveTreeNode(value, targets, stripLogo, stripGps)) {
                                     clearCachedGraphics(value)
+                                    if (stripGps && isRemovableGpsNode(value, targets)) {
+                                        clearGpsLeafFields(value, targets)
+                                    }
                                 }
                                 queue.addLast(value to (depth + 1))
                             }
@@ -626,8 +945,82 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        if (removedCount > 0) {
-            Log.i(TAG, "Removed $removedCount Xiaomi logo element(s) from watermark layout")
+        if (removedLogoCount > 0 || removedGpsCount > 0) {
+            Log.i(TAG, "Sanitized watermark layout (logoRemoved=$removedLogoCount, gpsRemoved=$removedGpsCount)")
+        }
+    }
+
+    private fun shouldRemoveTreeNode(
+        elem: Any,
+        targets: ResolvedTargets,
+        stripLogo: Boolean,
+        stripGps: Boolean
+    ): Boolean {
+        if (stripLogo && isRemovableXiaomiLogoNode(elem, targets)) return true
+        if (stripGps && isRemovableGpsNode(elem, targets)) return true
+        return false
+    }
+
+    private fun isRemovableGpsNode(elem: Any, targets: ResolvedTargets): Boolean {
+        if (!shouldTraverseObject(elem)) return false
+        if (targets.wmCls?.isInstance(elem) == true) return false
+        if (targets.wmModelCls?.isInstance(elem) == true) return false
+        if (isContainerWithChildViews(elem, targets)) return false
+
+        val nodeId = extractViewId(elem, targets)
+        if (isLocationOrGpsKey(nodeId)) return true
+
+        val strings = collectStringFields(elem)
+        if (strings.isEmpty()) return false
+        return strings.any { str ->
+            str != nodeId && containsDmsCoords(str) && stripDmsCoords(str).isEmpty()
+        }
+    }
+
+    private fun clearGpsLeafFields(node: Any, targets: ResolvedTargets) {
+        val nodeId = extractViewId(node, targets)
+        var cls: Class<*>? = node.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            for (f in cls.declaredFields) {
+                if (Modifier.isStatic(f.modifiers)) continue
+                runCatching {
+                    f.isAccessible = true
+                    if (f.type == Location::class.java) {
+                        f.set(node, null)
+                    } else if (f.type == String::class.java) {
+                        val v = f.get(node) as? String
+                        if (!v.isNullOrEmpty() && v != nodeId && !isAssetOrFilePath(v)) {
+                            f.set(node, "")
+                        }
+                    }
+                }
+            }
+            cls = cls.superclass
+        }
+    }
+
+    private fun stripDmsFieldsOnObject(obj: Any) {
+        var cls: Class<*>? = obj.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            for (f in cls.declaredFields) {
+                if (Modifier.isStatic(f.modifiers)) continue
+                if (f.type == Location::class.java) {
+                    runCatching {
+                        f.isAccessible = true
+                        if (f.get(obj) != null) f.set(obj, null)
+                    }
+                } else if (f.type == String::class.java) {
+                    runCatching {
+                        f.isAccessible = true
+                        val v = f.get(obj) as? String
+                        if (!v.isNullOrEmpty() && containsDmsCoords(v)) {
+                            val stripped = stripDmsCoords(v)
+                            if (stripped != v) f.set(obj, stripped)
+                        }
+                    }
+                }
+            }
+            cls = cls.superclass
         }
     }
 
@@ -810,6 +1203,40 @@ class CamExifModule : XposedModule() {
             s.endsWith("/xiaomi.webp")
     }
 
+    private fun isLocationOrGpsKey(raw: String): Boolean {
+        if (raw.isEmpty()) return false
+        val s = raw.trim().lowercase()
+        if (s == "location_x" || s == "location_y") return false
+        return s == "location" ||
+            s == "gps" ||
+            (s.contains("location") && !s.contains("alloc")) ||
+            s.contains("gps") ||
+            s == "latitude" ||
+            s == "longitude"
+    }
+
+    private fun containsDmsCoords(raw: String): Boolean {
+        return DMS_PAIR_REGEX.containsMatchIn(raw) || DMS_SINGLE_REGEX.containsMatchIn(raw)
+    }
+
+    private fun stripDmsCoords(raw: String): String {
+        var cleaned = raw.replace(DMS_PAIR_REGEX, "")
+        cleaned = cleaned.replace(DMS_SINGLE_REGEX, "")
+        cleaned = cleaned.replace(Regex("""\s{2,}"""), " ").trim()
+        cleaned = cleaned.trim('|', '·', ',', ';', '-', ' ').trim()
+        return cleaned
+    }
+
+    private fun isAssetOrFilePath(raw: String): Boolean {
+        val s = raw.trim().lowercase()
+        return s.contains("/") ||
+            s.endsWith(".png") ||
+            s.endsWith(".webp") ||
+            s.endsWith(".jpg") ||
+            s.endsWith(".json") ||
+            s.endsWith(".xml")
+    }
+
     private fun isXiaomiLogoPath(raw: String): Boolean {
         if (raw.isEmpty() || raw.contains("leica", ignoreCase = true)) return false
         val s = raw.trim().lowercase()
@@ -854,7 +1281,11 @@ class CamExifModule : XposedModule() {
         }
 
         fun removeTag(tag: String) {
-            removeAttr?.let { runCatching { it.invoke(exifObj, tag) } }
+            if (removeAttr != null) {
+                runCatching { removeAttr.invoke(exifObj, tag) }
+            } else {
+                runCatching { setAttr.invoke(exifObj, tag, null) }
+            }
         }
 
         fun applyOptionalTag(tag: String, mode: TagMode, value: String) {
@@ -885,48 +1316,75 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 3. Sync watermark name inside XiaomiAuxiliaryInfo (0x889E) while keeping Leica filterName/cvLensName
+        // 3. Sync watermark name & strip GPS inside XiaomiAuxiliaryInfo (0x889E) while keeping Leica filterName/cvLensName
         val wmName = cfg.resolveWatermarkDeviceName()
-        if (wmName.isNotEmpty() && getAttr != null) {
+        if ((wmName.isNotEmpty() || cfg.stripGps) && getAttr != null) {
             val auxRaw = runCatching { getAttr.invoke(exifObj, "XiaomiAuxiliaryInfo") as? String }.getOrNull()
             if (!auxRaw.isNullOrBlank() && auxRaw.trim().startsWith("{")) {
                 runCatching {
                     val json = JSONObject(auxRaw)
-                    json.put("waterLogo", "")
-                    json.put("waterName", wmName)
-                    setTag("XiaomiAuxiliaryInfo", json.toString())
+                    var changed = false
+                    if (wmName.isNotEmpty()) {
+                        json.put("waterLogo", "")
+                        json.put("waterName", wmName)
+                        changed = true
+                    }
+                    if (cfg.stripGps && stripGpsFromJsonObject(json)) {
+                        changed = true
+                    }
+                    if (changed) {
+                        setTag("XiaomiAuxiliaryInfo", json.toString())
+                    }
                 }
             }
         }
 
         // 4. Optional Camera Optical Parameters (only when toggle is ON)
         if (cfg.customOpticalEnabled) {
-            cfg.focalLength35mm.trim().toIntOrNull()?.let { f35 ->
+            cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }?.let { f35 ->
                 setTag("FocalLengthIn35mmFilm", f35.toString())
+                setTag("FocalLength", "$f35/1")
             }
-            cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").toDoubleOrNull()?.let { fNum ->
-                setTag("FNumber", fNum.toString())
-            }
+            cfg.fNumber.trim().removePrefix("f/").removePrefix("F/").toDoubleOrNull()
+                ?.takeIf { it > 0.0 && it.isFinite() }
+                ?.let { fNum ->
+                    setTag("FNumber", fNum.toString())
+                    val apexAperture = 2.0 * (ln(fNum) / ln(2.0))
+                    val safeApexAperture = apexAperture.coerceAtLeast(0.0)
+                    val apexRational = formatRational(safeApexAperture, signed = false)
+                    setTag("ApertureValue", apexRational)
+
+                    val currentMaxRaw = getAttr?.let {
+                        runCatching { it.invoke(exifObj, "MaxApertureValue") as? String }.getOrNull()
+                    }
+                    val currentMaxApex = parseExifRationalOrDouble(currentMaxRaw)
+                    if (currentMaxApex == null || currentMaxApex > safeApexAperture) {
+                        setTag("MaxApertureValue", apexRational)
+                    }
+                }
             cfg.exposureTime.trim().takeIf { it.isNotEmpty() }?.let { raw ->
-                parseExposureToSeconds(raw)?.let { sec ->
-                    setTag("ExposureTime", sec)
+                parseExposureToSeconds(raw)?.let { secStr ->
+                    val sec = secStr.toDoubleOrNull()
+                    if (sec != null && sec > 0.0 && sec.isFinite()) {
+                        setTag("ExposureTime", secStr)
+                        val apexShutter = -(ln(sec) / ln(2.0))
+                        setTag("ShutterSpeedValue", formatRational(apexShutter, signed = true))
+                    }
                 }
             }
-            cfg.iso.trim().toIntOrNull()?.let { isoVal ->
-                setTag("PhotographicSensitivity", isoVal.toString())
-                setTag("ISOSpeedRatings", isoVal.toString())
+            cfg.iso.trim().toIntOrNull()?.takeIf { it > 0 }?.let { isoVal ->
+                val iso16 = isoVal.coerceAtMost(65535).toString()
+                setTag("PhotographicSensitivity", iso16)
+                setTag("ISOSpeedRatings", iso16)
+                setTag("SensitivityType", "3")
+                setTag("ISOSpeed", isoVal.toString())
+                setTag("RecommendedExposureIndex", isoVal.toString())
             }
         }
 
-        // 5. Optional GPS removal
+        // 5. Complete EXIF GPS removal
         if (cfg.stripGps) {
-            listOf(
-                "GPSLatitude", "GPSLatitudeRef",
-                "GPSLongitude", "GPSLongitudeRef",
-                "GPSAltitude", "GPSAltitudeRef",
-                "GPSTimeStamp", "GPSDateStamp",
-                "GPSProcessingMethod"
-            ).forEach(::removeTag)
+            GPS_EXIF_TAGS.forEach(::removeTag)
         }
 
         // 6. Extended EXIF tags
@@ -938,6 +1396,42 @@ class CamExifModule : XposedModule() {
         applyOptionalTag("UserComment", cfg.userCommentMode, cfg.userCommentValue)
     }
 
+    private fun formatRational(value: Double, signed: Boolean, scale: Long = 10000L): String {
+        val clamped = if (signed) value else value.coerceAtLeast(0.0)
+        val scaled = round(clamped * scale).toLong()
+        if (scaled == 0L) return "0/1"
+        val divisor = gcd(abs(scaled), scale)
+        return "${scaled / divisor}/${scale / divisor}"
+    }
+
+    private fun gcd(a: Long, b: Long): Long {
+        var x = a
+        var y = b
+        while (y != 0L) {
+            val t = x % y
+            x = y
+            y = t
+        }
+        return if (x == 0L) 1L else x
+    }
+
+    private fun parseExifRationalOrDouble(raw: String?): Double? {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        if (s.contains("/")) {
+            val parts = s.split("/")
+            if (parts.size == 2) {
+                val n = parts[0].trim().toDoubleOrNull() ?: return null
+                val d = parts[1].trim().toDoubleOrNull() ?: return null
+                if (d != 0.0) {
+                    return (n / d).takeIf { it.isFinite() }
+                }
+            }
+            return null
+        }
+        return s.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
     private fun formatSpeedForWatermark(raw: String): String {
         val cleaned = raw.trim().removeSuffix("s").removeSuffix("S")
         return if (cleaned.isEmpty()) "" else "${cleaned}s"
@@ -945,15 +1439,6 @@ class CamExifModule : XposedModule() {
 
     private fun parseExposureToSeconds(raw: String): String? {
         val cleaned = raw.trim().removeSuffix("s").removeSuffix("S")
-        if (cleaned.contains("/")) {
-            val parts = cleaned.split("/")
-            if (parts.size == 2) {
-                val n = parts[0].trim().toDoubleOrNull() ?: return null
-                val d = parts[1].trim().toDoubleOrNull() ?: return null
-                if (d != 0.0) return (n / d).toString()
-            }
-            return null
-        }
-        return cleaned.toDoubleOrNull()?.toString()
+        return parseExifRationalOrDouble(cleaned)?.toString()
     }
 }
