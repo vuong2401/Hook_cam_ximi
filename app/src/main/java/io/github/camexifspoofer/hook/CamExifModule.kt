@@ -7,12 +7,17 @@ import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
 import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.model.FocalLengthCalculator
 import io.github.camexifspoofer.model.SpoofConfig
@@ -26,6 +31,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.lang.reflect.Array as ReflectArray
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -43,6 +49,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.round
+import kotlin.math.roundToLong
 
 class CamExifModule : XposedModule() {
 
@@ -51,7 +58,9 @@ class CamExifModule : XposedModule() {
         private const val TARGET_PKG = "com.android.camera"
         private const val CACHE_PREF_NAME = "cam_exif_dex_cache"
         private const val HIDDEN_EXIF_PLACEHOLDER = " "
-        private const val CONFIG_CACHE_TTL_MS = 400L
+        private const val CONFIG_CACHE_TTL_MS = 2_000L
+        private const val LOCATION_REPLACEMENT_TTL_MS = 800L
+        private const val SANITIZE_MEMO_TTL_MS = 120L
 
         private val DMS_PAIR_REGEX = Regex(
             """\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[NS][\s,;]+\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[EW]"""
@@ -89,20 +98,172 @@ class CamExifModule : XposedModule() {
         val fetchedAtElapsedMs: Long
     )
 
+    private data class SanitizeStamp(
+        val configSig: String,
+        val elapsedMs: Long,
+        val wmNodeCount: Int
+    )
+
+    private data class CachedLocationReplacement(
+        val key: String,
+        val value: LocationReplacement,
+        val elapsedMs: Long
+    )
+
+    private class ClassFieldMeta(cls: Class<*>) {
+        val nonPrimitiveFields: Array<Field>
+        val stringFields: Array<Field>
+        val floatFields: Array<Field>
+        val intFields: Array<Field>
+        val booleanFields: Array<Field>
+        val listFields: Array<Field>
+        val mutableListFields: Array<Field>
+        val graphicFields: Array<Field>
+        val locationFields: Array<Field>
+        val byName: Map<String, Field>
+
+        init {
+            val nonPrim = ArrayList<Field>()
+            val str = ArrayList<Field>()
+            val flt = ArrayList<Field>()
+            val ints = ArrayList<Field>()
+            val bools = ArrayList<Field>()
+            val lists = ArrayList<Field>()
+            val mLists = ArrayList<Field>()
+            val graphics = ArrayList<Field>()
+            val locs = ArrayList<Field>()
+            val map = HashMap<String, Field>()
+            for (f in cls.declaredFields) {
+                if (Modifier.isStatic(f.modifiers)) continue
+                runCatching { f.isAccessible = true }
+                map[f.name] = f
+                val t = f.type
+                when {
+                    t == Float::class.javaPrimitiveType -> flt.add(f)
+                    t == Int::class.javaPrimitiveType -> ints.add(f)
+                    t == Boolean::class.javaPrimitiveType -> bools.add(f)
+                    t.isPrimitive -> Unit
+                    else -> {
+                        nonPrim.add(f)
+                        when {
+                            t == String::class.java -> str.add(f)
+                            t == Location::class.java -> locs.add(f)
+                            List::class.java.isAssignableFrom(t) -> {
+                                lists.add(f)
+                                if (MutableList::class.java.isAssignableFrom(t)) {
+                                    mLists.add(f)
+                                }
+                            }
+                            Bitmap::class.java.isAssignableFrom(t) || Drawable::class.java.isAssignableFrom(t) -> {
+                                graphics.add(f)
+                            }
+                        }
+                    }
+                }
+            }
+            nonPrimitiveFields = nonPrim.toTypedArray()
+            stringFields = str.toTypedArray()
+            floatFields = flt.toTypedArray()
+            intFields = ints.toTypedArray()
+            booleanFields = bools.toTypedArray()
+            listFields = lists.toTypedArray()
+            mutableListFields = mLists.toTypedArray()
+            graphicFields = graphics.toTypedArray()
+            locationFields = locs.toTypedArray()
+            byName = map
+        }
+    }
+
     private val installed = AtomicBoolean(false)
     private val hookedMethodKeys = ConcurrentHashMap.newKeySet<String>()
+    private val classFieldCache = ConcurrentHashMap<Class<*>, ClassFieldMeta>()
+    private val wmTextSetterCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
     private val appContextRef = AtomicReference<Context?>(null)
+    private val remotePrefsRef = AtomicReference<SharedPreferences?>(null)
+    private val prefsChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        invalidateConfigCache()
+    }
     private val lastKnownLocation = AtomicReference<Location?>(null)
     @Volatile
     private var cachedConfig: CachedConfig? = null
     @Volatile
+    private var cachedLocReplacement: CachedLocationReplacement? = null
+    @Volatile
+    private var cachedAllowedWmTargets: ResolvedTargets? = null
+    @Volatile
+    private var cachedAllowedWmPackages: Set<String> = emptySet()
+    @Volatile
+    private var cachedExcludedWmClasses: Set<Class<*>> = emptySet()
+    @Volatile
     private var verifiedCloudZipKey: String = ""
+    private val sanitizingThreadLocal = ThreadLocal<Boolean>()
+    private val logoDisabledRoots: MutableMap<Any, Boolean> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val sanitizedStampMap: MutableMap<Any, SanitizeStamp> =
+        Collections.synchronizedMap(WeakHashMap())
     private val baseModelTextScaleMap: MutableMap<Any, Float> =
         Collections.synchronizedMap(WeakHashMap())
     private val baseLocationScaleMap: MutableMap<Any, Float> =
         Collections.synchronizedMap(WeakHashMap())
     private val baseDecorTextSizeMap: MutableMap<Any, Float> =
         Collections.synchronizedMap(WeakHashMap())
+
+    private fun fieldMeta(cls: Class<*>): ClassFieldMeta =
+        classFieldCache.computeIfAbsent(cls) { ClassFieldMeta(it) }
+
+    private fun getCachedAllowedWatermarkScope(targets: ResolvedTargets): Pair<Set<String>, Set<Class<*>>> {
+        if (cachedAllowedWmTargets === targets) {
+            return cachedAllowedWmPackages to cachedExcludedWmClasses
+        }
+        val pkgSet = linkedSetOf<String>()
+        fun addPkg(cls: Class<*>?) {
+            val pkg = cls?.name?.substringBeforeLast('.', "")
+            if (!pkg.isNullOrEmpty()) {
+                pkgSet.add(pkg)
+            }
+        }
+        addPkg(targets.wmCls)
+        addPkg(targets.wmBaseCls)
+        addPkg(targets.wmTextBaseCls)
+        addPkg(targets.wmImgCls)
+        addPkg(targets.wmLayoutCls)
+        addPkg(targets.wmNativeCls)
+        addPkg(targets.wmDecorTextUpdateMethod?.declaringClass)
+        addPkg(targets.wmDecorTextUpdateMethod?.parameterTypes?.firstOrNull())
+        addPkg(targets.wmTextSerializeMethod?.parameterTypes?.getOrNull(1))
+        addPkg(targets.wmLocationWrapMethod?.parameterTypes?.getOrNull(3))
+
+        val excluded = linkedSetOf<Class<*>>()
+        targets.wmGeocoderUpdateMethod?.declaringClass?.let(excluded::add)
+        targets.wmSaveLocUserConfigMethod?.declaringClass?.let(excluded::add)
+        targets.wmLegacyGeocoderUpdateMethod?.declaringClass?.let(excluded::add)
+        targets.cloudWaterSetBytesMethod?.declaringClass?.let(excluded::add)
+
+        cachedAllowedWmPackages = pkgSet
+        cachedExcludedWmClasses = excluded
+        cachedAllowedWmTargets = targets
+        return pkgSet to excluded
+    }
+
+    private fun isKnownWatermarkLeafView(node: Any, targets: ResolvedTargets): Boolean {
+        return targets.wmModelCls?.isInstance(node) == true ||
+            targets.wmImgCls?.isInstance(node) == true ||
+            targets.wmExifViewCls?.isInstance(node) == true ||
+            targets.wmLocationViewCls?.isInstance(node) == true ||
+            targets.wmMixTextViewCls?.isInstance(node) == true ||
+            targets.wmNativeCls?.isInstance(node) == true
+    }
+
+    private fun sanitizeConfigSig(cfg: SpoofConfig): String {
+        val wmName = cfg.resolveWatermarkDeviceName()
+        return "$wmName|${cfg.stripGps}|${cfg.hideWatermarkExif}|" +
+            "${cfg.watermarkLocationMode}|${cfg.watermarkLocationDetail}|${cfg.customLocationText}"
+    }
+
+    private fun invalidateWatermarkStamp(root: Any?) {
+        if (root == null) return
+        sanitizedStampMap.remove(root)
+    }
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         if (param.packageName != TARGET_PKG) {
@@ -200,6 +361,9 @@ class CamExifModule : XposedModule() {
 
     private fun invalidateConfigCache() {
         cachedConfig = null
+        cachedLocReplacement = null
+        sanitizedStampMap.clear()
+        logoDisabledRoots.clear()
     }
 
     private fun readConfig(): SpoofConfig {
@@ -209,9 +373,16 @@ class CamExifModule : XposedModule() {
                 return entry.config
             }
         }
-        val prefs: SharedPreferences = runCatching {
-            getRemotePreferences(CamExifApp.PREF_NAME)
-        }.getOrNull() ?: return cachedConfig?.config ?: SpoofConfig(enabled = false)
+        var prefs = remotePrefsRef.get()
+        if (prefs == null) {
+            prefs = runCatching {
+                getRemotePreferences(CamExifApp.PREF_NAME)
+            }.getOrNull()
+            if (prefs != null && remotePrefsRef.compareAndSet(null, prefs)) {
+                runCatching { prefs.registerOnSharedPreferenceChangeListener(prefsChangeListener) }
+            }
+        }
+        if (prefs == null) return cachedConfig?.config ?: SpoofConfig(enabled = false)
         val fresh = SpoofConfig.fromPrefs(prefs)
         cachedConfig = CachedConfig(fresh, now)
         return fresh
@@ -285,7 +456,10 @@ class CamExifModule : XposedModule() {
         val lat = loc.latitude
         val lng = loc.longitude
         if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) return
-        lastKnownLocation.set(Location(loc))
+        val prev = lastKnownLocation.getAndSet(Location(loc))
+        if (prev != null && (abs(prev.latitude - lat) > 0.0001 || abs(prev.longitude - lng) > 0.0001)) {
+            cachedLocReplacement = null
+        }
     }
 
     private fun shouldSpoofWatermarkLocation(cfg: SpoofConfig): Boolean {
@@ -308,9 +482,37 @@ class CamExifModule : XposedModule() {
         recordLocation(locCandidate)
         LocationResolver.parseDmsToLocation(fallbackLatlng)?.let(::recordLocation)
 
+        val detail = cfg.resolvedWatermarkLocationDetail()
+        val effectiveLoc = locCandidate ?: lastKnownLocation.get()
+        val latE4 = effectiveLoc?.let { (it.latitude * 10_000.0).roundToLong() } ?: Long.MIN_VALUE
+        val lngE4 = effectiveLoc?.let { (it.longitude * 10_000.0).roundToLong() } ?: Long.MIN_VALUE
+        val cacheKey = "${mode.key}|${detail.key}|${cfg.customLocationText}|$latE4|$lngE4|" +
+            "${fallbackLatlng.orEmpty()}|${fallbackAddr.orEmpty()}"
+        val now = SystemClock.elapsedRealtime()
+        cachedLocReplacement?.let { cached ->
+            if (cached.key == cacheKey && (now - cached.elapsedMs) in 0L..LOCATION_REPLACEMENT_TTL_MS) {
+                return cached.value
+            }
+        }
+
+        val result = computeLocationReplacement(cfg, mode, detail, ctxCandidate, effectiveLoc, fallbackLatlng, fallbackAddr)
+        if (result != null) {
+            cachedLocReplacement = CachedLocationReplacement(cacheKey, result, now)
+        }
+        return result
+    }
+
+    private fun computeLocationReplacement(
+        cfg: SpoofConfig,
+        mode: WatermarkLocationMode,
+        detail: WatermarkLocationDetail,
+        ctxCandidate: Any?,
+        loc: Location?,
+        fallbackLatlng: String?,
+        fallbackAddr: String?
+    ): LocationReplacement? {
         if (mode == WatermarkLocationMode.CUSTOM) {
             val custom = cfg.customLocationText.trim()
-            val loc = locCandidate ?: lastKnownLocation.get()
             val dms = (loc?.let { LocationResolver.formatDms(it) }
                 ?: fallbackLatlng?.trim()?.takeIf { !LocationResolver.containsCjk(it) }).orEmpty()
             if (custom.isNotEmpty()) {
@@ -337,7 +539,6 @@ class CamExifModule : XposedModule() {
             return null
         }
 
-        val loc = locCandidate ?: lastKnownLocation.get()
         if (mode == WatermarkLocationMode.DMS_COORDS) {
             val dms = (loc?.let { LocationResolver.formatDms(it) }
                 ?: fallbackLatlng?.trim()?.takeIf { !LocationResolver.containsCjk(it) }).orEmpty()
@@ -354,7 +555,6 @@ class CamExifModule : XposedModule() {
 
         if (loc == null) return null
         val ctx = resolveAppContext(ctxCandidate)
-        val detail = cfg.resolvedWatermarkLocationDetail()
         val resolved = LocationResolver.resolve(ctx, loc, mode, detail)
         val chosen = resolved.pickAddress(detail).ifBlank { resolved.dmsCoords }
         if (chosen.isEmpty()) return null
@@ -768,34 +968,38 @@ class CamExifModule : XposedModule() {
         targets.wmSetDeviceMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
+                val wmObj = chain.thisObject
                 if (!cfg.enabled) {
-                    chain.thisObject?.let { wmObj ->
-                        runCatching { restoreWatermarkOverridesIfNeeded(wmObj, targets, cfg) }
+                    wmObj?.let {
+                        invalidateWatermarkStamp(it)
+                        runCatching { restoreWatermarkOverridesIfNeeded(it, targets, cfg) }
                     }
                     return@tryHook chain.proceed()
                 }
                 val cleanName = cfg.resolveWatermarkDeviceName()
-                if (cleanName.isNotEmpty() ||
-                    cfg.stripGps ||
-                    cfg.hideWatermarkExif ||
-                    shouldSpoofWatermarkLocation(cfg)
-                ) {
-                    chain.thisObject?.let { wmObj ->
-                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                val ret = if (cleanName.isNotEmpty()) {
+                    val newArgs = chain.args.toTypedArray()
+                    if (newArgs.size >= 2) {
+                        newArgs[0] = ""
+                        newArgs[1] = cleanName
                     }
+                    chain.proceed(newArgs)
                 } else {
-                    chain.thisObject?.let { wmObj ->
+                    chain.proceed()
+                }
+                if (wmObj != null) {
+                    invalidateWatermarkStamp(wmObj)
+                    if (cleanName.isNotEmpty() ||
+                        cfg.stripGps ||
+                        cfg.hideWatermarkExif ||
+                        shouldSpoofWatermarkLocation(cfg)
+                    ) {
+                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg, force = true) }
+                    } else {
                         runCatching { restoreWatermarkOverridesIfNeeded(wmObj, targets, cfg) }
                     }
                 }
-                if (cleanName.isEmpty()) return@tryHook chain.proceed()
-
-                val newArgs = chain.args.toTypedArray()
-                if (newArgs.size >= 2) {
-                    newArgs[0] = ""
-                    newArgs[1] = cleanName
-                }
-                chain.proceed(newArgs)
+                ret
             }
         }
 
@@ -809,9 +1013,6 @@ class CamExifModule : XposedModule() {
                     return@tryHook chain.proceed()
                 }
                 val cleanName = cfg.resolveWatermarkDeviceName()
-                if (cleanName.isNotEmpty() || cfg.stripGps || cfg.hideWatermarkExif) {
-                    modelView?.let { runCatching { sanitizeWatermarkTree(it, targets, cfg) } }
-                }
                 if (cleanName.isEmpty()) {
                     modelView?.let { runCatching { restoreModelTextScaleIfTracked(it, targets) } }
                     return@tryHook chain.proceed()
@@ -854,7 +1055,8 @@ class CamExifModule : XposedModule() {
                         shouldSpoofWatermarkLocation(cfg)
                     ) {
                         chain.thisObject?.let { wmObj ->
-                            runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                            invalidateWatermarkStamp(wmObj)
+                            runCatching { sanitizeWatermarkTree(wmObj, targets, cfg, force = true) }
                         }
                     }
                 }
@@ -907,7 +1109,8 @@ class CamExifModule : XposedModule() {
                 val cfg = readConfig()
                 if (cfg.enabled && cfg.hideWatermarkExif) {
                     chain.thisObject?.let { wmObj ->
-                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                        invalidateWatermarkStamp(wmObj)
+                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg, force = true) }
                     }
                 }
                 ret
@@ -1018,7 +1221,8 @@ class CamExifModule : XposedModule() {
                     shouldSpoofWatermarkLocation(cfg)
                 ) {
                     chain.thisObject?.let { wmObj ->
-                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                        invalidateWatermarkStamp(wmObj)
+                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg, force = true) }
                     }
                 }
                 proceedRet
@@ -1050,7 +1254,8 @@ class CamExifModule : XposedModule() {
                     shouldSpoofWatermarkLocation(cfg)
                 ) {
                     chain.thisObject?.let { wmObj ->
-                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                        invalidateWatermarkStamp(wmObj)
+                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg, force = true) }
                     }
                 }
                 proceedRet
@@ -1089,6 +1294,7 @@ class CamExifModule : XposedModule() {
     }
 
     private fun interceptTwoArgLocationSetter(chain: XposedInterface.Chain): Any? {
+        invalidateWatermarkStamp(chain.thisObject)
         val ctxArg = chain.args.getOrNull(0)
         recordContext(ctxArg)
         val cfg = readConfig()
@@ -1266,6 +1472,7 @@ class CamExifModule : XposedModule() {
         // 8. com.xiaomi.cam.watermark.a;->z0(Context, String tagAddress)V
         targets.wmSetTagLocationMethod?.let { m ->
             tryHook(m) { chain ->
+                invalidateWatermarkStamp(chain.thisObject)
                 val ctxArg = chain.args.getOrNull(0)
                 recordContext(ctxArg)
                 val cfg = readConfig()
@@ -2103,6 +2310,7 @@ class CamExifModule : XposedModule() {
     private fun installLocationSetterHooks(methods: List<Method>) {
         for (m in methods) {
             tryHook(m) { chain ->
+                invalidateWatermarkStamp(chain.thisObject)
                 val cfg = readConfig()
                 if (cfg.enabled && cfg.stripGps) {
                     if (m.returnType == Void.TYPE &&
@@ -2634,10 +2842,8 @@ class CamExifModule : XposedModule() {
     private fun stripLeadingSpaceAndMargin(modelView: Any, cleanName: String, targets: ResolvedTargets) {
         val textBase = targets.wmTextBaseCls ?: modelView.javaClass.superclass
         if (textBase != null && textBase != Any::class.java && !isFrameworkClassName(textBase.name)) {
-            for (f in textBase.declaredFields) {
-                if (Modifier.isStatic(f.modifiers) || f.type != String::class.java) continue
+            for (f in fieldMeta(textBase).stringFields) {
                 runCatching {
-                    f.isAccessible = true
                     val v = f.get(modelView) as? String
                     if (v != null) {
                         val trimmed = v.trim()
@@ -2650,10 +2856,9 @@ class CamExifModule : XposedModule() {
         }
 
         targets.wmBaseCls?.let { baseCls ->
-            runCatching {
-                val f = baseCls.getDeclaredField("e")
-                if (f.type == Float::class.javaPrimitiveType) {
-                    f.isAccessible = true
+            val f = fieldMeta(baseCls).byName["e"] ?: return@let
+            if (f.type == Float::class.javaPrimitiveType) {
+                runCatching {
                     if (f.getFloat(modelView) > 0f) {
                         f.setFloat(modelView, 0f)
                     }
@@ -2666,14 +2871,12 @@ class CamExifModule : XposedModule() {
         targets.wmTextScaleField?.takeIf { it.declaringClass.isInstance(textView) }?.let { return it }
         val textBase = targets.wmTextBaseCls ?: textView.javaClass.superclass ?: return null
         if (textBase == Any::class.java || isFrameworkClassName(textBase.name)) return null
-        val floatFields = textBase.declaredFields.filter {
-            !Modifier.isStatic(it.modifiers) && it.type == Float::class.javaPrimitiveType
-        }.onEach { it.isAccessible = true }
-        return floatFields.firstOrNull { it.name == "r" }
-            ?: floatFields.firstOrNull { f ->
-                val v = runCatching { f.getFloat(textView) }.getOrDefault(0f)
-                v in 0.25f..2.5f
-            }
+        val meta = fieldMeta(textBase)
+        meta.byName["r"]?.takeIf { it.type == Float::class.javaPrimitiveType }?.let { return it }
+        return meta.floatFields.firstOrNull { f ->
+            val v = runCatching { f.getFloat(textView) }.getOrDefault(0f)
+            v in 0.25f..2.5f
+        }
     }
 
     /**
@@ -2803,10 +3006,18 @@ class CamExifModule : XposedModule() {
 
     private fun isActiveWatermarkExifNode(node: Any, targets: ResolvedTargets): Boolean {
         if (!shouldTraverseObject(node)) return false
-        if (targets.wmCls?.isInstance(node) == true) return false
-        if (targets.wmModelCls?.isInstance(node) == true) return false
+        if (targets.wmCls?.isInstance(node) == true ||
+            targets.wmModelCls?.isInstance(node) == true ||
+            targets.wmImgCls?.isInstance(node) == true ||
+            targets.wmNativeCls?.isInstance(node) == true ||
+            targets.wmLayoutCls?.isInstance(node) == true ||
+            targets.wmLocationViewCls?.isInstance(node) == true
+        ) {
+            return false
+        }
 
         if (targets.wmExifViewCls?.isInstance(node) == true) return true
+        if (targets.wmTextBaseCls != null && !targets.wmTextBaseCls.isInstance(node)) return false
 
         val nodeId = extractAnyNodeId(node, targets)
         if (nodeId.equals("exif", ignoreCase = true) || nodeId.startsWith("exif_", ignoreCase = true)) {
@@ -2833,47 +3044,38 @@ class CamExifModule : XposedModule() {
         val cls = targets.wmMixTextViewCls?.takeIf { it.isInstance(node) } ?: node.javaClass
         if (cls == Any::class.java || isFrameworkClassName(cls.name)) return false
 
-        val fieldA = runCatching {
-            cls.getDeclaredField("A").takeIf { it.type == String::class.java }?.apply { isAccessible = true }
-        }.getOrNull()
+        val meta = fieldMeta(cls)
+        val fieldA = meta.byName["A"]?.takeIf { it.type == String::class.java }
         if (fieldA != null) {
             val mode = (runCatching { fieldA.get(node) as? String }.getOrNull()).orEmpty()
             return mode.equals("exif", ignoreCase = true)
         }
 
-        for (f in cls.declaredFields) {
-            if (Modifier.isStatic(f.modifiers) || f.type != String::class.java) continue
-            val v = runCatching {
-                f.isAccessible = true
-                f.get(node) as? String
-            }.getOrNull()
+        for (f in meta.stringFields) {
+            val v = runCatching { f.get(node) as? String }.getOrNull()
             if (v != null && v.equals("exif", ignoreCase = true)) return true
         }
         return false
     }
 
     private fun extractAnyNodeId(node: Any, targets: ResolvedTargets): String {
+        if (targets.wmBaseCls?.isInstance(node) == true) {
+            return extractViewId(node, targets)
+        }
         val baseId = extractViewId(node, targets)
         if (baseId.isNotEmpty()) return baseId
-        return runCatching {
-            val m = node.javaClass.methods.firstOrNull {
-                it.name == "a" && it.parameterTypes.isEmpty() && it.returnType == String::class.java
-            }
-            (m?.invoke(node) as? String).orEmpty()
-        }.getOrDefault("").ifEmpty {
-            readDeclaredStringField(node, node.javaClass, "b")
-        }
+        val cls = node.javaClass
+        if (cls == Any::class.java || isFrameworkClassName(cls.name)) return ""
+        val f = fieldMeta(cls).byName["b"] ?: return ""
+        if (f.type != String::class.java) return ""
+        return runCatching { (f.get(node) as? String).orEmpty() }.getOrDefault("")
     }
 
     private fun hasDeclaredStringFieldEquals(node: Any, expected: String): Boolean {
         var cls: Class<*>? = node.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            for (f in cls.declaredFields) {
-                if (Modifier.isStatic(f.modifiers) || f.type != String::class.java) continue
-                val v = runCatching {
-                    f.isAccessible = true
-                    f.get(node) as? String
-                }.getOrNull()
+            for (f in fieldMeta(cls).stringFields) {
+                val v = runCatching { f.get(node) as? String }.getOrNull()
                 if (v != null && v.equals(expected, ignoreCase = true)) return true
             }
             cls = cls.superclass
@@ -2884,61 +3086,60 @@ class CamExifModule : XposedModule() {
     private fun readWmTextValue(node: Any, targets: ResolvedTargets): String {
         val textBase = targets.wmTextBaseCls ?: return ""
         if (!textBase.isInstance(node)) return ""
-        return runCatching {
-            val f = textBase.getDeclaredField("p")
-            if (f.type == String::class.java) {
-                f.isAccessible = true
-                (f.get(node) as? String).orEmpty()
-            } else ""
-        }.getOrDefault("")
+        val f = fieldMeta(textBase).byName["p"] ?: return ""
+        if (f.type != String::class.java) return ""
+        return runCatching { (f.get(node) as? String).orEmpty() }.getOrDefault("")
     }
 
     private fun writeWmTextValue(node: Any, targets: ResolvedTargets, text: String) {
         val textBase = targets.wmTextBaseCls ?: return
         if (!textBase.isInstance(node)) return
-        val setter = textBase.declaredMethods.singleOrNull {
-            !Modifier.isStatic(it.modifiers) &&
-                !Modifier.isAbstract(it.modifiers) &&
-                it.returnType == Void.TYPE &&
-                it.parameterTypes.size == 1 &&
-                it.parameterTypes[0] == String::class.java
-        }
+        if (readWmTextValue(node, targets) == text) return
+        val setter = wmTextSetterCache.computeIfAbsent(textBase) { cls ->
+            java.util.Optional.ofNullable(
+                cls.declaredMethods.singleOrNull {
+                    !Modifier.isStatic(it.modifiers) &&
+                        !Modifier.isAbstract(it.modifiers) &&
+                        it.returnType == Void.TYPE &&
+                        it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0] == String::class.java
+                }?.apply { isAccessible = true }
+            )
+        }.orElse(null)
         if (setter != null) {
-            runCatching {
-                setter.isAccessible = true
-                setter.invoke(node, text)
-            }
+            runCatching { setter.invoke(node, text) }
             return
         }
-        runCatching {
-            val f = textBase.getDeclaredField("p")
-            if (f.type == String::class.java) {
-                f.isAccessible = true
-                f.set(node, text)
-            }
+        val f = fieldMeta(textBase).byName["p"] ?: return
+        if (f.type == String::class.java) {
+            runCatching { f.set(node, text) }
         }
     }
 
     private fun isActiveLocationNode(node: Any, targets: ResolvedTargets): Boolean {
         if (!shouldTraverseObject(node)) return false
-        if (targets.wmCls?.isInstance(node) == true) return false
-        if (targets.wmModelCls?.isInstance(node) == true) return false
-        if (targets.wmExifViewCls?.isInstance(node) == true) return false
+        if (targets.wmCls?.isInstance(node) == true ||
+            targets.wmModelCls?.isInstance(node) == true ||
+            targets.wmExifViewCls?.isInstance(node) == true ||
+            targets.wmImgCls?.isInstance(node) == true ||
+            targets.wmNativeCls?.isInstance(node) == true ||
+            targets.wmLayoutCls?.isInstance(node) == true
+        ) {
+            return false
+        }
         if (targets.wmLocationViewCls?.isInstance(node) == true) return true
 
         val cls = targets.wmMixTextViewCls?.takeIf { it.isInstance(node) }
         if (cls != null) {
-            val fieldA = runCatching {
-                cls.getDeclaredField("A").takeIf { it.type == String::class.java }?.apply { isAccessible = true }
-            }.getOrNull()
+            val fieldA = fieldMeta(cls).byName["A"]?.takeIf { it.type == String::class.java }
             val mixMode = (runCatching { fieldA?.get(node) as? String }.getOrNull()).orEmpty()
             return mixMode.startsWith("location", ignoreCase = true) &&
                 !mixMode.equals("location_off", ignoreCase = true)
         }
 
+        if (targets.wmTextBaseCls != null && !targets.wmTextBaseCls.isInstance(node)) return false
         val nodeId = extractViewId(node, targets)
         return (nodeId == "location" || nodeId.startsWith("location_")) &&
-            targets.wmImgCls?.isInstance(node) != true &&
             !isContainerWithChildViews(node, targets)
     }
 
@@ -2948,17 +3149,12 @@ class CamExifModule : XposedModule() {
             targets.wmMixTextViewCls?.isInstance(node) == true -> listOf("I")
             else -> emptyList()
         }
-        val cls = node.javaClass
+        val meta = fieldMeta(node.javaClass)
         val field = candidateNames.firstNotNullOfOrNull { fname ->
-            runCatching {
-                cls.getDeclaredField(fname).takeIf { it.type == Int::class.javaPrimitiveType }
-            }.getOrNull()
-        } ?: cls.declaredFields.firstOrNull { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == Int::class.javaPrimitiveType
-        } ?: return
+            meta.byName[fname]?.takeIf { it.type == Int::class.javaPrimitiveType }
+        } ?: meta.intFields.firstOrNull() ?: return
 
         runCatching {
-            field.isAccessible = true
             val cur = field.getInt(node)
             if (cur in 1 until minLines) {
                 field.setInt(node, minLines)
@@ -3002,19 +3198,13 @@ class CamExifModule : XposedModule() {
     private fun readLayoutChildList(layoutObj: Any): List<Any?> {
         var cls: Class<*>? = layoutObj.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            runCatching {
-                val f = cls.getDeclaredField("k")
-                if (List::class.java.isAssignableFrom(f.type)) {
-                    f.isAccessible = true
-                    (f.get(layoutObj) as? List<*>)?.let { return it }
-                }
+            val meta = fieldMeta(cls)
+            val fk = meta.byName["k"]
+            if (fk != null && List::class.java.isAssignableFrom(fk.type)) {
+                runCatching { (fk.get(layoutObj) as? List<*>)?.let { return it } }
             }
-            for (f in cls.declaredFields) {
-                if (Modifier.isStatic(f.modifiers) || !List::class.java.isAssignableFrom(f.type)) continue
-                val list = runCatching {
-                    f.isAccessible = true
-                    f.get(layoutObj) as? List<*>
-                }.getOrNull()
+            for (f in meta.listFields) {
+                val list = runCatching { f.get(layoutObj) as? List<*> }.getOrNull()
                 if (list != null) return list
             }
             cls = cls.superclass
@@ -3025,22 +3215,16 @@ class CamExifModule : XposedModule() {
     private fun isVerticalLayout(layoutObj: Any): Boolean {
         var cls: Class<*>? = layoutObj.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            runCatching {
-                val f = cls.getDeclaredField("d")
-                if (f.type == String::class.java) {
-                    f.isAccessible = true
-                    val v = f.get(layoutObj) as? String
-                    if (v != null && (v.equals("vertical", true) || v.equals("horizontal", true) || v.equals("overlap", true))) {
-                        return v.equals("vertical", true)
-                    }
+            val meta = fieldMeta(cls)
+            val fd = meta.byName["d"]
+            if (fd != null && fd.type == String::class.java) {
+                val v = runCatching { fd.get(layoutObj) as? String }.getOrNull()
+                if (v != null && (v.equals("vertical", true) || v.equals("horizontal", true) || v.equals("overlap", true))) {
+                    return v.equals("vertical", true)
                 }
             }
-            for (f in cls.declaredFields) {
-                if (Modifier.isStatic(f.modifiers) || f.type != String::class.java) continue
-                val v = runCatching {
-                    f.isAccessible = true
-                    f.get(layoutObj) as? String
-                }.getOrNull()
+            for (f in meta.stringFields) {
+                val v = runCatching { f.get(layoutObj) as? String }.getOrNull()
                 if (v.equals("vertical", true)) return true
                 if (v.equals("horizontal", true) || v.equals("overlap", true)) return false
             }
@@ -3052,14 +3236,11 @@ class CamExifModule : XposedModule() {
     private fun isWmElementEnabled(node: Any): Boolean {
         var cls: Class<*>? = node.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            val res = runCatching {
-                val f = cls.getDeclaredField("p")
-                if (f.type == Boolean::class.javaPrimitiveType) {
-                    f.isAccessible = true
-                    f.getBoolean(node)
-                } else null
-            }.getOrNull()
-            if (res != null) return res
+            val fp = fieldMeta(cls).byName["p"]
+            if (fp != null && fp.type == Boolean::class.javaPrimitiveType) {
+                val res = runCatching { fp.getBoolean(node) }.getOrNull()
+                if (res != null) return res
+            }
             cls = cls.superclass
         }
         return true
@@ -3069,19 +3250,13 @@ class CamExifModule : XposedModule() {
     private fun readPreviewLayoutChildren(lyuLayout: Any): MutableList<Any?>? {
         var cls: Class<*>? = lyuLayout.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            runCatching {
-                val f = cls.getDeclaredField("n")
-                if (MutableList::class.java.isAssignableFrom(f.type)) {
-                    f.isAccessible = true
-                    (f.get(lyuLayout) as? MutableList<Any?>)?.let { return it }
-                }
+            val meta = fieldMeta(cls)
+            val fn = meta.byName["n"]
+            if (fn != null && MutableList::class.java.isAssignableFrom(fn.type)) {
+                runCatching { (fn.get(lyuLayout) as? MutableList<Any?>)?.let { return it } }
             }
-            for (f in cls.declaredFields) {
-                if (Modifier.isStatic(f.modifiers) || !MutableList::class.java.isAssignableFrom(f.type)) continue
-                val list = runCatching {
-                    f.isAccessible = true
-                    f.get(lyuLayout) as? MutableList<Any?>
-                }.getOrNull()
+            for (f in meta.mutableListFields) {
+                val list = runCatching { f.get(lyuLayout) as? MutableList<Any?> }.getOrNull()
                 if (list != null) return list
             }
             cls = cls.superclass
@@ -3092,14 +3267,11 @@ class CamExifModule : XposedModule() {
     private fun readPreviewText(lyuNode: Any): String? {
         var cls: Class<*>? = lyuNode.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            val candidate = runCatching {
-                val f = cls.getDeclaredField("n")
-                if (f.type == String::class.java) {
-                    f.isAccessible = true
-                    f.get(lyuNode) as? String
-                } else null
-            }.getOrNull()
-            if (candidate != null) return candidate
+            val fn = fieldMeta(cls).byName["n"]
+            if (fn != null && fn.type == String::class.java) {
+                val candidate = runCatching { fn.get(lyuNode) as? String }.getOrNull()
+                if (candidate != null) return candidate
+            }
             cls = cls.superclass
         }
         return null
@@ -3108,26 +3280,20 @@ class CamExifModule : XposedModule() {
     private fun copyPreviewMarginTop(fromLyu: Any, toLyu: Any) {
         val fromLp = readPreviewLayoutParams(fromLyu) ?: return
         val toLp = readPreviewLayoutParams(toLyu) ?: return
-        runCatching {
-            val f = fromLp.javaClass.getDeclaredField("e")
-            if (f.type == Int::class.javaPrimitiveType) {
-                f.isAccessible = true
-                f.setInt(toLp, f.getInt(fromLp))
-            }
+        val f = fieldMeta(fromLp.javaClass).byName["e"] ?: return
+        if (f.type == Int::class.javaPrimitiveType) {
+            runCatching { f.setInt(toLp, f.getInt(fromLp)) }
         }
     }
 
     private fun readPreviewLayoutParams(lyuNode: Any): Any? {
         var cls: Class<*>? = lyuNode.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            val lp = runCatching {
-                val f = cls.getDeclaredField("e")
-                if (!f.type.isPrimitive && f.type != String::class.java) {
-                    f.isAccessible = true
-                    f.get(lyuNode)
-                } else null
-            }.getOrNull()
-            if (lp != null) return lp
+            val f = fieldMeta(cls).byName["e"]
+            if (f != null && !f.type.isPrimitive && f.type != String::class.java) {
+                val lp = runCatching { f.get(lyuNode) }.getOrNull()
+                if (lp != null) return lp
+            }
             cls = cls.superclass
         }
         return null
@@ -3182,151 +3348,173 @@ class CamExifModule : XposedModule() {
      * Proactively disables mi_logo / location switches and removes Xiaomi logo or GPS location
      * leaf nodes from parent container lists/arrays before layout measurement & rendering.
      */
-    private fun sanitizeWatermarkTree(root: Any, targets: ResolvedTargets, cfg: SpoofConfig) {
+    private fun sanitizeWatermarkTree(
+        root: Any,
+        targets: ResolvedTargets,
+        cfg: SpoofConfig,
+        force: Boolean = false
+    ) {
+        if (sanitizingThreadLocal.get() == true) return
         val cleanName = cfg.resolveWatermarkDeviceName()
         val stripLogo = cleanName.isNotEmpty()
         val stripGps = cfg.stripGps
         val hideExif = cfg.hideWatermarkExif
+        val configSig = sanitizeConfigSig(cfg)
+        val now = SystemClock.elapsedRealtime()
 
-        if (!hideExif || !stripLogo) {
-            restoreWatermarkOverridesIfNeeded(root, targets, cfg)
+        if (!force) {
+            val stamp = sanitizedStampMap[root]
+            if (stamp != null &&
+                stamp.configSig == configSig &&
+                stamp.wmNodeCount > 0 &&
+                (now - stamp.elapsedMs) in 0L..SANITIZE_MEMO_TTL_MS
+            ) {
+                return
+            }
         }
 
-        val enableIcon = targets.wmEnableIconMethod
-        if (stripLogo && enableIcon != null && enableIcon.declaringClass.isInstance(root)) {
-            runCatching { enableIcon.invoke(root, "mi_logo", "mi_logo_switch", false) }
-            runCatching { enableIcon.invoke(root, "mi_logo_switch", "mi_logo", false) }
-            runCatching { enableIcon.invoke(root, "", "mi_logo_switch", false) }
-            runCatching { enableIcon.invoke(root, "", "mi_logo", false) }
-        }
+        sanitizingThreadLocal.set(true)
+        try {
+            if (!hideExif || !stripLogo) {
+                restoreWatermarkOverridesIfNeeded(root, targets, cfg)
+            }
 
-        val visited = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
-        val queue = ArrayDeque<Pair<Any, Int>>()
-        visited.add(root)
-        queue.addLast(root to 0)
-
-        var removedLogoCount = 0
-        var removedGpsCount = 0
-
-        while (queue.isNotEmpty() && visited.size < 800) {
-            val (curr, depth) = queue.removeFirst()
-            if (depth > 14) continue
-
-            if (targets.wmModelCls?.isInstance(curr) == true || extractViewId(curr, targets) == "model") {
-                if (cleanName.isNotEmpty()) {
-                    stripLeadingSpaceAndMargin(curr, cleanName, targets)
-                    applyDeviceNameTextScale(curr, cleanName, targets)
-                } else {
-                    restoreModelTextScaleIfTracked(curr, targets)
+            val enableIcon = targets.wmEnableIconMethod
+            if (stripLogo && enableIcon != null && enableIcon.declaringClass.isInstance(root)) {
+                if (logoDisabledRoots.put(root, true) == null) {
+                    runCatching { enableIcon.invoke(root, "mi_logo", "mi_logo_switch", false) }
+                    runCatching { enableIcon.invoke(root, "mi_logo_switch", "mi_logo", false) }
+                    runCatching { enableIcon.invoke(root, "", "mi_logo_switch", false) }
+                    runCatching { enableIcon.invoke(root, "", "mi_logo", false) }
                 }
+            } else if (!stripLogo) {
+                logoDisabledRoots.remove(root)
             }
 
-            if (hideExif && isActiveWatermarkExifNode(curr, targets)) {
-                writeWmTextValue(curr, targets, HIDDEN_EXIF_PLACEHOLDER)
-            }
+            val (allowedPackages, excludedClasses) = getCachedAllowedWatermarkScope(targets)
+            val visited = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+            val queue = ArrayDeque<Pair<Any, Int>>()
+            visited.add(root)
+            queue.addLast(root to 0)
 
-            if (!stripGps && isActiveLocationNode(curr, targets)) {
-                syncLocationNodeWrapAndScale(curr, targets, cfg)
-            }
+            var removedLogoCount = 0
+            var removedGpsCount = 0
+            var wmNodeCount = 0
 
-            val currId = if (stripGps) extractViewId(curr, targets) else ""
-            val currIsLocNode = stripGps && isLocationOrGpsKey(currId)
-
-            var cls: Class<*>? = curr.javaClass
-            while (cls != null && cls != Any::class.java) {
-                val clsName = cls.name
-                if (isFrameworkClassName(clsName)) break
-
-                for (field in cls.declaredFields) {
-                    if (Modifier.isStatic(field.modifiers) || field.type.isPrimitive) continue
-
-                    if (stripGps && field.type == Location::class.java) {
-                        runCatching {
-                            field.isAccessible = true
-                            if (field.get(curr) != null) {
-                                field.set(curr, null)
-                            }
+            fun canEnqueue(elem: Any, nextDepth: Int): Boolean {
+                if (nextDepth > 10 || visited.size >= 160) return false
+                if (!shouldTraverseObject(elem)) return false
+                val eCls = elem.javaClass
+                if (eCls in excludedClasses) return false
+                if (nextDepth >= 2 && allowedPackages.isNotEmpty()) {
+                    val isWmNode = targets.wmBaseCls?.isInstance(elem) == true ||
+                        targets.wmNativeCls?.isInstance(elem) == true
+                    if (!isWmNode) {
+                        val clsName = eCls.name
+                        val pkg = clsName.substringBeforeLast('.', "")
+                        if (pkg !in allowedPackages && !clsName.contains("watermark", ignoreCase = true)) {
+                            return false
                         }
-                        continue
                     }
+                }
+                return visited.add(elem)
+            }
 
-                    val value = runCatching {
-                        field.isAccessible = true
-                        field.get(curr)
-                    }.getOrNull() ?: continue
+            while (queue.isNotEmpty() && visited.size < 160) {
+                val (curr, depth) = queue.removeFirst()
+                if (depth > 10) continue
 
-                    if (value is String) {
-                        if (stripGps && value.isNotEmpty()) {
-                            if (currIsLocNode && value != currId && !isAssetOrFilePath(value)) {
-                                runCatching { field.set(curr, "") }
-                            } else if (containsDmsCoords(value) && value != currId) {
-                                val stripped = stripDmsCoords(value)
-                                if (stripped != value) {
-                                    runCatching { field.set(curr, stripped) }
-                                }
-                            }
-                        }
-                        continue
+                val currCls = curr.javaClass
+                if (curr !== root && currCls in excludedClasses) continue
+                if (targets.wmBaseCls?.isInstance(curr) == true || targets.wmNativeCls?.isInstance(curr) == true) {
+                    wmNodeCount++
+                }
+
+                if (targets.wmModelCls?.isInstance(curr) == true || extractViewId(curr, targets) == "model") {
+                    if (cleanName.isNotEmpty()) {
+                        stripLeadingSpaceAndMargin(curr, cleanName, targets)
+                        applyDeviceNameTextScale(curr, cleanName, targets)
+                    } else {
+                        restoreModelTextScaleIfTracked(curr, targets)
                     }
+                }
 
-                    when (value) {
-                        is List<*> -> {
-                            val matching = value.filterNotNull().filter { elem ->
-                                shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)
-                            }
-                            if (matching.isNotEmpty()) {
-                                matching.forEach { elem ->
-                                    clearCachedGraphics(elem)
-                                    if (stripGps && isRemovableGpsNode(elem, targets)) {
-                                        clearGpsLeafFields(elem, targets)
-                                        removedGpsCount++
-                                    } else {
-                                        removedLogoCount++
-                                    }
-                                }
-                                var mutated = false
-                                if (value is MutableList<*>) {
-                                    mutated = runCatching {
-                                        val iter = value.iterator()
-                                        var anyRemoved = false
-                                        while (iter.hasNext()) {
-                                            val e = iter.next()
-                                            if (e != null && shouldRemoveTreeNode(e, targets, stripLogo, stripGps)) {
-                                                iter.remove()
-                                                anyRemoved = true
-                                            }
-                                        }
-                                        anyRemoved
-                                    }.getOrDefault(false)
-                                }
-                                if (!mutated) {
-                                    val filtered = ArrayList(value.filter { elem ->
-                                        elem == null || !shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)
-                                    })
-                                    runCatching { field.set(curr, filtered) }
-                                }
-                                if (stripLogo && enableIcon != null && enableIcon.declaringClass.isInstance(root)) {
-                                    val parentId = currId.ifEmpty { extractViewId(curr, targets) }
-                                    if (parentId.isNotEmpty()) {
-                                        runCatching { enableIcon.invoke(root, parentId, "mi_logo_switch", false) }
-                                        runCatching { enableIcon.invoke(root, parentId, "mi_logo", false) }
-                                    }
-                                }
-                            }
-                            if (depth < 14) {
-                                for (elem in value) {
-                                    if (elem != null && shouldTraverseObject(elem) && visited.add(elem)) {
-                                        queue.addLast(elem to (depth + 1))
-                                    }
-                                }
-                            }
-                        }
-                        is MutableCollection<*> -> {
+                if (hideExif && isActiveWatermarkExifNode(curr, targets)) {
+                    writeWmTextValue(curr, targets, HIDDEN_EXIF_PLACEHOLDER)
+                }
+
+                if (!stripGps && isActiveLocationNode(curr, targets)) {
+                    syncLocationNodeWrapAndScale(curr, targets, cfg)
+                }
+
+                val currId = if (stripGps) extractViewId(curr, targets) else ""
+                val currIsLocNode = stripGps && isLocationOrGpsKey(currId)
+                val currIsLeaf = isKnownWatermarkLeafView(curr, targets)
+
+                if (currIsLeaf && !stripGps) {
+                    continue
+                }
+
+                var cls: Class<*>? = currCls
+                while (cls != null && cls != Any::class.java) {
+                    val clsName = cls.name
+                    if (isFrameworkClassName(clsName)) break
+                    val meta = fieldMeta(cls)
+
+                    if (stripGps) {
+                        for (locField in meta.locationFields) {
                             runCatching {
-                                val iter = value.iterator()
-                                while (iter.hasNext()) {
-                                    val elem = iter.next()
-                                    if (elem != null && shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)) {
+                                if (locField.get(curr) != null) {
+                                    locField.set(curr, null)
+                                }
+                            }
+                        }
+                    }
+
+                    if (currIsLeaf) {
+                        if (stripGps) {
+                            for (field in meta.stringFields) {
+                                val value = runCatching { field.get(curr) as? String }.getOrNull() ?: continue
+                                if (value.isNotEmpty()) {
+                                    if (currIsLocNode && value != currId && !isAssetOrFilePath(value)) {
+                                        runCatching { field.set(curr, "") }
+                                    } else if (containsDmsCoords(value) && value != currId) {
+                                        val stripped = stripDmsCoords(value)
+                                        if (stripped != value) {
+                                            runCatching { field.set(curr, stripped) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        cls = cls.superclass
+                        continue
+                    }
+
+                    for (field in meta.nonPrimitiveFields) {
+                        val value = runCatching { field.get(curr) }.getOrNull() ?: continue
+
+                        if (value is String) {
+                            if (stripGps && value.isNotEmpty()) {
+                                if (currIsLocNode && value != currId && !isAssetOrFilePath(value)) {
+                                    runCatching { field.set(curr, "") }
+                                } else if (containsDmsCoords(value) && value != currId) {
+                                    val stripped = stripDmsCoords(value)
+                                    if (stripped != value) {
+                                        runCatching { field.set(curr, stripped) }
+                                    }
+                                }
+                            }
+                            continue
+                        }
+
+                        when (value) {
+                            is List<*> -> {
+                                val matching = value.filterNotNull().filter { elem ->
+                                    shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)
+                                }
+                                if (matching.isNotEmpty()) {
+                                    matching.forEach { elem ->
                                         clearCachedGraphics(elem)
                                         if (stripGps && isRemovableGpsNode(elem, targets)) {
                                             clearGpsLeafFields(elem, targets)
@@ -3334,84 +3522,139 @@ class CamExifModule : XposedModule() {
                                         } else {
                                             removedLogoCount++
                                         }
-                                        iter.remove()
                                     }
-                                }
-                            }
-                            if (depth < 14) {
-                                for (elem in value) {
-                                    if (elem != null && shouldTraverseObject(elem) && visited.add(elem)) {
-                                        queue.addLast(elem to (depth + 1))
-                                    }
-                                }
-                            }
-                        }
-                        is Map<*, *> -> {
-                            if (depth < 14) {
-                                for (elem in value.values) {
-                                    if (elem != null && shouldTraverseObject(elem) && visited.add(elem)) {
-                                        if (shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)) {
-                                            clearCachedGraphics(elem)
-                                            if (stripGps && isRemovableGpsNode(elem, targets)) {
-                                                clearGpsLeafFields(elem, targets)
+                                    var mutated = false
+                                    if (value is MutableList<*>) {
+                                        mutated = runCatching {
+                                            val iter = value.iterator()
+                                            var anyRemoved = false
+                                            while (iter.hasNext()) {
+                                                val e = iter.next()
+                                                if (e != null && shouldRemoveTreeNode(e, targets, stripLogo, stripGps)) {
+                                                    iter.remove()
+                                                    anyRemoved = true
+                                                }
                                             }
+                                            anyRemoved
+                                        }.getOrDefault(false)
+                                    }
+                                    if (!mutated) {
+                                        val filtered = ArrayList(value.filter { elem ->
+                                            elem == null || !shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)
+                                        })
+                                        runCatching { field.set(curr, filtered) }
+                                    }
+                                    if (stripLogo && enableIcon != null && enableIcon.declaringClass.isInstance(root)) {
+                                        val parentId = currId.ifEmpty { extractViewId(curr, targets) }
+                                        if (parentId.isNotEmpty()) {
+                                            runCatching { enableIcon.invoke(root, parentId, "mi_logo_switch", false) }
+                                            runCatching { enableIcon.invoke(root, parentId, "mi_logo", false) }
                                         }
-                                        queue.addLast(elem to (depth + 1))
                                     }
                                 }
-                            }
-                        }
-                        else -> {
-                            val valType = value.javaClass
-                            if (valType.isArray && !valType.componentType!!.isPrimitive) {
-                                val len = ReflectArray.getLength(value)
-                                val kept = ArrayList<Any?>(len)
-                                var arrayChanged = false
-                                for (i in 0 until len) {
-                                    val elem = ReflectArray.get(value, i)
-                                    if (elem != null && shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)) {
-                                        clearCachedGraphics(elem)
-                                        if (stripGps && isRemovableGpsNode(elem, targets)) {
-                                            clearGpsLeafFields(elem, targets)
-                                            removedGpsCount++
-                                        } else {
-                                            removedLogoCount++
-                                        }
-                                        arrayChanged = true
-                                    } else {
-                                        kept.add(elem)
-                                        if (depth < 14 && elem != null && shouldTraverseObject(elem) && visited.add(elem)) {
+                                if (depth < 10) {
+                                    for (elem in value) {
+                                        if (elem != null && canEnqueue(elem, depth + 1)) {
                                             queue.addLast(elem to (depth + 1))
                                         }
                                     }
                                 }
-                                if (arrayChanged) {
-                                    runCatching {
-                                        val newArr = ReflectArray.newInstance(valType.componentType!!, kept.size)
-                                        for (i in kept.indices) {
-                                            ReflectArray.set(newArr, i, kept[i])
+                            }
+                            is MutableCollection<*> -> {
+                                runCatching {
+                                    val iter = value.iterator()
+                                    while (iter.hasNext()) {
+                                        val elem = iter.next()
+                                        if (elem != null && shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)) {
+                                            clearCachedGraphics(elem)
+                                            if (stripGps && isRemovableGpsNode(elem, targets)) {
+                                                clearGpsLeafFields(elem, targets)
+                                                removedGpsCount++
+                                            } else {
+                                                removedLogoCount++
+                                            }
+                                            iter.remove()
                                         }
-                                        field.set(curr, newArr)
                                     }
                                 }
-                            } else if (depth < 14 && shouldTraverseObject(value) && visited.add(value)) {
-                                if (shouldRemoveTreeNode(value, targets, stripLogo, stripGps)) {
-                                    clearCachedGraphics(value)
-                                    if (stripGps && isRemovableGpsNode(value, targets)) {
-                                        clearGpsLeafFields(value, targets)
+                                if (depth < 10) {
+                                    for (elem in value) {
+                                        if (elem != null && canEnqueue(elem, depth + 1)) {
+                                            queue.addLast(elem to (depth + 1))
+                                        }
                                     }
                                 }
-                                queue.addLast(value to (depth + 1))
+                            }
+                            is Map<*, *> -> {
+                                if (depth < 10) {
+                                    for (elem in value.values) {
+                                        if (elem != null && canEnqueue(elem, depth + 1)) {
+                                            if (shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)) {
+                                                clearCachedGraphics(elem)
+                                                if (stripGps && isRemovableGpsNode(elem, targets)) {
+                                                    clearGpsLeafFields(elem, targets)
+                                                }
+                                            }
+                                            queue.addLast(elem to (depth + 1))
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                val valType = value.javaClass
+                                if (valType.isArray && !valType.componentType!!.isPrimitive) {
+                                    val len = ReflectArray.getLength(value)
+                                    val kept = ArrayList<Any?>(len)
+                                    var arrayChanged = false
+                                    for (i in 0 until len) {
+                                        val elem = ReflectArray.get(value, i)
+                                        if (elem != null && shouldRemoveTreeNode(elem, targets, stripLogo, stripGps)) {
+                                            clearCachedGraphics(elem)
+                                            if (stripGps && isRemovableGpsNode(elem, targets)) {
+                                                clearGpsLeafFields(elem, targets)
+                                                removedGpsCount++
+                                            } else {
+                                                removedLogoCount++
+                                            }
+                                            arrayChanged = true
+                                        } else {
+                                            kept.add(elem)
+                                            if (depth < 10 && elem != null && canEnqueue(elem, depth + 1)) {
+                                                queue.addLast(elem to (depth + 1))
+                                            }
+                                        }
+                                    }
+                                    if (arrayChanged) {
+                                        runCatching {
+                                            val newArr = ReflectArray.newInstance(valType.componentType!!, kept.size)
+                                            for (i in kept.indices) {
+                                                ReflectArray.set(newArr, i, kept[i])
+                                            }
+                                            field.set(curr, newArr)
+                                        }
+                                    }
+                                } else if (depth < 10 && canEnqueue(value, depth + 1)) {
+                                    if (shouldRemoveTreeNode(value, targets, stripLogo, stripGps)) {
+                                        clearCachedGraphics(value)
+                                        if (stripGps && isRemovableGpsNode(value, targets)) {
+                                            clearGpsLeafFields(value, targets)
+                                        }
+                                    }
+                                    queue.addLast(value to (depth + 1))
+                                }
                             }
                         }
                     }
+                    cls = cls.superclass
                 }
-                cls = cls.superclass
             }
-        }
 
-        if (removedLogoCount > 0 || removedGpsCount > 0) {
-            Log.i(TAG, "Sanitized watermark layout (logoRemoved=$removedLogoCount, gpsRemoved=$removedGpsCount)")
+            sanitizedStampMap[root] = SanitizeStamp(configSig, SystemClock.elapsedRealtime(), wmNodeCount)
+            if (removedLogoCount > 0 || removedGpsCount > 0) {
+                Log.i(TAG, "Sanitized watermark layout (logoRemoved=$removedLogoCount, gpsRemoved=$removedGpsCount)")
+            }
+        } finally {
+            sanitizingThreadLocal.set(false)
         }
     }
 
@@ -3446,17 +3689,15 @@ class CamExifModule : XposedModule() {
         val nodeId = extractViewId(node, targets)
         var cls: Class<*>? = node.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            for (f in cls.declaredFields) {
-                if (Modifier.isStatic(f.modifiers)) continue
+            val meta = fieldMeta(cls)
+            for (f in meta.locationFields) {
+                runCatching { f.set(node, null) }
+            }
+            for (f in meta.stringFields) {
                 runCatching {
-                    f.isAccessible = true
-                    if (f.type == Location::class.java) {
-                        f.set(node, null)
-                    } else if (f.type == String::class.java) {
-                        val v = f.get(node) as? String
-                        if (!v.isNullOrEmpty() && v != nodeId && !isAssetOrFilePath(v)) {
-                            f.set(node, "")
-                        }
+                    val v = f.get(node) as? String
+                    if (!v.isNullOrEmpty() && v != nodeId && !isAssetOrFilePath(v)) {
+                        f.set(node, "")
                     }
                 }
             }
@@ -3467,21 +3708,18 @@ class CamExifModule : XposedModule() {
     private fun stripDmsFieldsOnObject(obj: Any) {
         var cls: Class<*>? = obj.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            for (f in cls.declaredFields) {
-                if (Modifier.isStatic(f.modifiers)) continue
-                if (f.type == Location::class.java) {
-                    runCatching {
-                        f.isAccessible = true
-                        if (f.get(obj) != null) f.set(obj, null)
-                    }
-                } else if (f.type == String::class.java) {
-                    runCatching {
-                        f.isAccessible = true
-                        val v = f.get(obj) as? String
-                        if (!v.isNullOrEmpty() && containsDmsCoords(v)) {
-                            val stripped = stripDmsCoords(v)
-                            if (stripped != v) f.set(obj, stripped)
-                        }
+            val meta = fieldMeta(cls)
+            for (f in meta.locationFields) {
+                runCatching {
+                    if (f.get(obj) != null) f.set(obj, null)
+                }
+            }
+            for (f in meta.stringFields) {
+                runCatching {
+                    val v = f.get(obj) as? String
+                    if (!v.isNullOrEmpty() && containsDmsCoords(v)) {
+                        val stripped = stripDmsCoords(v)
+                        if (stripped != v) f.set(obj, stripped)
                     }
                 }
             }
@@ -3508,13 +3746,8 @@ class CamExifModule : XposedModule() {
     private fun isContainerWithChildViews(elem: Any, targets: ResolvedTargets): Boolean {
         var cls: Class<*>? = elem.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            for (f in cls.declaredFields) {
-                if (Modifier.isStatic(f.modifiers) || f.type.isPrimitive) continue
-                val v = runCatching {
-                    f.isAccessible = true
-                    f.get(elem)
-                }.getOrNull() ?: continue
-
+            for (f in fieldMeta(cls).nonPrimitiveFields) {
+                val v = runCatching { f.get(elem) }.getOrNull() ?: continue
                 if (v is Collection<*> && v.isNotEmpty()) {
                     val hasChildView = v.any { item ->
                         item != null && (
@@ -3533,7 +3766,13 @@ class CamExifModule : XposedModule() {
     }
 
     private fun isXiaomiLogoElement(elem: Any, targets: ResolvedTargets): Boolean {
-        if (targets.wmModelCls?.isInstance(elem) == true) return false
+        if (targets.wmModelCls?.isInstance(elem) == true ||
+            targets.wmTextBaseCls?.isInstance(elem) == true ||
+            targets.wmLayoutCls?.isInstance(elem) == true ||
+            targets.wmCls?.isInstance(elem) == true
+        ) {
+            return false
+        }
 
         // Case A: WmImageView (vs.g) — read only authoritative ID & image paths, ignoring WCG field g.C ("leica_p3.webp")
         if (targets.wmImgCls?.isInstance(elem) == true) {
@@ -3583,12 +3822,8 @@ class CamExifModule : XposedModule() {
         val result = ArrayList<String>(8)
         var cls: Class<*>? = elem.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            for (f in cls.declaredFields) {
-                if (Modifier.isStatic(f.modifiers) || f.type != String::class.java) continue
-                val v = runCatching {
-                    f.isAccessible = true
-                    f.get(elem) as? String
-                }.getOrNull()
+            for (f in fieldMeta(cls).stringFields) {
+                val v = runCatching { f.get(elem) as? String }.getOrNull()
                 if (!v.isNullOrEmpty()) result.add(v)
             }
             cls = cls.superclass
@@ -3606,11 +3841,9 @@ class CamExifModule : XposedModule() {
 
     private fun readDeclaredStringField(elem: Any, cls: Class<*>?, fieldName: String): String {
         if (cls == null || !cls.isInstance(elem)) return ""
-        return runCatching {
-            val f = cls.getDeclaredField(fieldName)
-            f.isAccessible = true
-            (f.get(elem) as? String).orEmpty()
-        }.getOrDefault("")
+        val f = fieldMeta(cls).byName[fieldName] ?: return ""
+        if (f.type != String::class.java) return ""
+        return runCatching { (f.get(elem) as? String).orEmpty() }.getOrDefault("")
     }
 
     private fun extractViewId(viewObj: Any, targets: ResolvedTargets): String {
@@ -3626,14 +3859,8 @@ class CamExifModule : XposedModule() {
     private fun clearCachedGraphics(node: Any) {
         var cls: Class<*>? = node.javaClass
         while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
-            for (f in cls.declaredFields) {
-                if (Modifier.isStatic(f.modifiers)) continue
-                if (Bitmap::class.java.isAssignableFrom(f.type) || Drawable::class.java.isAssignableFrom(f.type)) {
-                    runCatching {
-                        f.isAccessible = true
-                        f.set(node, null)
-                    }
-                }
+            for (f in fieldMeta(cls).graphicFields) {
+                runCatching { f.set(node, null) }
             }
             cls = cls.superclass
         }
@@ -3712,7 +3939,28 @@ class CamExifModule : XposedModule() {
     }
 
     private fun shouldTraverseObject(obj: Any): Boolean {
-        if (obj is CharSequence || obj is Number || obj is Boolean || obj is Enum<*> || obj is Class<*>) {
+        if (obj is CharSequence ||
+            obj is Number ||
+            obj is Boolean ||
+            obj is Enum<*> ||
+            obj is Class<*> ||
+            obj is Context ||
+            obj is View ||
+            obj is Drawable ||
+            obj is Bitmap ||
+            obj is Paint ||
+            obj is Path ||
+            obj is Matrix ||
+            obj is Typeface ||
+            obj is SharedPreferences ||
+            obj is File ||
+            obj is Thread ||
+            obj is ClassLoader ||
+            obj is JSONObject ||
+            obj is JSONArray ||
+            obj is Method ||
+            obj is Field
+        ) {
             return false
         }
         val name = obj.javaClass.name
@@ -3720,6 +3968,9 @@ class CamExifModule : XposedModule() {
     }
 
     private fun isFrameworkClassName(name: String): Boolean {
+        if (name.startsWith("com.android.camera.") && !name.contains("watermark", ignoreCase = true)) {
+            return true
+        }
         return name.startsWith("java.") ||
             name.startsWith("javax.") ||
             name.startsWith("kotlin.") ||
@@ -3727,11 +3978,17 @@ class CamExifModule : XposedModule() {
             name.startsWith("android.") ||
             name.startsWith("androidx.") ||
             name.startsWith("dalvik.") ||
-            name.startsWith("org.json.") ||
+            name.startsWith("org.") ||
             name.startsWith("com.google.") ||
             name.startsWith("sun.") ||
             name.startsWith("jdk.") ||
-            name.startsWith("io.reactivex.")
+            name.startsWith("io.reactivex.") ||
+            name.startsWith("io.github.") ||
+            name.startsWith("miuix.") ||
+            name.startsWith("miui.") ||
+            name.startsWith("com.xiaomi.onetrack.") ||
+            name.startsWith("com.xiaomi.stat.") ||
+            name.contains("LSPHooker")
     }
 
     private fun applyExifSpoof(
