@@ -15,6 +15,7 @@ import io.github.camexifspoofer.model.WatermarkLocationMode
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -25,7 +26,8 @@ import kotlin.math.roundToLong
 data class ResolvedWatermarkLocation(
     val shortAddress: String,
     val fullAddress: String,
-    val dmsCoords: String
+    val dmsCoords: String,
+    val source: String = "DMS"
 ) {
     fun pickAddress(detail: WatermarkLocationDetail): String =
         if (detail == WatermarkLocationDetail.SHORT) shortAddress else fullAddress
@@ -45,9 +47,13 @@ object LocationResolver {
     private const val NOMINATIM_CONNECT_TIMEOUT_MS = 1500
     private const val NOMINATIM_READ_TIMEOUT_MS = 2000
     private const val NOMINATIM_FUTURE_TIMEOUT_MS = 3800L
-    private const val USER_AGENT = "CamExifSpoofer/2.0"
+    private const val USER_AGENT = "CamExifSpoofer/2.0 (https://github.com/vuong2401/Hook_cam_ximi)"
 
     private val CJK_REGEX = Regex("[\\u4E00-\\u9FFF\\u3400-\\u4DBF]")
+    private val VI_DIACRITIC_REGEX = Regex(
+        "[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ" +
+            "ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
+    )
     private val DMS_FULL_REGEX = Regex(
         """(\d+)°\s*(\d+)['′]\s*(\d+(?:\.\d+)?)["″]\s*([NS])[\s,;]+(\d+)°\s*(\d+)['′]\s*(\d+(?:\.\d+)?)["″]\s*([EW])"""
     )
@@ -59,6 +65,9 @@ object LocationResolver {
 
     fun containsCjk(text: String?): Boolean =
         !text.isNullOrBlank() && CJK_REGEX.containsMatchIn(text)
+
+    fun hasVietnameseDiacritics(text: String?): Boolean =
+        !text.isNullOrBlank() && VI_DIACRITIC_REGEX.containsMatchIn(text)
 
     fun formatDms(location: Location): String =
         formatDms(location.latitude, location.longitude)
@@ -106,47 +115,68 @@ object LocationResolver {
     fun resolve(
         context: Context?,
         location: Location,
-        mode: WatermarkLocationMode
+        mode: WatermarkLocationMode,
+        detail: WatermarkLocationDetail = WatermarkLocationDetail.FULL
     ): ResolvedWatermarkLocation {
         val lat = location.latitude
         val lng = location.longitude
         val dms = formatDms(lat, lng)
         if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) {
-            return ResolvedWatermarkLocation(dms, dms, dms)
+            return ResolvedWatermarkLocation(dms, dms, dms, "DMS").also {
+                logResolved(mode, detail, it)
+            }
         }
         if (mode == WatermarkLocationMode.DMS_COORDS) {
-            return ResolvedWatermarkLocation(dms, dms, dms)
+            return ResolvedWatermarkLocation(dms, dms, dms, "DMS").also {
+                logResolved(mode, detail, it)
+            }
         }
 
         val lang = if (mode == WatermarkLocationMode.AUTO_EN) "en" else "vi"
-        val cacheKey = "${String.format(Locale.US, "%.4f", lat)}_${String.format(Locale.US, "%.4f", lng)}_$lang"
+        val cacheKey = "${String.format(Locale.US, "%.4f", lat)}_${String.format(Locale.US, "%.4f", lng)}_${lang}_${detail.key}"
         synchronized(ramCache) {
-            ramCache.get(cacheKey)?.let { return it }
+            ramCache.get(cacheKey)?.let { cached ->
+                logResolved(mode, detail, cached)
+                return cached
+            }
         }
 
-        // Tier 1: Google Maps via android.location.Geocoder
+        // Tier 1: Google Maps via android.location.Geocoder with enforced locale
         val gmsResult = if (context != null) {
-            resolveViaGmsGeocoder(context, lat, lng, mode, dms)
+            resolveViaGmsGeocoder(context, lat, lng, mode, detail, dms)
         } else {
             null
         }
         if (gmsResult != null) {
             synchronized(ramCache) { ramCache.put(cacheKey, gmsResult) }
-            Log.i(TAG, "Watermark location resolved via GMS (lang=$lang)")
+            logResolved(mode, detail, gmsResult)
             return gmsResult
         }
 
-        // Tier 2: OpenStreetMap Nominatim international fallback
-        val nominatimResult = resolveViaNominatim(lat, lng, lang, dms)
+        // Tier 2: OpenStreetMap Nominatim international fallback (zoom=18 & strict accept-language)
+        val nominatimResult = resolveViaNominatim(lat, lng, mode, dms)
         if (nominatimResult != null) {
             synchronized(ramCache) { ramCache.put(cacheKey, nominatimResult) }
-            Log.i(TAG, "Fallback to Nominatim (CN Geocoder returned CJK or empty, lang=$lang)")
+            logResolved(mode, detail, nominatimResult)
             return nominatimResult
         }
 
         // Tier 3: Offline DMS fallback (never leak CJK)
-        Log.i(TAG, "Watermark location offline fallback to DMS coords")
-        return ResolvedWatermarkLocation(dms, dms, dms)
+        return ResolvedWatermarkLocation(dms, dms, dms, "DMS").also {
+            logResolved(mode, detail, it)
+        }
+    }
+
+    private fun logResolved(
+        mode: WatermarkLocationMode,
+        detail: WatermarkLocationDetail,
+        result: ResolvedWatermarkLocation
+    ) {
+        Log.i(
+            TAG,
+            "LocationResolver: mode=${mode.key} detail=${detail.key} source=${result.source} " +
+                "shortLen=${result.shortAddress.length} fullLen=${result.fullAddress.length}"
+        )
     }
 
     private fun resolveViaGmsGeocoder(
@@ -154,6 +184,7 @@ object LocationResolver {
         lat: Double,
         lng: Double,
         mode: WatermarkLocationMode,
+        detail: WatermarkLocationDetail,
         dms: String
     ): ResolvedWatermarkLocation? {
         return runCatching {
@@ -165,9 +196,10 @@ object LocationResolver {
             val full = extractFullGmsAddress(address)
             if (full.isBlank() || containsCjk(full)) return null
 
+            val ward = address.subLocality?.trim()?.takeIf { it.isNotBlank() }
             val district = address.subAdminArea?.trim()?.takeIf { it.isNotBlank() }
                 ?: address.locality?.trim()?.takeIf { it.isNotBlank() }
-                ?: address.subLocality?.trim()?.takeIf { it.isNotBlank() }
+                ?: ward
             val city = address.adminArea?.trim()?.takeIf { it.isNotBlank() }
                 ?: address.locality?.trim()?.takeIf { it.isNotBlank() }
             val short = listOfNotNull(district, city)
@@ -176,7 +208,25 @@ object LocationResolver {
                 .ifBlank { full }
 
             if (containsCjk(short)) return null
-            ResolvedWatermarkLocation(shortAddress = short, fullAddress = full, dmsCoords = dms)
+
+            // Reject CN ROM / Baidu transliterated unaccented Latin (e.g. "Ha Noi, Viet Nam") in AUTO_VI
+            if (mode == WatermarkLocationMode.AUTO_VI &&
+                (!hasVietnameseDiacritics(full) || !hasVietnameseDiacritics(short))
+            ) {
+                return null
+            }
+
+            // Reject brief 1-2 segment results (missing street/district) when FULL detail is selected
+            if (detail == WatermarkLocationDetail.FULL && full.count { it == ',' } < 2) {
+                return null
+            }
+
+            ResolvedWatermarkLocation(
+                shortAddress = short,
+                fullAddress = full,
+                dmsCoords = dms,
+                source = "GMS"
+            )
         }.getOrNull()
     }
 
@@ -237,7 +287,7 @@ object LocationResolver {
     private fun resolveViaNominatim(
         lat: Double,
         lng: Double,
-        lang: String,
+        mode: WatermarkLocationMode,
         dms: String
     ): ResolvedWatermarkLocation? {
         val future = ioExecutor.submit<ResolvedWatermarkLocation?> {
@@ -245,9 +295,15 @@ object LocationResolver {
             try {
                 val latStr = String.format(Locale.US, "%.6f", lat)
                 val lngStr = String.format(Locale.US, "%.6f", lng)
+                val acceptLang = if (mode == WatermarkLocationMode.AUTO_EN) {
+                    "en,en-US;q=0.9"
+                } else {
+                    "vi,vi-VN;q=0.9"
+                }
+                val encodedLang = URLEncoder.encode(acceptLang, "UTF-8")
                 val url = URL(
                     "https://nominatim.openstreetmap.org/reverse" +
-                        "?format=jsonv2&lat=$latStr&lon=$lngStr&accept-language=$lang&addressdetails=1"
+                        "?format=jsonv2&lat=$latStr&lon=$lngStr&accept-language=$encodedLang&zoom=18&addressdetails=1"
                 )
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
@@ -255,6 +311,7 @@ object LocationResolver {
                     readTimeout = NOMINATIM_READ_TIMEOUT_MS
                     setRequestProperty("User-Agent", USER_AGENT)
                     setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Accept-Language", acceptLang)
                 }
                 if (conn.responseCode != HttpURLConnection.HTTP_OK) return@submit null
                 val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -270,25 +327,31 @@ object LocationResolver {
                         ?: addrObj.optNonBlank("pedestrian")
                         ?: addrObj.optNonBlank("residential")
                         ?: addrObj.optNonBlank("footway")
+                        ?: addrObj.optNonBlank("path")
+                        ?: addrObj.optNonBlank("neighbourhood")
                     val streetPart = listOfNotNull(houseNumber, road)
                         .joinToString(" ")
                         .trim()
                         .takeIf { it.isNotBlank() }
-                    val district = addrObj.optNonBlank("suburb")
-                        ?: addrObj.optNonBlank("city_district")
-                        ?: addrObj.optNonBlank("quarter")
-                        ?: addrObj.optNonBlank("town")
+                    val ward = addrObj.optNonBlank("quarter")
+                        ?: addrObj.optNonBlank("suburb")
+                        ?: addrObj.optNonBlank("neighbourhood")
+                        ?: addrObj.optNonBlank("village")
+                        ?: addrObj.optNonBlank("hamlet")
+                    val district = addrObj.optNonBlank("city_district")
                         ?: addrObj.optNonBlank("county")
+                        ?: addrObj.optNonBlank("town")
+                        ?: addrObj.optNonBlank("suburb")
                     val city = addrObj.optNonBlank("city")
-                        ?: addrObj.optNonBlank("state")
                         ?: addrObj.optNonBlank("province")
+                        ?: addrObj.optNonBlank("state")
                     val country = addrObj.optNonBlank("country")
 
-                    full = listOfNotNull(streetPart, district, city, country)
+                    full = listOfNotNull(streetPart, ward, district, city, country)
                         .distinct()
                         .joinToString(", ")
                         .ifBlank { json.optNonBlank("display_name").orEmpty() }
-                    short = listOfNotNull(district, city)
+                    short = listOfNotNull(district ?: ward, city)
                         .distinct()
                         .joinToString(", ")
                         .ifBlank { full }
@@ -298,7 +361,12 @@ object LocationResolver {
                 }
 
                 if (full.isBlank() || containsCjk(full) || containsCjk(short)) return@submit null
-                ResolvedWatermarkLocation(shortAddress = short, fullAddress = full, dmsCoords = dms)
+                ResolvedWatermarkLocation(
+                    shortAddress = short,
+                    fullAddress = full,
+                    dmsCoords = dms,
+                    source = "Nominatim"
+                )
             } catch (_: Throwable) {
                 null
             } finally {

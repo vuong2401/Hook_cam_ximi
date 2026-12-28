@@ -311,8 +311,8 @@ class CamExifModule : XposedModule() {
 
         if (loc == null) return null
         val ctx = resolveAppContext(ctxCandidate)
-        val resolved = LocationResolver.resolve(ctx, loc, mode)
         val detail = cfg.resolvedWatermarkLocationDetail()
+        val resolved = LocationResolver.resolve(ctx, loc, mode, detail)
         val chosen = resolved.pickAddress(detail).ifBlank { resolved.dmsCoords }
         if (chosen.isEmpty()) return null
         return LocationReplacement(

@@ -59,8 +59,18 @@ class LogRecorderService : Service() {
         private const val NOTIFICATION_ID = 4102
         private const val TEMP_FILE_NAME = "active_logcat.tmp"
 
-        private const val ROOT_LOGCAT_CMD =
-            "exec logcat -v threadtime -s CamExifSpoofer:V CamExifDexResolver:V CamExifApp:V Xposed:V LSPosed-Bridge:V MiuiCamera:W AndroidRuntime:E *:S"
+        private val LOG_MATCH_KEYWORDS = listOf(
+            "CamExifSpoofer",
+            "CamExifDexResolver",
+            "CamExifApp",
+            "LocationResolver",
+            "LSPosed",
+            "CLOUD_WATER",
+            "com.android.camera",
+            "MiuiCamera",
+            "FATAL EXCEPTION",
+            "AndroidRuntime"
+        )
 
         private val recordingFlag = AtomicBoolean(false)
         private val stoppingFlag = AtomicBoolean(false)
@@ -178,10 +188,8 @@ class LogRecorderService : Service() {
 
                 val hasRoot = checkRootAccess()
                 var usedFallback = false
-
-                if (hasRoot && !stopRequested.get()) {
-                    clearLogcatRingBuffer()
-                }
+                var totalRawLines = 0
+                var lastExitCode: Int? = null
 
                 if (!stopRequested.get()) {
                     var proc = spawnLogcatProcess(useRoot = hasRoot)
@@ -193,24 +201,33 @@ class LogRecorderService : Service() {
                     if (proc != null) {
                         if (!hasRoot || usedFallback) {
                             writer.write("[Source: fallback logcat (no root)]\n")
-                            writer.flush()
                         } else {
                             writer.write("[Source: root logcat]\n")
-                            writer.flush()
                         }
+                        writer.flush()
 
                         val startedAt = System.currentTimeMillis()
-                        streamFromProcess(proc, writer)
+                        val (rawFirst, exitFirst) = streamFromProcess(proc, writer)
+                        totalRawLines += rawFirst
+                        lastExitCode = exitFirst
 
                         // If root su failed immediately before stop was requested, retry without root
                         val elapsed = System.currentTimeMillis() - startedAt
-                        val exitCode = runCatching { proc.exitValue() }.getOrDefault(0)
-                        if (hasRoot && !usedFallback && !stopRequested.get() && elapsed < 1500L && exitCode != 0) {
-                            writer.write("[Fallback: root logcat unavailable (exit=$exitCode), switching to app logcat]\n")
+                        if (hasRoot && !usedFallback && !stopRequested.get() && elapsed < 1500L && exitFirst != null && exitFirst != 0) {
+                            writer.write("[Fallback: root logcat unavailable (exit=$exitFirst), switching to app logcat]\n")
                             writer.flush()
                             spawnLogcatProcess(useRoot = false)?.let { fallbackProc ->
-                                streamFromProcess(fallbackProc, writer)
+                                val (rawFb, exitFb) = streamFromProcess(fallbackProc, writer)
+                                totalRawLines += rawFb
+                                lastExitCode = exitFb
                             }
+                        }
+
+                        if (capturedLineCount.get() == 0) {
+                            writer.write(
+                                "[Diag: 0 matched lines, rawLinesRead=$totalRawLines, processExitCode=${lastExitCode ?: "terminated"}]\n"
+                            )
+                            writer.flush()
                         }
                     } else {
                         writer.write("[Unable to start logcat process]\n")
@@ -238,23 +255,24 @@ class LogRecorderService : Service() {
         worker.start()
     }
 
-    private fun streamFromProcess(proc: Process, writer: BufferedWriter) {
+    private fun matchesLogFilter(line: String): Boolean {
+        return LOG_MATCH_KEYWORDS.any { keyword -> line.contains(keyword, ignoreCase = true) }
+    }
+
+    private fun streamFromProcess(proc: Process, writer: BufferedWriter): Pair<Int, Int?> {
         activeProcess = proc
+        var rawLinesRead = 0
         try {
             BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
-                var pendingFlush = 0
-                var lastFlushMs = System.currentTimeMillis()
-                while (!stopRequested.get()) {
-                    val line = reader.readLine() ?: break
-                    writer.write(line)
-                    writer.newLine()
-                    capturedLineCount.incrementAndGet()
-                    pendingFlush++
-                    val now = System.currentTimeMillis()
-                    if (pendingFlush >= 20 || now - lastFlushMs >= 1000L) {
+                for (line in reader.lineSequence()) {
+                    if (stopRequested.get()) break
+                    rawLinesRead++
+                    if (matchesLogFilter(line)) {
+                        val safeLine = LogExporter.sanitizeLogLine(line)
+                        writer.write(safeLine)
+                        writer.newLine()
                         writer.flush()
-                        pendingFlush = 0
-                        lastFlushMs = now
+                        capturedLineCount.incrementAndGet()
                     }
                 }
             }
@@ -264,6 +282,8 @@ class LogRecorderService : Service() {
             destroyProcessQuietly(proc)
             activeProcess = null
         }
+        val exitCode = runCatching { proc.exitValue() }.getOrNull()
+        return rawLinesRead to exitCode
     }
 
     private fun handleStop() {
@@ -324,32 +344,12 @@ class LogRecorderService : Service() {
         }.getOrDefault(false)
     }
 
-    private fun clearLogcatRingBuffer() {
-        runCatching {
-            val proc = ProcessBuilder("su", "-c", "logcat -c")
-                .redirectErrorStream(true)
-                .start()
-            runCatching { proc.inputStream.close() }
-            if (!proc.waitFor(1500, TimeUnit.MILLISECONDS)) {
-                destroyProcessQuietly(proc)
-            }
-        }
-    }
-
     private fun spawnLogcatProcess(useRoot: Boolean): Process? {
         return runCatching {
             val cmd = if (useRoot) {
-                listOf("su", "-c", ROOT_LOGCAT_CMD)
+                listOf("su", "-c", "logcat -v threadtime -b main,crash -T 1")
             } else {
-                listOf(
-                    "logcat", "-v", "threadtime",
-                    "-s",
-                    "CamExifSpoofer:V",
-                    "CamExifDexResolver:V",
-                    "CamExifApp:V",
-                    "AndroidRuntime:E",
-                    "*:S"
-                )
+                listOf("logcat", "-v", "threadtime", "-b", "main,crash", "-T", "1")
             }
             ProcessBuilder(cmd)
                 .redirectErrorStream(true)

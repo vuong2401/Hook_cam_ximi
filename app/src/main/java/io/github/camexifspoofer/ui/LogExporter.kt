@@ -32,6 +32,30 @@ object LogExporter {
     private const val CAMERA_PACKAGE = "com.android.camera"
     private const val PREVIEW_MAX_BYTES = 64 * 1024
 
+    private val DMS_REDACT_REGEX = Regex(
+        """\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[NSEW](?:[\s,;]+\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[NSEW])?"""
+    )
+    private val KV_COORD_REDACT_REGEX = Regex(
+        """(?i)\b(lat(?:itude)?|lon(?:gitude)?|lng|gps_lat|gps_lng)\b(\s*[:=]\s*["']?)[-+]?\d{1,3}\.\d+"""
+    )
+    private val URL_COORD_REDACT_REGEX = Regex(
+        """(?i)([?&](?:lat|lon|lng)=)[-+]?\d{1,3}\.\d+"""
+    )
+    private val JSON_ADDR_REDACT_REGEX = Regex(
+        """(?i)"(location_data_(?:address|complete_address)|last_tag_address|locationAddress)"\s*:\s*"[^"]+${'"'}"""
+    )
+
+    fun sanitizeLogLine(line: String): String {
+        var cleaned = line
+        if (cleaned.contains('°')) {
+            cleaned = DMS_REDACT_REGEX.replace(cleaned, "[DMS_REDACTED]")
+        }
+        cleaned = KV_COORD_REDACT_REGEX.replace(cleaned, "$1$2[COORD_REDACTED]")
+        cleaned = URL_COORD_REDACT_REGEX.replace(cleaned, "$1[COORD_REDACTED]")
+        cleaned = JSON_ADDR_REDACT_REGEX.replace(cleaned, "\"$1\":\"[ADDR_REDACTED]\"")
+        return cleaned
+    }
+
     fun readSystemProperty(key: String): String {
         runCatching {
             val cls = Class.forName("android.os.SystemProperties")
@@ -135,6 +159,7 @@ object LogExporter {
             appendLine("enabled=${config.enabled}, make=${config.make}, model=${config.model}, customWm=${config.customWatermarkText}")
             appendLine("customOptical=${config.customOpticalEnabled}, focal35=${config.focalLength35mm}, focalMode=${config.focalCalcMode.key}, fNumber=${config.fNumber}, exposure=${config.exposureTime}, iso=${config.iso}")
             appendLine("stripGps=${config.stripGps}, stripXiaomiTags=${config.stripXiaomiTags}")
+            appendLine("locationMode=${config.watermarkLocationMode}, locationDetail=${config.watermarkLocationDetail}, hasCustomLoc=${config.customLocationText.isNotBlank()}")
             appendLine("extendedModes: Software=${config.softwareMode}, LensMake=${config.lensMakeMode}, LensModel=${config.lensModelMode}, Artist=${config.artistMode}, Copyright=${config.copyrightMode}, UserComment=${config.userCommentMode}")
             appendLine("================================================")
             appendLine()
