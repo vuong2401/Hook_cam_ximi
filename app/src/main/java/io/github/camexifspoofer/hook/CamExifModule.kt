@@ -47,7 +47,6 @@ class CamExifModule : XposedModule() {
         private const val TARGET_PKG = "com.android.camera"
         private const val CACHE_PREF_NAME = "cam_exif_dex_cache"
         private const val HIDDEN_EXIF_PLACEHOLDER = " "
-        private const val TWO_LINE_LOCATION_SCALE = 0.83f
 
         private val DMS_PAIR_REGEX = Regex(
             """\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[NS][\s,;]+\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[EW]"""
@@ -157,6 +156,7 @@ class CamExifModule : XposedModule() {
                 "exifSw=${targets.wmExifSwitchMethod != null}, exifView=${targets.wmExifViewUpdateMethod != null}, " +
                 "locWrap=${targets.wmLocationWrapMethod != null}, mixLocWrap=${targets.wmMixLocationWrapMethod != null}, " +
                 "textScale=${targets.wmTextScaleField != null}, " +
+                "layoutSer=${targets.wmLayoutSerializeMethod != null}, preview=${targets.wmPreviewRenderMethod != null}, " +
                 "renderEntries=${targets.wmRenderEntryMethods.size}, canvasDraw=${targets.wmCanvasDrawMethods.size}, " +
                 "wmLoc=${targets.wmLocationMethods.size})"
         )
@@ -1302,9 +1302,13 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 11. Preserve 2-line location wrapping, maxLines >= 2, and scale down inside WmLocationView.q / WmMixTextView.q
+        // 11. Preserve 2-line location wrapping, maxLines >= 2, and dynamic location scaling inside WmLocationView.q / WmMixTextView.q
         targets.wmLocationWrapMethod?.let { installLocationWrapHook(it, targets) }
         targets.wmMixLocationWrapMethod?.let { installLocationWrapHook(it, targets) }
+
+        // 12. Promote active non-blank Location into the hidden-EXIF row in MIVI JSON layout & Preview rendering
+        targets.wmLayoutSerializeMethod?.let { installLayoutSerializePromotionHook(it, targets) }
+        targets.wmPreviewRenderMethod?.let { installPreviewRenderHook(it, targets) }
     }
 
     private fun installLocationWrapHook(m: Method, targets: ResolvedTargets) {
@@ -1340,16 +1344,20 @@ class CamExifModule : XposedModule() {
 
             if (effectiveText.contains('\n')) {
                 val twoLine = LocationResolver.wrapLocationToTwoLines(effectiveText)
+                val factor = SpoofConfig.computeLocationTextScale(twoLine, cfg.hideWatermarkExif)
                 if (viewObj != null) {
                     runCatching {
                         ensureLocationMaxLines(viewObj, 2, targets)
-                        applyTrackedTextScale(viewObj, baseLocationScaleMap, TWO_LINE_LOCATION_SCALE, targets)
+                        if (abs(factor - 1.0f) > 1e-4f) {
+                            applyTrackedTextScale(viewObj, baseLocationScaleMap, factor, targets)
+                        } else {
+                            restoreTrackedTextScale(viewObj, baseLocationScaleMap, targets)
+                        }
                     }
                 }
                 return@tryHook twoLine
             }
 
-            viewObj?.let { runCatching { restoreTrackedTextScale(it, baseLocationScaleMap, targets) } }
             val result = if (effectiveText != origText) {
                 val newArgs = chain.args.toTypedArray()
                 if (newArgs.size >= 2) newArgs[1] = effectiveText
@@ -1357,10 +1365,22 @@ class CamExifModule : XposedModule() {
             } else {
                 chain.proceed()
             }
-            if (result is String && result.contains('\n') && viewObj != null) {
+            if (viewObj != null) {
+                val finalText = (result as? String).orEmpty()
                 runCatching {
-                    ensureLocationMaxLines(viewObj, 2, targets)
-                    applyTrackedTextScale(viewObj, baseLocationScaleMap, TWO_LINE_LOCATION_SCALE, targets)
+                    if (finalText.isNotBlank()) {
+                        val factor = SpoofConfig.computeLocationTextScale(finalText, cfg.hideWatermarkExif)
+                        if (finalText.contains('\n')) {
+                            ensureLocationMaxLines(viewObj, 2, targets)
+                        }
+                        if (abs(factor - 1.0f) > 1e-4f) {
+                            applyTrackedTextScale(viewObj, baseLocationScaleMap, factor, targets)
+                        } else {
+                            restoreTrackedTextScale(viewObj, baseLocationScaleMap, targets)
+                        }
+                    } else {
+                        restoreTrackedTextScale(viewObj, baseLocationScaleMap, targets)
+                    }
                 }
             }
             result
@@ -1695,19 +1715,23 @@ class CamExifModule : XposedModule() {
                                         }
                                     }
                                 }
-                                if (item.optString("text").contains('\n')) {
-                                    val locScale = appliedLocScale ?: (
-                                        if (thisObj != null) {
+                                val finalLocText = item.optString("text")
+                                if (finalLocText.isNotBlank()) {
+                                    val factor = SpoofConfig.computeLocationTextScale(finalLocText, cfg.hideWatermarkExif)
+                                    val locScale = when {
+                                        thisObj != null && abs(factor - 1.0f) > 1e-4f -> {
+                                            if (finalLocText.contains('\n')) {
+                                                ensureLocationMaxLines(thisObj, 2, targets)
+                                            }
                                             applyTrackedTextScale(
                                                 thisObj,
                                                 baseLocationScaleMap,
-                                                TWO_LINE_LOCATION_SCALE,
+                                                factor,
                                                 targets
                                             )
-                                        } else {
-                                            null
                                         }
-                                        )
+                                        else -> appliedLocScale
+                                    }
                                     if (locScale != null) {
                                         item.put("scale", locScale.toDouble())
                                     }
@@ -1718,6 +1742,147 @@ class CamExifModule : XposedModule() {
                 }
                 ret
             }
+        }
+    }
+
+    private fun installLayoutSerializePromotionHook(m: Method, targets: ResolvedTargets) {
+        tryHook(m) { chain ->
+            val cfg = readConfig()
+            val layoutObj = chain.thisObject
+            if (!cfg.enabled || !cfg.hideWatermarkExif || cfg.stripGps || layoutObj == null) {
+                return@tryHook chain.proceed()
+            }
+
+            val exifIds = linkedSetOf<String>()
+            val locIds = linkedSetOf<String>()
+            val locScaleById = linkedMapOf<String, Float>()
+            runCatching {
+                for (child in readLayoutChildList(layoutObj)) {
+                    if (child == null || !isWmElementEnabled(child)) continue
+                    val cid = extractAnyNodeId(child, targets)
+                    if (isActiveWatermarkExifNode(child, targets)) {
+                        writeWmTextValue(child, targets, HIDDEN_EXIF_PLACEHOLDER)
+                        if (cid.isNotEmpty()) exifIds.add(cid)
+                    } else if (isActiveLocationNode(child, targets)) {
+                        val appliedScale = syncLocationNodeWrapAndScale(child, targets, cfg)
+                        if (cid.isNotEmpty()) {
+                            locIds.add(cid)
+                            if (appliedScale != null) {
+                                locScaleById[cid] = appliedScale
+                            }
+                        }
+                    }
+                }
+            }
+
+            val jsonArr = chain.args.firstOrNull { it is JSONArray } as? JSONArray
+            val beforeLen = jsonArr?.length() ?: -1
+            val ret = chain.proceed()
+
+            if (jsonArr != null && beforeLen >= 0 && jsonArr.length() > beforeLen &&
+                exifIds.isNotEmpty() && locIds.isNotEmpty()
+            ) {
+                runCatching {
+                    for (idx in beforeLen until jsonArr.length()) {
+                        val layoutJson = jsonArr.optJSONObject(idx) ?: continue
+                        if (!layoutJson.optString("orientation").equals("vertical", ignoreCase = true)) {
+                            continue
+                        }
+                        val childViews = layoutJson.optJSONArray("childViews") ?: continue
+                        promoteLocationInSerializedChildViews(
+                            childViews = childViews,
+                            exifIds = exifIds,
+                            locIds = locIds,
+                            locScaleById = locScaleById
+                        )
+                    }
+                }
+            }
+            ret
+        }
+    }
+
+    private fun installPreviewRenderHook(m: Method, targets: ResolvedTargets) {
+        tryHook(m) { chain ->
+            val cfg = readConfig()
+            val elem = chain.args.getOrNull(4)
+
+            if (elem != null) {
+                if (!cfg.enabled) {
+                    if (targets.wmModelCls?.isInstance(elem) == true || extractViewId(elem, targets) == "model") {
+                        runCatching { restoreModelTextScaleIfTracked(elem, targets) }
+                    }
+                    if (isActiveLocationNode(elem, targets)) {
+                        runCatching { restoreTrackedTextScale(elem, baseLocationScaleMap, targets) }
+                    }
+                } else {
+                    val cleanName = cfg.resolveWatermarkDeviceName()
+                    if (targets.wmModelCls?.isInstance(elem) == true || extractViewId(elem, targets) == "model") {
+                        runCatching {
+                            if (cleanName.isNotEmpty()) {
+                                stripLeadingSpaceAndMargin(elem, cleanName, targets)
+                                applyDeviceNameTextScale(elem, cleanName, targets)
+                            } else {
+                                restoreModelTextScaleIfTracked(elem, targets)
+                            }
+                        }
+                    }
+                    if (cfg.hideWatermarkExif && isActiveWatermarkExifNode(elem, targets)) {
+                        runCatching { writeWmTextValue(elem, targets, HIDDEN_EXIF_PLACEHOLDER) }
+                    }
+                    if (isActiveLocationNode(elem, targets)) {
+                        runCatching {
+                            if (cfg.stripGps) {
+                                restoreTrackedTextScale(elem, baseLocationScaleMap, targets)
+                            } else {
+                                syncLocationNodeWrapAndScale(elem, targets, cfg)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val ret = chain.proceed()
+            if (cfg.enabled && cfg.hideWatermarkExif && !cfg.stripGps &&
+                ret != null && elem != null &&
+                targets.wmLayoutCls?.isInstance(elem) == true &&
+                isVerticalLayout(elem)
+            ) {
+                runCatching {
+                    val children = readLayoutChildList(elem)
+                    val hasEnabledExifChild = children.any { child ->
+                        child != null && isWmElementEnabled(child) && isActiveWatermarkExifNode(child, targets)
+                    }
+                    val activeLocText = children.firstNotNullOfOrNull { child ->
+                        if (child != null && isWmElementEnabled(child) && isActiveLocationNode(child, targets)) {
+                            readWmTextValue(child, targets).takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        }
+                    }
+                    if (hasEnabledExifChild && activeLocText != null) {
+                        val lyuChildren = readPreviewLayoutChildren(ret)
+                        if (lyuChildren != null) {
+                            var exifLyuIdx = -1
+                            var locLyuIdx = -1
+                            for (i in 0 until lyuChildren.size) {
+                                val lyuNode = lyuChildren[i] ?: continue
+                                val text = readPreviewText(lyuNode) ?: continue
+                                if (exifLyuIdx < 0 && text == HIDDEN_EXIF_PLACEHOLDER) {
+                                    exifLyuIdx = i
+                                } else if (locLyuIdx < 0 && text == activeLocText) {
+                                    locLyuIdx = i
+                                }
+                            }
+                            if (exifLyuIdx >= 0 && locLyuIdx >= 0 && exifLyuIdx < locLyuIdx) {
+                                copyPreviewMarginTop(lyuChildren[exifLyuIdx]!!, lyuChildren[locLyuIdx]!!)
+                                lyuChildren.removeAt(exifLyuIdx)
+                            }
+                        }
+                    }
+                }
+            }
+            ret
         }
     }
 
@@ -1936,6 +2101,9 @@ class CamExifModule : XposedModule() {
             } else if (!stripGps && spoofLoc && rewriteLocationInMiviJsonObject(json, cfg)) {
                 changed = true
             }
+            if (hideExif && !stripGps && promoteLocationInMiviJsonObject(json)) {
+                changed = true
+            }
             return if (changed) json.toString() else raw
         }
 
@@ -1946,8 +2114,85 @@ class CamExifModule : XposedModule() {
         }
         if (stripGps && stripGpsFromJsonArray(arr)) {
             arrChanged = true
+        } else if (hideExif && !stripGps && promoteLocationInMiviJsonArray(arr)) {
+            arrChanged = true
         }
         return if (arrChanged) arr.toString() else raw
+    }
+
+    private fun promoteLocationInMiviJsonObject(json: JSONObject): Boolean {
+        var changed = false
+        if (json.optString("orientation").equals("vertical", ignoreCase = true)) {
+            val childViews = json.optJSONArray("childViews")
+            if (childViews != null && promoteLocationInSerializedChildViews(childViews, emptySet(), emptySet(), emptyMap())) {
+                changed = true
+            }
+        }
+        val keys = ArrayList<String>()
+        val iter = json.keys()
+        while (iter.hasNext()) {
+            keys.add(iter.next())
+        }
+        for (key in keys) {
+            when (val value = json.opt(key)) {
+                is JSONObject -> if (promoteLocationInMiviJsonObject(value)) changed = true
+                is JSONArray -> if (promoteLocationInMiviJsonArray(value)) changed = true
+            }
+        }
+        return changed
+    }
+
+    private fun promoteLocationInMiviJsonArray(arr: JSONArray): Boolean {
+        var changed = false
+        for (idx in 0 until arr.length()) {
+            when (val elem = arr.opt(idx)) {
+                is JSONObject -> if (promoteLocationInMiviJsonObject(elem)) changed = true
+                is JSONArray -> if (promoteLocationInMiviJsonArray(elem)) changed = true
+            }
+        }
+        return changed
+    }
+
+    private fun promoteLocationInSerializedChildViews(
+        childViews: JSONArray,
+        exifIds: Set<String>,
+        locIds: Set<String>,
+        locScaleById: Map<String, Float>
+    ): Boolean {
+        var exifIdx = -1
+        var locIdx = -1
+        for (i in 0 until childViews.length()) {
+            val item = childViews.optJSONObject(i) ?: continue
+            val id = item.optString("id")
+            val text = item.optString("text")
+            if (exifIdx < 0 &&
+                (id in exifIds || isSerializedExifItem(item)) &&
+                (text == HIDDEN_EXIF_PLACEHOLDER || isSerializedExifItem(item))
+            ) {
+                exifIdx = i
+                continue
+            }
+            val matchesLocId = id in locIds || id == "location" || id.startsWith("location_")
+            if (locIdx < 0 && matchesLocId && text.isNotBlank()) {
+                locIdx = i
+            }
+        }
+        if (exifIdx < 0 || locIdx < 0 || exifIdx >= locIdx) return false
+
+        val exifItem = childViews.optJSONObject(exifIdx) ?: return false
+        val locItem = childViews.optJSONObject(locIdx) ?: return false
+        val exifMarginTop = exifItem.optString("margin_top")
+        if (exifMarginTop.isNotEmpty()) {
+            locItem.put("margin_top", exifMarginTop)
+        } else if (locItem.has("margin_top")) {
+            locItem.put("margin_top", "0.0dp")
+        }
+        val locId = locItem.optString("id")
+        locScaleById[locId]?.let { scale ->
+            locItem.put("scale", scale.toDouble())
+        }
+        childViews.remove(exifIdx)
+        return true
     }
 
     private fun stripWatermarkExifFromJsonObject(json: JSONObject): Boolean {
@@ -2554,13 +2799,150 @@ class CamExifModule : XposedModule() {
                 curText = replacementText
             }
         }
-        return if (curText.contains('\n')) {
+        val factor = SpoofConfig.computeLocationTextScale(curText, cfg.hideWatermarkExif)
+        if (curText.contains('\n')) {
             ensureLocationMaxLines(node, 2, targets)
-            applyTrackedTextScale(node, baseLocationScaleMap, TWO_LINE_LOCATION_SCALE, targets)
+        }
+        return if (curText.isNotBlank() && abs(factor - 1.0f) > 1e-4f) {
+            applyTrackedTextScale(node, baseLocationScaleMap, factor, targets)
         } else {
             restoreTrackedTextScale(node, baseLocationScaleMap, targets)
             null
         }
+    }
+
+    private fun readLayoutChildList(layoutObj: Any): List<Any?> {
+        var cls: Class<*>? = layoutObj.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            runCatching {
+                val f = cls.getDeclaredField("k")
+                if (List::class.java.isAssignableFrom(f.type)) {
+                    f.isAccessible = true
+                    (f.get(layoutObj) as? List<*>)?.let { return it }
+                }
+            }
+            for (f in cls.declaredFields) {
+                if (Modifier.isStatic(f.modifiers) || !List::class.java.isAssignableFrom(f.type)) continue
+                val list = runCatching {
+                    f.isAccessible = true
+                    f.get(layoutObj) as? List<*>
+                }.getOrNull()
+                if (list != null) return list
+            }
+            cls = cls.superclass
+        }
+        return emptyList()
+    }
+
+    private fun isVerticalLayout(layoutObj: Any): Boolean {
+        var cls: Class<*>? = layoutObj.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            runCatching {
+                val f = cls.getDeclaredField("d")
+                if (f.type == String::class.java) {
+                    f.isAccessible = true
+                    val v = f.get(layoutObj) as? String
+                    if (v != null && (v.equals("vertical", true) || v.equals("horizontal", true) || v.equals("overlap", true))) {
+                        return v.equals("vertical", true)
+                    }
+                }
+            }
+            for (f in cls.declaredFields) {
+                if (Modifier.isStatic(f.modifiers) || f.type != String::class.java) continue
+                val v = runCatching {
+                    f.isAccessible = true
+                    f.get(layoutObj) as? String
+                }.getOrNull()
+                if (v.equals("vertical", true)) return true
+                if (v.equals("horizontal", true) || v.equals("overlap", true)) return false
+            }
+            cls = cls.superclass
+        }
+        return false
+    }
+
+    private fun isWmElementEnabled(node: Any): Boolean {
+        var cls: Class<*>? = node.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            val res = runCatching {
+                val f = cls.getDeclaredField("p")
+                if (f.type == Boolean::class.javaPrimitiveType) {
+                    f.isAccessible = true
+                    f.getBoolean(node)
+                } else null
+            }.getOrNull()
+            if (res != null) return res
+            cls = cls.superclass
+        }
+        return true
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun readPreviewLayoutChildren(lyuLayout: Any): MutableList<Any?>? {
+        var cls: Class<*>? = lyuLayout.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            runCatching {
+                val f = cls.getDeclaredField("n")
+                if (MutableList::class.java.isAssignableFrom(f.type)) {
+                    f.isAccessible = true
+                    (f.get(lyuLayout) as? MutableList<Any?>)?.let { return it }
+                }
+            }
+            for (f in cls.declaredFields) {
+                if (Modifier.isStatic(f.modifiers) || !MutableList::class.java.isAssignableFrom(f.type)) continue
+                val list = runCatching {
+                    f.isAccessible = true
+                    f.get(lyuLayout) as? MutableList<Any?>
+                }.getOrNull()
+                if (list != null) return list
+            }
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    private fun readPreviewText(lyuNode: Any): String? {
+        var cls: Class<*>? = lyuNode.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            val candidate = runCatching {
+                val f = cls.getDeclaredField("n")
+                if (f.type == String::class.java) {
+                    f.isAccessible = true
+                    f.get(lyuNode) as? String
+                } else null
+            }.getOrNull()
+            if (candidate != null) return candidate
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    private fun copyPreviewMarginTop(fromLyu: Any, toLyu: Any) {
+        val fromLp = readPreviewLayoutParams(fromLyu) ?: return
+        val toLp = readPreviewLayoutParams(toLyu) ?: return
+        runCatching {
+            val f = fromLp.javaClass.getDeclaredField("e")
+            if (f.type == Int::class.javaPrimitiveType) {
+                f.isAccessible = true
+                f.setInt(toLp, f.getInt(fromLp))
+            }
+        }
+    }
+
+    private fun readPreviewLayoutParams(lyuNode: Any): Any? {
+        var cls: Class<*>? = lyuNode.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            val lp = runCatching {
+                val f = cls.getDeclaredField("e")
+                if (!f.type.isPrimitive && f.type != String::class.java) {
+                    f.isAccessible = true
+                    f.get(lyuNode)
+                } else null
+            }.getOrNull()
+            if (lp != null) return lp
+            cls = cls.superclass
+        }
+        return null
     }
 
     private fun restoreWatermarkOverridesIfNeeded(root: Any, targets: ResolvedTargets, cfg: SpoofConfig) {

@@ -158,9 +158,19 @@ data class SpoofConfig(
 
             return when {
                 effectiveLen <= 17f -> 1.0f
-                effectiveLen <= 21f -> 0.86f
-                effectiveLen <= 25f -> 0.76f
-                else -> (19.5f / effectiveLen).coerceIn(0.60f, 0.72f)
+                effectiveLen <= 21f -> 0.96f
+                effectiveLen <= 25f -> 0.90f
+                else -> (23.2f / effectiveLen).coerceIn(0.75f, 0.86f)
+            }
+        }
+
+        fun computeLocationTextScale(text: String, hideWatermarkExif: Boolean): Float {
+            val isTwoLines = text.contains('\n')
+            return when {
+                hideWatermarkExif && !isTwoLines -> 1.10f
+                hideWatermarkExif && isTwoLines -> 1.02f
+                !hideWatermarkExif && isTwoLines -> 0.84f
+                else -> 1.00f
             }
         }
 

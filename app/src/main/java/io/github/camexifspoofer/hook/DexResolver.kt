@@ -78,7 +78,10 @@ data class ResolvedTargets(
     val wmLocationViewCls: Class<*>? = null,          // Optional Lvs/j; (WmLocationView)
     val wmLocationWrapMethod: Method? = null,         // Optional Lvs/j;->q(Context, String, LinkedHashMap, Lus/a$a, String)String
     val wmMixLocationWrapMethod: Method? = null,      // Optional Lvs/l;->q(Context, String, LinkedHashMap, Lus/a$a, String)String
-    val wmDecorTextUpdateMethod: Method? = null       // Optional LDs/c;->e(LCs/a;)V
+    val wmDecorTextUpdateMethod: Method? = null,      // Optional LDs/c;->e(LCs/a;)V
+    val wmLayoutCls: Class<*>? = null,                // Optional Lvs/h; (WatermarkLayout)
+    val wmLayoutSerializeMethod: Method? = null,      // Optional Lvs/h;->e(JSONArray, Lss/d, LGg/Y, Path)V
+    val wmPreviewRenderMethod: Method? = null         // Optional Lcom/xiaomi/cam/watermark/b;->f(...) -> Lyu/a
 ) {
     fun hasCoreExifTargets(): Boolean {
         return exifSetAttrMethod != null && (exifWriteBytesMethod != null || exifSyncMethod != null)
@@ -131,7 +134,7 @@ object DexResolver {
     private const val TARGET_680022300_VERSION_CODE = 680022300L
     private const val TARGET_680022300_VERSION_NAME = "6.8.002230.0"
 
-    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v9"
+    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v10"
 
     private const val K_EXIF_CLS = "dex_exif_cls"
     private const val K_EXIF_SYNC = "dex_exif_sync"
@@ -176,6 +179,9 @@ object DexResolver {
     private const val K_WM_LOC_WRAP = "dex_wm_loc_wrap"
     private const val K_WM_MIX_LOC_WRAP = "dex_wm_mix_loc_wrap"
     private const val K_WM_DECOR_TEXT_UPD = "dex_wm_decor_text_upd"
+    private const val K_WM_LAYOUT_CLS = "dex_wm_layout_cls"
+    private const val K_WM_LAYOUT_SER = "dex_wm_layout_ser"
+    private const val K_WM_PREVIEW_RENDER = "dex_wm_preview_render"
     private const val K_EXTRA_WM_FP = "dex_extra_wm_fp_v3"
     private const val K_EXTRA_MIVI_LIST = "dex_extra_mivi_methods"
     private const val K_EXTRA_SUB_SER = "dex_extra_sub_ser"
@@ -421,6 +427,8 @@ object DexResolver {
         val wmExifViewCls = runCatching { cl.loadClass("vs.d") }.getOrNull()
         val wmMixTextViewCls = runCatching { cl.loadClass("vs.l") }.getOrNull()
         val wmLocationViewCls = runCatching { cl.loadClass("vs.j") }.getOrNull()
+        val wmLayoutCls = runCatching { cl.loadClass("vs.h") }.getOrNull()
+        val wmPreviewCls = runCatching { cl.loadClass("com.xiaomi.cam.watermark.b") }.getOrNull()
         val decorTextCls = runCatching { cl.loadClass("Ds.c") }.getOrNull()
         val decorBeanCls = runCatching { cl.loadClass("Cs.a") }.getOrNull()
         val locUtilCls = runCatching { cl.loadClass("O5.d") }.getOrNull()
@@ -598,8 +606,23 @@ object DexResolver {
             wmMixLocationWrapMethod = findWmLocationWrapMethod(wmMixTextViewCls),
             wmDecorTextUpdateMethod = if (decorTextCls != null && decorBeanCls != null) {
                 decorTextCls.findDeclaredWithReturn("e", Void.TYPE, decorBeanCls)
-            } else null
+            } else null,
+            wmLayoutCls = wmLayoutCls,
+            wmLayoutSerializeMethod = findWmSerializeMethod(wmLayoutCls, "e"),
+            wmPreviewRenderMethod = findWmPreviewRenderMethod(wmPreviewCls)
         )
+    }
+
+    private fun findWmPreviewRenderMethod(cls: Class<*>?): Method? {
+        if (cls == null) return null
+        return cls.declaredMethods.firstOrNull { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                !Modifier.isAbstract(m.modifiers) &&
+                m.returnType != Void.TYPE &&
+                m.parameterTypes.size == 13 &&
+                m.parameterTypes[0] == Context::class.java &&
+                m.parameterTypes[1] == Bitmap::class.java
+        }?.apply { isAccessible = true }
     }
 
     private fun findWmSerializeMethod(cls: Class<*>?, preferredName: String): Method? {
@@ -1247,6 +1270,48 @@ object DexResolver {
                     }.firstOrNull()?.getMethodInstance(cl)?.apply { isAccessible = true }
                 }.getOrNull()
 
+                val wmLayoutSerMethod = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("WatermarkLayout")
+                            paramCount = 4
+                            returnType = "void"
+                        }
+                    }.mapNotNull { md ->
+                        runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }.getOrNull()
+                    }.firstOrNull { m ->
+                        !Modifier.isStatic(m.modifiers) &&
+                            m.parameterTypes.any { it == JSONArray::class.java }
+                    }
+                }.getOrNull()
+                val wmLayoutCls = wmLayoutSerMethod?.declaringClass
+
+                val wmPreviewRenderMethod = runCatching {
+                    val hits = bridge.findMethod {
+                        matcher {
+                            usingStrings("WatermarkProcessor", "Unknown wmView type: ")
+                            paramCount = 13
+                        }
+                    }.ifEmpty {
+                        bridge.findMethod {
+                            matcher {
+                                usingStrings("WatermarkProcessor")
+                                paramCount = 13
+                            }
+                        }
+                    }
+                    hits.mapNotNull { md ->
+                        runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }.getOrNull()
+                    }.firstOrNull { m ->
+                        !Modifier.isStatic(m.modifiers) &&
+                            !Modifier.isAbstract(m.modifiers) &&
+                            m.returnType != Void.TYPE &&
+                            m.parameterTypes.size == 13 &&
+                            m.parameterTypes[0] == Context::class.java &&
+                            m.parameterTypes[1] == Bitmap::class.java
+                    }
+                }.getOrNull()
+
                 if (cachePrefs != null &&
                     identity.fingerprint.isNotEmpty() &&
                     exifClassName != null &&
@@ -1299,6 +1364,9 @@ object DexResolver {
                             .putString(K_WM_LOC_WRAP, serializeMethods(listOfNotNull(wmLocationWrapMethod)))
                             .putString(K_WM_MIX_LOC_WRAP, serializeMethods(listOfNotNull(wmMixLocationWrapMethod)))
                             .putString(K_WM_DECOR_TEXT_UPD, serializeMethods(listOfNotNull(wmDecorTextUpdateMethod)))
+                            .putString(K_WM_LAYOUT_CLS, wmLayoutCls?.name ?: "")
+                            .putString(K_WM_LAYOUT_SER, serializeMethods(listOfNotNull(wmLayoutSerMethod)))
+                            .putString(K_WM_PREVIEW_RENDER, serializeMethods(listOfNotNull(wmPreviewRenderMethod)))
                             .apply()
                     }
                 }
@@ -1362,7 +1430,10 @@ object DexResolver {
                     wmLocationViewCls = wmLocationViewCls,
                     wmLocationWrapMethod = wmLocationWrapMethod,
                     wmMixLocationWrapMethod = wmMixLocationWrapMethod,
-                    wmDecorTextUpdateMethod = wmDecorTextUpdateMethod
+                    wmDecorTextUpdateMethod = wmDecorTextUpdateMethod,
+                    wmLayoutCls = wmLayoutCls,
+                    wmLayoutSerializeMethod = wmLayoutSerMethod,
+                    wmPreviewRenderMethod = wmPreviewRenderMethod
                 )
             }
         } catch (t: Throwable) {
@@ -1551,6 +1622,12 @@ object DexResolver {
                 .firstOrNull() ?: findWmLocationWrapMethod(wmMixTextViewCls)
             val wmDecorTextUpdMethod = deserializeMethods(prefs.getString(K_WM_DECOR_TEXT_UPD, "").orEmpty(), cl)
                 .firstOrNull()
+            val wmLayoutCls = prefs.getString(K_WM_LAYOUT_CLS, null)?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+            val wmLayoutSerMethod = deserializeMethods(prefs.getString(K_WM_LAYOUT_SER, "").orEmpty(), cl)
+                .firstOrNull() ?: findWmSerializeMethod(wmLayoutCls, "e")
+            val wmPreviewRenderMethod = deserializeMethods(prefs.getString(K_WM_PREVIEW_RENDER, "").orEmpty(), cl)
+                .firstOrNull()
 
             ResolvedTargets(
                 exifSyncMethod = prefs.getString(K_EXIF_SYNC, "")?.takeIf { it.isNotEmpty() }
@@ -1641,7 +1718,10 @@ object DexResolver {
                 wmLocationViewCls = wmLocationViewCls,
                 wmLocationWrapMethod = wmLocationWrapMethod,
                 wmMixLocationWrapMethod = wmMixLocationWrapMethod,
-                wmDecorTextUpdateMethod = wmDecorTextUpdMethod
+                wmDecorTextUpdateMethod = wmDecorTextUpdMethod,
+                wmLayoutCls = wmLayoutCls,
+                wmLayoutSerializeMethod = wmLayoutSerMethod,
+                wmPreviewRenderMethod = wmPreviewRenderMethod
             )
         } catch (_: Throwable) {
             null
