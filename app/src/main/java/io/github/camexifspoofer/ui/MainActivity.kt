@@ -51,6 +51,8 @@ import androidx.core.widget.NestedScrollView
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -66,6 +68,8 @@ import io.github.camexifspoofer.model.FocalLengthCalculator
 import io.github.camexifspoofer.model.PresetRepository
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.camexifspoofer.model.TagMode
+import io.github.camexifspoofer.model.WatermarkLocationDetail
+import io.github.camexifspoofer.model.WatermarkLocationMode
 import io.github.camexifspoofer.service.LogRecorderService
 import io.github.camexifspoofer.util.BuildIntegrityChecker
 import io.github.camexifspoofer.util.IntegrityReport
@@ -189,8 +193,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cardPrivacyGallery: MaterialCardView
     private lateinit var swStripGps: MaterialSwitch
     private lateinit var tvStripGpsSubtitle: TextView
+    private lateinit var layoutWatermarkLocation: LinearLayout
+    private lateinit var cardWmLocationMode: MaterialCardView
+    private lateinit var tvWmLocationModeLabel: TextView
+    private lateinit var tvWmLocationModeValue: TextView
+    private lateinit var layoutWmLocationDetail: LinearLayout
+    private lateinit var tvWmLocationDetailLabel: TextView
+    private lateinit var cgWmLocationDetail: ChipGroup
+    private lateinit var chipWmLocationFull: Chip
+    private lateinit var chipWmLocationShort: Chip
+    private lateinit var tilCustomLocation: TextInputLayout
+    private lateinit var etCustomLocation: TextInputEditText
     private lateinit var swStripXiaomi: MaterialSwitch
     private lateinit var tvStripXiaomiSubtitle: TextView
+    private var selectedWmLocMode: WatermarkLocationMode = WatermarkLocationMode.AUTO_VI
+    private var selectedWmLocDetail: WatermarkLocationDetail = WatermarkLocationDetail.FULL
 
     // Tab 4: Settings
     private lateinit var cardSettingsAppearance: MaterialCardView
@@ -443,6 +460,8 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putInt(KEY_SELECTED_TAB, currentTab)
         outState.putString("state_focal_mode", selectedFocalCalcMode.key)
+        outState.putString("state_wm_loc_mode", selectedWmLocMode.key)
+        outState.putString("state_wm_loc_detail", selectedWmLocDetail.key)
         extendedRows.forEach { (key, row) ->
             outState.putInt("state_ext_mode_$key", row.spinner.selectedItemPosition)
             outState.putString("state_ext_val_$key", row.editText.text?.toString().orEmpty())
@@ -457,6 +476,7 @@ class MainActivity : AppCompatActivity() {
         updateFocalModeUi()
         updateFocalPreview()
         updateWatermarkPreview()
+        updateWatermarkLocationUi()
         updateHomeSummary()
     }
 
@@ -464,6 +484,17 @@ class MainActivity : AppCompatActivity() {
         isBindingUi = true
         savedInstanceState.getString("state_focal_mode")?.let {
             selectedFocalCalcMode = FocalCalcMode.fromKey(it)
+        }
+        savedInstanceState.getString("state_wm_loc_mode")?.let {
+            selectedWmLocMode = WatermarkLocationMode.fromKey(it)
+        }
+        savedInstanceState.getString("state_wm_loc_detail")?.let {
+            selectedWmLocDetail = WatermarkLocationDetail.fromKey(it)
+            if (selectedWmLocDetail == WatermarkLocationDetail.SHORT) {
+                chipWmLocationShort.isChecked = true
+            } else {
+                chipWmLocationFull.isChecked = true
+            }
         }
         extendedRows.forEach { (key, row) ->
             if (savedInstanceState.containsKey("state_ext_mode_$key")) {
@@ -477,6 +508,7 @@ class MainActivity : AppCompatActivity() {
         updateFocalModeUi()
         updateFocalPreview()
         updateWatermarkPreview()
+        updateWatermarkLocationUi()
         updateHomeSummary()
     }
 
@@ -589,6 +621,17 @@ class MainActivity : AppCompatActivity() {
         cardPrivacyGallery = findViewById(R.id.cardPrivacyGallery)
         swStripGps = findViewById(R.id.swStripGps)
         tvStripGpsSubtitle = findViewById(R.id.tvStripGpsSubtitle)
+        layoutWatermarkLocation = findViewById(R.id.layoutWatermarkLocation)
+        cardWmLocationMode = findViewById(R.id.cardWmLocationMode)
+        tvWmLocationModeLabel = findViewById(R.id.tvWmLocationModeLabel)
+        tvWmLocationModeValue = findViewById(R.id.tvWmLocationModeValue)
+        layoutWmLocationDetail = findViewById(R.id.layoutWmLocationDetail)
+        tvWmLocationDetailLabel = findViewById(R.id.tvWmLocationDetailLabel)
+        cgWmLocationDetail = findViewById(R.id.cgWmLocationDetail)
+        chipWmLocationFull = findViewById(R.id.chipWmLocationFull)
+        chipWmLocationShort = findViewById(R.id.chipWmLocationShort)
+        tilCustomLocation = findViewById(R.id.tilCustomLocation)
+        etCustomLocation = findViewById(R.id.etCustomLocation)
         swStripXiaomi = findViewById(R.id.swStripXiaomi)
         tvStripXiaomiSubtitle = findViewById(R.id.tvStripXiaomiSubtitle)
 
@@ -895,6 +938,8 @@ class MainActivity : AppCompatActivity() {
             cardWmPreview.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
             cardFocalCalcMode.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
             cardFocalCalcMode.strokeColor = specularOutline
+            cardWmLocationMode.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
+            cardWmLocationMode.strokeColor = specularOutline
             // Translucent dark well keeps SHA-256 crisp on bright/dark custom backgrounds
             cardAboutSha256.setCardBackgroundColor(if (p.isDark) 0x38000000 else 0x14000000)
             cardAboutSha256.strokeColor = if (p.isDark) 0x33FFFFFF else 0x1F000000
@@ -912,6 +957,8 @@ class MainActivity : AppCompatActivity() {
             cardWmPreview.setCardBackgroundColor(p.surfaceContainerHigh)
             cardFocalCalcMode.setCardBackgroundColor(p.surfaceContainerHigh)
             cardFocalCalcMode.strokeColor = p.outlineVariant
+            cardWmLocationMode.setCardBackgroundColor(p.surfaceContainerHigh)
+            cardWmLocationMode.strokeColor = p.outlineVariant
             cardAboutSha256.setCardBackgroundColor(p.surfaceContainerHigh)
             cardAboutSha256.strokeColor = p.outlineVariant
             btnAboutLicense.backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
@@ -962,6 +1009,11 @@ class MainActivity : AppCompatActivity() {
         tvFocalCalcModeLabel.setTextColor(p.onSurfaceVariant)
         tvFocalCalcModeValue.setTextColor(p.primary)
         tvFocalPreview.setTextColor(p.onSurfaceVariant)
+        tvWmLocationModeLabel.setTextColor(p.onSurfaceVariant)
+        tvWmLocationModeValue.setTextColor(p.primary)
+        tvWmLocationDetailLabel.setTextColor(p.onSurfaceVariant)
+        styleFilterChip(chipWmLocationFull, p)
+        styleFilterChip(chipWmLocationShort, p)
 
         // Primary & secondary text labels
         val primaryTexts = listOf(
@@ -1047,7 +1099,8 @@ class MainActivity : AppCompatActivity() {
             tilFocal35 to etFocal35,
             tilFNumber to etFNumber,
             tilExposure to etExposure,
-            tilIso to etIso
+            tilIso to etIso,
+            tilCustomLocation to etCustomLocation
         )
         inputs.forEach { (til, et) -> styleTextInput(til, et, p) }
 
@@ -1101,6 +1154,18 @@ class MainActivity : AppCompatActivity() {
         sw.thumbTintList = ColorStateList(states, intArrayOf(p.onPrimary, p.outline))
         sw.trackTintList = ColorStateList(states, intArrayOf(p.primary, p.surfaceContainerHighest))
         sw.trackDecorationTintList = ColorStateList(states, intArrayOf(Color.TRANSPARENT, p.outline))
+    }
+
+    private fun styleFilterChip(chip: Chip, p: ThemePalette) {
+        val states = arrayOf(
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf(-android.R.attr.state_checked)
+        )
+        chip.chipBackgroundColor = ColorStateList(states, intArrayOf(p.secondaryContainer, p.surfaceContainerHigh))
+        chip.chipStrokeColor = ColorStateList(states, intArrayOf(Color.TRANSPARENT, p.outlineVariant))
+        chip.chipStrokeWidth = dp(1).toFloat()
+        chip.setTextColor(ColorStateList(states, intArrayOf(p.onSecondaryContainer, p.onSurfaceVariant)))
+        chip.checkedIconTint = ColorStateList.valueOf(p.onSecondaryContainer)
     }
 
     private fun styleTextInput(til: TextInputLayout, et: TextInputEditText, p: ThemePalette) {
@@ -1353,7 +1418,22 @@ class MainActivity : AppCompatActivity() {
 
         // Tab 3: Privacy
         swStripGps.setOnCheckedChangeListener { _, _ ->
+            updateWatermarkLocationUi()
             if (!isBindingUi) updateHomeSummary()
+        }
+
+        cardWmLocationMode.setOnClickListener {
+            showWatermarkLocationModePicker()
+        }
+
+        cgWmLocationDetail.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingUi) return@setOnCheckedStateChangeListener
+            selectedWmLocDetail = if (checkedIds.contains(R.id.chipWmLocationShort)) {
+                WatermarkLocationDetail.SHORT
+            } else {
+                WatermarkLocationDetail.FULL
+            }
+            updateHomeSummary()
         }
 
         // Save FAB
@@ -2356,6 +2436,14 @@ class MainActivity : AppCompatActivity() {
 
         swStripXiaomi.isChecked = cfg.stripXiaomiTags
         swStripGps.isChecked = cfg.stripGps
+        selectedWmLocMode = cfg.resolvedWatermarkLocationMode()
+        selectedWmLocDetail = cfg.resolvedWatermarkLocationDetail()
+        if (selectedWmLocDetail == WatermarkLocationDetail.SHORT) {
+            chipWmLocationShort.isChecked = true
+        } else {
+            chipWmLocationFull.isChecked = true
+        }
+        etCustomLocation.setText(cfg.customLocationText)
 
         setExtRow("Software", cfg.softwareMode, cfg.softwareValue)
         setExtRow("LensMake", cfg.lensMakeMode, cfg.lensMakeValue)
@@ -2369,6 +2457,7 @@ class MainActivity : AppCompatActivity() {
         updateFocalModeUi()
         updateFocalPreview()
         updateWatermarkPreview()
+        updateWatermarkLocationUi()
         updateHomeSummary()
     }
 
@@ -2401,6 +2490,13 @@ class MainActivity : AppCompatActivity() {
             customWatermarkText = etCustomWm.text?.toString().orEmpty().trim(),
             stripXiaomiTags = swStripXiaomi.isChecked,
             stripGps = swStripGps.isChecked,
+            watermarkLocationMode = selectedWmLocMode.key,
+            watermarkLocationDetail = if (chipWmLocationShort.isChecked) {
+                WatermarkLocationDetail.SHORT.key
+            } else {
+                WatermarkLocationDetail.FULL.key
+            },
+            customLocationText = etCustomLocation.text?.toString().orEmpty().trim(),
             customOpticalEnabled = swCustomOptical.isChecked,
             focalLength35mm = etFocal35.text?.toString().orEmpty().trim(),
             focalCalcMode = selectedFocalCalcMode,
@@ -2543,7 +2639,47 @@ class MainActivity : AppCompatActivity() {
             tvHomeGpsBadge.text = getString(R.string.home_gps_badge_keep)
             tvHomeGpsBadge.setTextColor(palette.onSecondaryContainer)
             tvHomeGpsBadge.background = pillDrawable(palette.secondaryContainer, dp(999))
-            tvHomeGpsDetail.text = getString(R.string.home_gps_detail_keep)
+            tvHomeGpsDetail.text = getString(
+                R.string.home_gps_detail_keep_mode,
+                wmLocationModeLabel(cfg.resolvedWatermarkLocationMode())
+            )
+        }
+    }
+
+    private fun wmLocationModeLabel(mode: WatermarkLocationMode): String = when (mode) {
+        WatermarkLocationMode.DEFAULT_ROM -> getString(R.string.privacy_wm_loc_default_rom)
+        WatermarkLocationMode.AUTO_VI -> getString(R.string.privacy_wm_loc_auto_vi)
+        WatermarkLocationMode.AUTO_EN -> getString(R.string.privacy_wm_loc_auto_en)
+        WatermarkLocationMode.DMS_COORDS -> getString(R.string.privacy_wm_loc_dms_coords)
+        WatermarkLocationMode.CUSTOM -> getString(R.string.privacy_wm_loc_custom)
+    }
+
+    private fun showWatermarkLocationModePicker() {
+        val modes = WatermarkLocationMode.entries
+        val labels = modes.map { wmLocationModeLabel(it) }.toTypedArray()
+        val currentIdx = modes.indexOf(selectedWmLocMode).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.privacy_wm_loc_mode_title)
+            .setSingleChoiceItems(labels, currentIdx) { dlg, which ->
+                selectedWmLocMode = modes[which]
+                updateWatermarkLocationUi()
+                updateHomeSummary()
+                dlg.dismiss()
+            }
+            .setNegativeButton(R.string.action_close, null)
+            .show()
+    }
+
+    private fun updateWatermarkLocationUi() {
+        layoutWatermarkLocation.visibility = if (swStripGps.isChecked) View.GONE else View.VISIBLE
+        tvWmLocationModeValue.text = "${wmLocationModeLabel(selectedWmLocMode)} ▾"
+        val isAuto = selectedWmLocMode == WatermarkLocationMode.AUTO_VI ||
+            selectedWmLocMode == WatermarkLocationMode.AUTO_EN
+        layoutWmLocationDetail.visibility = if (isAuto) View.VISIBLE else View.GONE
+        tilCustomLocation.visibility = if (selectedWmLocMode == WatermarkLocationMode.CUSTOM) {
+            View.VISIBLE
+        } else {
+            View.GONE
         }
     }
 

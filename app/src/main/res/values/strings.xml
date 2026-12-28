@@ -40,6 +40,7 @@
     <string name="home_gps_badge_keep">Đã bật vị trí</string>
     <string name="home_gps_detail_strip">Loại bỏ tọa độ địa lý trong EXIF và khung Watermark</string>
     <string name="home_gps_detail_keep">Giữ nguyên tọa độ vị trí gốc khi chụp ảnh</string>
+    <string name="home_gps_detail_keep_mode">Giữ GPS gốc • Địa điểm Watermark: %1$s</string>
 
     <string name="home_system_status_title">Trạng thái hệ thống (Root &amp; LSPosed)</string>
     <string name="home_lsposed_label">LSPosed API 102</string>
@@ -129,6 +130,18 @@
     <string name="privacy_gallery_title">Quyền riêng tư &amp; Tương thích Thư viện</string>
     <string name="privacy_strip_gps_title">Xóa tọa độ GPS (EXIF + Watermark)</string>
     <string name="privacy_strip_gps_subtitle">Loại bỏ vị trí địa lý trong metadata ảnh và ngăn in tọa độ lên watermark.</string>
+
+    <!-- Watermark Location Replacement -->
+    <string name="privacy_wm_loc_mode_title">Nguồn địa điểm Watermark</string>
+    <string name="privacy_wm_loc_default_rom">Mặc định ROM (tiếng Trung trên ROM CN)</string>
+    <string name="privacy_wm_loc_auto_vi">Tự động - Tiếng Việt (GMS + Fallback)</string>
+    <string name="privacy_wm_loc_auto_en">Tự động - Tiếng Anh (GMS + Fallback)</string>
+    <string name="privacy_wm_loc_dms_coords">Tọa độ (20°57\'54\"N 105°45\'24\"E)</string>
+    <string name="privacy_wm_loc_custom">Tự nhập địa điểm riêng</string>
+    <string name="privacy_wm_loc_detail_label">Chi tiết địa điểm</string>
+    <string name="privacy_wm_loc_detail_full">Đầy đủ (Quận, Thành phố)</string>
+    <string name="privacy_wm_loc_detail_short">Ngắn gọn (Thành phố)</string>
+    <string name="privacy_wm_loc_custom_hint">VD: Hanoi, Vietnam hoặc Hà Nội</string>
     <string name="privacy_strip_xiaomi_title">Xóa siêu dữ liệu Xiaomi (stripXiaomiTags)</string>
     <string name="privacy_strip_xiaomi_subtitle">Nên giữ TẮT để bảo toàn UltraHDR GainMap, thẻ bộ lọc/watermark Leica và khả năng sửa ảnh trong HyperOS Gallery (micamedit).</string>
 

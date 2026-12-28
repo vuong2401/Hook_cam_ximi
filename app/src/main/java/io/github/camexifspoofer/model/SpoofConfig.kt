@@ -15,6 +15,29 @@ enum class TagMode(val value: Int) {
     }
 }
 
+enum class WatermarkLocationMode(val key: String) {
+    DEFAULT_ROM("DEFAULT_ROM"), // Giữ mặc định ROM (không can thiệp)
+    AUTO_VI("AUTO_VI"),         // Tự động Tiếng Việt (GMS -> Nominatim -> DMS)
+    AUTO_EN("AUTO_EN"),         // Tự động Tiếng Anh (GMS -> Nominatim -> DMS)
+    DMS_COORDS("DMS_COORDS"),   // Chỉ in tọa độ quốc tế (20°57'54"N  105°45'24"E)
+    CUSTOM("CUSTOM");           // Tự nhập tên địa điểm tùy ý
+
+    companion object {
+        fun fromKey(key: String?): WatermarkLocationMode =
+            entries.firstOrNull { it.key == key } ?: AUTO_VI
+    }
+}
+
+enum class WatermarkLocationDetail(val key: String) {
+    SHORT("SHORT"), // Gọn: "Thanh Xuân, Hà Nội"
+    FULL("FULL");   // Chi tiết như ROM Quốc tế: "1/21 P. Lê Văn Thiêm, Thanh Xuân, Hà Nội, Việt Nam"
+
+    companion object {
+        fun fromKey(key: String?): WatermarkLocationDetail =
+            entries.firstOrNull { it.key == key } ?: FULL
+    }
+}
+
 data class SpoofConfig(
     val enabled: Boolean = true,
     val make: String = "Apple Inc.",
@@ -22,6 +45,9 @@ data class SpoofConfig(
     val customWatermarkText: String = "",
     val stripXiaomiTags: Boolean = false,
     val stripGps: Boolean = false,
+    val watermarkLocationMode: String = WatermarkLocationMode.AUTO_VI.key,
+    val watermarkLocationDetail: String = WatermarkLocationDetail.FULL.key,
+    val customLocationText: String = "",
     val customOpticalEnabled: Boolean = false,
     val focalLength35mm: String = "",
     val focalCalcMode: FocalCalcMode = FocalCalcMode.AUTO_PHONE,
@@ -71,6 +97,12 @@ data class SpoofConfig(
         return rawModel
     }
 
+    fun resolvedWatermarkLocationMode(): WatermarkLocationMode =
+        WatermarkLocationMode.fromKey(watermarkLocationMode)
+
+    fun resolvedWatermarkLocationDetail(): WatermarkLocationDetail =
+        WatermarkLocationDetail.fromKey(watermarkLocationDetail)
+
     fun saveTo(prefs: SharedPreferences) {
         prefs.edit()
             .putBoolean(KEY_ENABLED, enabled)
@@ -79,6 +111,9 @@ data class SpoofConfig(
             .putString(KEY_CUSTOM_WM_TEXT, customWatermarkText)
             .putBoolean(KEY_STRIP_XIAOMI, stripXiaomiTags)
             .putBoolean(KEY_STRIP_GPS, stripGps)
+            .putString(KEY_WM_LOC_MODE, watermarkLocationMode)
+            .putString(KEY_WM_LOC_DETAIL, watermarkLocationDetail)
+            .putString(KEY_CUSTOM_LOC_TEXT, customLocationText)
             .putBoolean(KEY_CUSTOM_OPTICAL, customOpticalEnabled)
             .putString(KEY_FOCAL_35MM, focalLength35mm)
             .putString(KEY_FOCAL_CALC_MODE, focalCalcMode.key)
@@ -112,6 +147,9 @@ data class SpoofConfig(
         const val KEY_CUSTOM_WM_TEXT = "custom_wm_text"
         const val KEY_STRIP_XIAOMI = "strip_xiaomi_tags"
         const val KEY_STRIP_GPS = "strip_gps"
+        const val KEY_WM_LOC_MODE = "watermark_location_mode"
+        const val KEY_WM_LOC_DETAIL = "watermark_location_detail"
+        const val KEY_CUSTOM_LOC_TEXT = "custom_location_text"
         const val KEY_CUSTOM_OPTICAL = "custom_optical_enabled"
         const val KEY_FOCAL_35MM = "focal_35mm"
         const val KEY_FOCAL_CALC_MODE = "focal_calc_mode"
@@ -140,6 +178,13 @@ data class SpoofConfig(
                 customWatermarkText = prefs.getString(KEY_CUSTOM_WM_TEXT, "").orEmpty(),
                 stripXiaomiTags = prefs.getBoolean(KEY_STRIP_XIAOMI, false),
                 stripGps = prefs.getBoolean(KEY_STRIP_GPS, false),
+                watermarkLocationMode = WatermarkLocationMode.fromKey(
+                    prefs.getString(KEY_WM_LOC_MODE, WatermarkLocationMode.AUTO_VI.key)
+                ).key,
+                watermarkLocationDetail = WatermarkLocationDetail.fromKey(
+                    prefs.getString(KEY_WM_LOC_DETAIL, WatermarkLocationDetail.FULL.key)
+                ).key,
+                customLocationText = prefs.getString(KEY_CUSTOM_LOC_TEXT, "").orEmpty(),
                 customOpticalEnabled = prefs.getBoolean(KEY_CUSTOM_OPTICAL, false),
                 focalLength35mm = prefs.getString(KEY_FOCAL_35MM, "").orEmpty(),
                 focalCalcMode = FocalCalcMode.fromKey(prefs.getString(KEY_FOCAL_CALC_MODE, null)),

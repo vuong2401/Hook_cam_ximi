@@ -3,6 +3,8 @@
 
 package io.github.camexifspoofer.hook
 
+import android.app.Application
+import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
@@ -12,6 +14,7 @@ import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.model.FocalLengthCalculator
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.camexifspoofer.model.TagMode
+import io.github.camexifspoofer.model.WatermarkLocationMode
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -26,6 +29,7 @@ import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -73,6 +77,8 @@ class CamExifModule : XposedModule() {
 
     private val installed = AtomicBoolean(false)
     private val hookedMethodKeys = ConcurrentHashMap.newKeySet<String>()
+    private val appContextRef = AtomicReference<Context?>(null)
+    private val lastKnownLocation = AtomicReference<Location?>(null)
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         if (param.packageName != TARGET_PKG) {
@@ -104,6 +110,8 @@ class CamExifModule : XposedModule() {
             .onFailure { Log.w(TAG, "installCloudWaterHooks failed", it) }
         runCatching { installWatermarkHooks(targets) }
             .onFailure { Log.w(TAG, "installWatermarkHooks failed", it) }
+        runCatching { installWatermarkLocationHooks(targets) }
+            .onFailure { Log.w(TAG, "installWatermarkLocationHooks failed", it) }
 
         Thread({
             runCatching {
@@ -133,6 +141,8 @@ class CamExifModule : XposedModule() {
                 "nativeLoad=${targets.wmNativeImgLoadMethod != null}, classicWm=${targets.wmClassicTextMethod != null}, " +
                 "cloudLoc=${targets.wmSaveLocUserConfigMethod != null}, cloudZip=${targets.wmCloudZipMethod != null}, " +
                 "cloudSeg=${targets.cloudWaterSetBytesMethod != null}, " +
+                "locNorm=${targets.wmLocUtilGetNormalAddrMethod != null}, locGeo=${targets.wmGeocoderUpdateMethod != null}, " +
+                "locSet=${targets.wmSetLocationMethod != null}, locLegacy=${targets.wmLegacyGeocoderGetMethod != null}, " +
                 "renderEntries=${targets.wmRenderEntryMethods.size}, canvasDraw=${targets.wmCanvasDrawMethods.size}, " +
                 "wmLoc=${targets.wmLocationMethods.size})"
         )
@@ -196,12 +206,151 @@ class CamExifModule : XposedModule() {
         }
     }
 
+    private data class LocationReplacement(
+        val displayText: String,
+        val shortAddress: String,
+        val fullAddress: String,
+        val dmsCoords: String,
+        val customMode: Boolean,
+        val dmsMode: Boolean
+    )
+
+    private fun recordContext(ctx: Any?) {
+        when (ctx) {
+            is Application -> appContextRef.compareAndSet(null, ctx)
+            is Context -> {
+                val appCtx = runCatching { ctx.applicationContext }.getOrNull() ?: ctx
+                appContextRef.compareAndSet(null, appCtx)
+            }
+        }
+    }
+
+    private fun resolveAppContext(candidate: Any? = null): Context? {
+        recordContext(candidate)
+        appContextRef.get()?.let { return it }
+        val app = runCatching {
+            val atCls = Class.forName("android.app.ActivityThread")
+            atCls.getDeclaredMethod("currentApplication").invoke(null) as? Context
+        }.getOrNull()
+        if (app != null) {
+            recordContext(app)
+        }
+        return appContextRef.get()
+    }
+
+    private fun recordLocation(loc: Location?) {
+        if (loc == null) return
+        val lat = loc.latitude
+        val lng = loc.longitude
+        if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) return
+        lastKnownLocation.set(Location(loc))
+    }
+
+    private fun shouldSpoofWatermarkLocation(cfg: SpoofConfig): Boolean {
+        return cfg.enabled &&
+            !cfg.stripGps &&
+            cfg.resolvedWatermarkLocationMode() != WatermarkLocationMode.DEFAULT_ROM
+    }
+
+    private fun resolveLocationReplacement(
+        cfg: SpoofConfig,
+        ctxCandidate: Any? = null,
+        locCandidate: Location? = null,
+        fallbackLatlng: String? = null,
+        fallbackAddr: String? = null
+    ): LocationReplacement? {
+        val mode = cfg.resolvedWatermarkLocationMode()
+        if (mode == WatermarkLocationMode.DEFAULT_ROM) return null
+
+        recordContext(ctxCandidate)
+        recordLocation(locCandidate)
+        LocationResolver.parseDmsToLocation(fallbackLatlng)?.let(::recordLocation)
+
+        if (mode == WatermarkLocationMode.CUSTOM) {
+            val custom = cfg.customLocationText.trim()
+            val loc = locCandidate ?: lastKnownLocation.get()
+            val dms = (loc?.let { LocationResolver.formatDms(it) }
+                ?: fallbackLatlng?.trim()?.takeIf { !LocationResolver.containsCjk(it) }).orEmpty()
+            if (custom.isNotEmpty()) {
+                return LocationReplacement(
+                    displayText = custom,
+                    shortAddress = custom,
+                    fullAddress = custom,
+                    dmsCoords = dms,
+                    customMode = true,
+                    dmsMode = false
+                )
+            }
+            if (dms.isNotEmpty() && (loc != null || LocationResolver.containsCjk(fallbackAddr))) {
+                return LocationReplacement(
+                    displayText = dms,
+                    shortAddress = dms,
+                    fullAddress = dms,
+                    dmsCoords = dms,
+                    customMode = false,
+                    dmsMode = true
+                )
+            }
+            return null
+        }
+
+        val loc = locCandidate ?: lastKnownLocation.get()
+        if (mode == WatermarkLocationMode.DMS_COORDS) {
+            val dms = (loc?.let { LocationResolver.formatDms(it) }
+                ?: fallbackLatlng?.trim()?.takeIf { !LocationResolver.containsCjk(it) }).orEmpty()
+            if (dms.isEmpty()) return null
+            return LocationReplacement(
+                displayText = dms,
+                shortAddress = dms,
+                fullAddress = dms,
+                dmsCoords = dms,
+                customMode = false,
+                dmsMode = true
+            )
+        }
+
+        if (loc == null) return null
+        val ctx = resolveAppContext(ctxCandidate)
+        val resolved = LocationResolver.resolve(ctx, loc, mode)
+        val detail = cfg.resolvedWatermarkLocationDetail()
+        val chosen = resolved.pickAddress(detail).ifBlank { resolved.dmsCoords }
+        if (chosen.isEmpty()) return null
+        return LocationReplacement(
+            displayText = chosen,
+            shortAddress = resolved.shortAddress.ifBlank { chosen },
+            fullAddress = resolved.fullAddress.ifBlank { chosen },
+            dmsCoords = resolved.dmsCoords,
+            customMode = false,
+            dmsMode = false
+        )
+    }
+
     private fun installCloudWaterHooks(targets: ResolvedTargets) {
-        // 1. Block writing cached coordinates/addresses into WmUserConfig (LO5/d;->i) when stripGps=true
+        // 1. Block writing coordinates/addresses into WmUserConfig (LO5/d;->i) when stripGps=true,
+        //    and capture Location/Context when !stripGps.
         targets.wmSaveLocUserConfigMethod?.let { m ->
             tryHook(m) { chain ->
+                recordContext(chain.args.firstOrNull { it is Context || it is Application })
                 val cfg = readConfig()
-                if (!cfg.enabled || !cfg.stripGps) return@tryHook chain.proceed()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+
+                if (!cfg.stripGps) {
+                    val locArg = chain.args.firstOrNull { it is Location } as? Location
+                    recordLocation(locArg)
+                    if (shouldSpoofWatermarkLocation(cfg) && locArg == null) {
+                        val isSupport = chain.args.getOrNull(1) as? Boolean ?: false
+                        val cachedLoc = lastKnownLocation.get()
+                        if (isSupport && cachedLoc != null) {
+                            val locIdx = m.parameterTypes.indexOfFirst { it == Location::class.java }
+                            if (locIdx >= 0) {
+                                val newArgs = chain.args.toTypedArray()
+                                newArgs[locIdx] = Location(cachedLoc)
+                                return@tryHook chain.proceed(newArgs)
+                            }
+                        }
+                    }
+                    return@tryHook chain.proceed()
+                }
 
                 val paramTypes = m.parameterTypes
                 val newArgs = chain.args.toTypedArray()
@@ -217,8 +366,8 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 2. Sanitize userConfig.json inside the CLOUD_WATER zip payload generated by watermark.a->J()[B
-        // Must be hooked before wmRenderEntryMethods so tryHook registers this ZIP-sanitizing interceptor.
+        // 2. Sanitize/rewrite userConfig.json inside the CLOUD_WATER zip payload generated by watermark.a->J()[B
+        // Must be hooked before wmRenderEntryMethods so tryHook registers this ZIP interceptor.
         targets.wmCloudZipMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
@@ -228,24 +377,26 @@ class CamExifModule : XposedModule() {
                     }
                 }
                 val ret = chain.proceed()
-                if (cfg.enabled && cfg.stripGps && ret is ByteArray) {
-                    return@tryHook sanitizeCloudWaterZipBytes(ret)
+                if (cfg.enabled && ret is ByteArray && (cfg.stripGps || shouldSpoofWatermarkLocation(cfg))) {
+                    return@tryHook processCloudWaterZipBytes(ret, cfg)
                 }
                 ret
             }
         }
 
-        // 3. Defense-in-depth: sanitize APP5 CLOUD_WATER segment bytes on Lyf/d;->h([B)V before JPEG write
+        // 3. Defense-in-depth: sanitize/rewrite APP5 CLOUD_WATER segment bytes on Lyf/d;->h([B)V before JPEG write
         targets.cloudWaterSetBytesMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
-                if (!cfg.enabled || !cfg.stripGps) return@tryHook chain.proceed()
+                if (!cfg.enabled || (!cfg.stripGps && !shouldSpoofWatermarkLocation(cfg))) {
+                    return@tryHook chain.proceed()
+                }
 
                 val raw = chain.args.getOrNull(0) as? ByteArray ?: return@tryHook chain.proceed()
-                val sanitized = sanitizeCloudWaterZipBytes(raw)
-                if (sanitized !== raw) {
+                val processed = processCloudWaterZipBytes(raw, cfg)
+                if (processed !== raw) {
                     val newArgs = chain.args.toTypedArray()
-                    newArgs[0] = sanitized
+                    newArgs[0] = processed
                     return@tryHook chain.proceed(newArgs)
                 }
                 chain.proceed()
@@ -261,11 +412,15 @@ class CamExifModule : XposedModule() {
             bytes[3] == 0x04.toByte()
     }
 
-    private fun sanitizeCloudWaterZipBytes(rawZip: ByteArray): ByteArray {
+    private fun processCloudWaterZipBytes(rawZip: ByteArray, cfg: SpoofConfig): ByteArray {
         if (!isZipBytes(rawZip)) return rawZip
+        val stripGps = cfg.stripGps
+        val spoofLoc = !stripGps && shouldSpoofWatermarkLocation(cfg)
+        if (!stripGps && !spoofLoc) return rawZip
+
         return runCatching {
             var modified = false
-            val baos = ByteArrayOutputStream(rawZip.size + 128)
+            val baos = ByteArrayOutputStream(rawZip.size + 256)
             ZipInputStream(ByteArrayInputStream(rawZip)).use { zis ->
                 ZipOutputStream(baos).use { zos ->
                     val scratch = ByteArray(4096)
@@ -284,7 +439,11 @@ class CamExifModule : XposedModule() {
                             if (isUserConfig) {
                                 val rawStr = String(entryBytes, Charsets.UTF_8)
                                 val updatedStr = runCatching {
-                                    sanitizeCloudWaterUserConfigJson(rawStr)
+                                    if (stripGps) {
+                                        sanitizeCloudWaterUserConfigJson(rawStr)
+                                    } else {
+                                        rewriteCloudWaterLocationJson(rawStr, cfg)
+                                    }
                                 }.getOrNull()
                                 if (updatedStr != null) {
                                     zos.write(updatedStr.toByteArray(Charsets.UTF_8))
@@ -304,13 +463,17 @@ class CamExifModule : XposedModule() {
                 }
             }
             if (modified) {
-                Log.d(TAG, "Sanitized CLOUD_WATER userConfig.json GPS fields (stripGps=true)")
+                if (stripGps) {
+                    Log.d(TAG, "Sanitized CLOUD_WATER userConfig.json GPS fields (stripGps=true)")
+                } else {
+                    Log.d(TAG, "Rewrote CLOUD_WATER userConfig.json location (mode=${cfg.watermarkLocationMode})")
+                }
                 baos.toByteArray()
             } else {
                 rawZip
             }
         }.getOrElse { t ->
-            Log.w(TAG, "Failed to sanitize CLOUD_WATER zip payload", t)
+            Log.w(TAG, "Failed to process CLOUD_WATER zip payload", t)
             rawZip
         }
     }
@@ -374,6 +537,143 @@ class CamExifModule : XposedModule() {
                     json.put(key, stripDmsCoords(v))
                     changed = true
                 }
+            }
+        }
+
+        return if (changed) json.toString() else null
+    }
+
+    private fun rewriteCloudWaterLocationJson(rawJson: String, cfg: SpoofConfig): String? {
+        val trimmed = rawJson.trim()
+        if (!trimmed.startsWith("{")) return null
+        val json = JSONObject(trimmed)
+        var changed = false
+
+        val keys = ArrayList<String>()
+        val iter = json.keys()
+        while (iter.hasNext()) {
+            keys.add(iter.next())
+        }
+
+        val locOpt = json.optString("location_option", "")
+        val latlngStr = json.optString("location_data_latlng", "")
+        val addrStr = json.optString("location_data_address", "")
+        val completeStr = json.optString("location_data_complete_address", "")
+        val lastTagStr = json.optString("last_tag_address", "")
+
+        LocationResolver.parseDmsToLocation(latlngStr)?.let(::recordLocation)
+
+        val mixLocActive = keys.any {
+            it.startsWith("mix_text_type_option_") &&
+                json.optString(it, "").startsWith("location", ignoreCase = true)
+        }
+        val locationDisplayOff = locOpt == "location_off" ||
+            (locOpt.isEmpty() && latlngStr.isEmpty() && addrStr.isEmpty() && completeStr.isEmpty())
+
+        if (locationDisplayOff && !mixLocActive) {
+            for (k in listOf("location_data_address", "location_data_complete_address", "last_tag_address")) {
+                if (json.has(k) && LocationResolver.containsCjk(json.optString(k, ""))) {
+                    json.put(k, "")
+                    changed = true
+                }
+            }
+            return if (changed) json.toString() else null
+        }
+
+        val replacement = resolveLocationReplacement(
+            cfg = cfg,
+            ctxCandidate = null,
+            locCandidate = null,
+            fallbackLatlng = latlngStr,
+            fallbackAddr = addrStr.ifEmpty { completeStr }.ifEmpty { lastTagStr }
+        )
+
+        if (replacement != null) {
+            fun putIfDifferent(key: String, value: String) {
+                if (!json.has(key) || json.optString(key) != value) {
+                    json.put(key, value)
+                    changed = true
+                }
+            }
+
+            if (replacement.dmsMode) {
+                putIfDifferent("location_data_latlng", replacement.dmsCoords)
+                putIfDifferent("location_data_address", replacement.dmsCoords)
+                putIfDifferent("location_data_complete_address", replacement.dmsCoords)
+                if (json.has("last_tag_address") && lastTagStr.isNotEmpty()) {
+                    putIfDifferent("last_tag_address", replacement.dmsCoords)
+                }
+                if (locOpt.isNotEmpty() && locOpt != "location_off" && locOpt != "location_latlng") {
+                    json.put("location_option", "location_latlng")
+                    changed = true
+                }
+                for (key in keys) {
+                    if (key.startsWith("mix_text_type_option_") &&
+                        json.optString(key, "").startsWith("location_address", ignoreCase = true)
+                    ) {
+                        json.put(key, "location_latlng")
+                        changed = true
+                    }
+                }
+            } else if (replacement.customMode) {
+                if (replacement.dmsCoords.isNotEmpty()) {
+                    putIfDifferent("location_data_latlng", replacement.dmsCoords)
+                } else if (LocationResolver.containsCjk(latlngStr)) {
+                    putIfDifferent("location_data_latlng", replacement.displayText)
+                }
+                putIfDifferent("location_data_address", replacement.displayText)
+                putIfDifferent("location_data_complete_address", replacement.displayText)
+                if (json.has("last_tag_address") && lastTagStr.isNotEmpty()) {
+                    putIfDifferent("last_tag_address", replacement.displayText)
+                }
+                if (locOpt == "location_latlng" || locOpt == "location_latlng_switch") {
+                    json.put("location_option", "location_address")
+                    changed = true
+                }
+                for (key in keys) {
+                    if (key.startsWith("mix_text_type_option_") &&
+                        json.optString(key, "").startsWith("location_latlng", ignoreCase = true)
+                    ) {
+                        json.put(key, "location_address")
+                        changed = true
+                    }
+                }
+            } else {
+                if (replacement.dmsCoords.isNotEmpty()) {
+                    putIfDifferent("location_data_latlng", replacement.dmsCoords)
+                }
+                putIfDifferent("location_data_address", replacement.displayText)
+                putIfDifferent("location_data_complete_address", replacement.displayText)
+                if (json.has("last_tag_address") && lastTagStr.isNotEmpty()) {
+                    putIfDifferent("last_tag_address", replacement.displayText)
+                }
+            }
+        } else {
+            val safeFallback = latlngStr.trim().takeIf { it.isNotEmpty() && !LocationResolver.containsCjk(it) }.orEmpty()
+            for (k in listOf("location_data_address", "location_data_complete_address", "last_tag_address")) {
+                val cur = json.optString(k, "")
+                if (cur.isNotEmpty() && LocationResolver.containsCjk(cur)) {
+                    json.put(k, safeFallback)
+                    changed = true
+                }
+            }
+        }
+
+        for (key in keys) {
+            if (key == "location_option" ||
+                key == "location_data_latlng" ||
+                key == "location_data_address" ||
+                key == "location_data_complete_address" ||
+                key == "last_tag_address" ||
+                key.startsWith("mix_text_type_option_") ||
+                !isLocationOrGpsKey(key)
+            ) {
+                continue
+            }
+            val v = json.opt(key)
+            if (v is String && LocationResolver.containsCjk(v)) {
+                json.put(key, replacement?.displayText.orEmpty())
+                changed = true
             }
         }
 
@@ -444,8 +744,8 @@ class CamExifModule : XposedModule() {
                     }
                 }
                 val ret = chain.proceed()
-                if (cfg.enabled && cfg.stripGps && ret is ByteArray) {
-                    return@tryHook sanitizeCloudWaterZipBytes(ret)
+                if (cfg.enabled && ret is ByteArray && (cfg.stripGps || shouldSpoofWatermarkLocation(cfg))) {
+                    return@tryHook processCloudWaterZipBytes(ret, cfg)
                 }
                 ret
             }
@@ -584,6 +884,482 @@ class CamExifModule : XposedModule() {
         }
     }
 
+    private fun interceptTwoArgLocationSetter(chain: XposedInterface.Chain): Any? {
+        val ctxArg = chain.args.getOrNull(0)
+        recordContext(ctxArg)
+        val cfg = readConfig()
+        if (!cfg.enabled) return chain.proceed()
+
+        val newArgs = chain.args.toTypedArray()
+        if (cfg.stripGps) {
+            if (newArgs.size >= 3) {
+                newArgs[1] = ""
+                newArgs[2] = ""
+            }
+            return chain.proceed(newArgs)
+        }
+
+        if (!shouldSpoofWatermarkLocation(cfg) || newArgs.size < 3) {
+            return chain.proceed()
+        }
+        val rawLatlng = (newArgs[1] as? String).orEmpty()
+        val rawAddr = (newArgs[2] as? String).orEmpty()
+        if (rawLatlng.isBlank() && rawAddr.isBlank()) {
+            return chain.proceed()
+        }
+
+        val replacement = resolveLocationReplacement(cfg, ctxArg, null, rawLatlng, rawAddr)
+        if (replacement != null) {
+            newArgs[1] = when {
+                replacement.customMode -> replacement.displayText
+                replacement.dmsMode -> replacement.dmsCoords
+                else -> replacement.dmsCoords.ifEmpty { rawLatlng }
+            }
+            newArgs[2] = replacement.displayText
+            return chain.proceed(newArgs)
+        }
+
+        var scrubbed = false
+        if (LocationResolver.containsCjk(rawLatlng)) {
+            newArgs[1] = ""
+            scrubbed = true
+        }
+        if (LocationResolver.containsCjk(rawAddr)) {
+            newArgs[2] = ""
+            scrubbed = true
+        }
+        return if (scrubbed) chain.proceed(newArgs) else chain.proceed()
+    }
+
+    private fun installWatermarkLocationHooks(targets: ResolvedTargets) {
+        // 1. WatermarkGeocoder (Lu5/c;->i(Location, Z, String, Z)V): runs on background thread
+        targets.wmGeocoderUpdateMethod?.let { m ->
+            tryHook(m) { chain ->
+                val locArg = chain.args.firstOrNull { it is Location } as? Location
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+
+                val thisObj = chain.thisObject
+                if (cfg.stripGps) {
+                    if (thisObj != null && populateKnownLu5cFields(thisObj, null, "", "", "", emptyList())) {
+                        return@tryHook null
+                    }
+                    return@tryHook chain.proceed()
+                }
+
+                recordLocation(locArg)
+                if (!shouldSpoofWatermarkLocation(cfg) || locArg == null) {
+                    return@tryHook chain.proceed()
+                }
+
+                val replacement = resolveLocationReplacement(cfg, null, locArg)
+                if (replacement != null && thisObj != null) {
+                    val dms = replacement.dmsCoords.ifEmpty { LocationResolver.formatDms(locArg) }
+                    val tagList = listOf(replacement.displayText, replacement.shortAddress, replacement.fullAddress)
+                        .filter { it.isNotBlank() && !LocationResolver.containsCjk(it) }
+                        .distinct()
+                    if (populateKnownLu5cFields(
+                            obj = thisObj,
+                            loc = locArg,
+                            dms = dms,
+                            simpleAddr = replacement.displayText,
+                            completeAddr = replacement.displayText,
+                            tagList = tagList
+                        )
+                    ) {
+                        return@tryHook null
+                    }
+                }
+
+                val ret = chain.proceed()
+                if (thisObj != null) {
+                    scrubOrReplaceCjkFieldsOnObject(thisObj, replacement?.displayText.orEmpty())
+                }
+                ret
+            }
+        }
+
+        // 2. LocationUtil.d(Context, Location, String) -> String
+        targets.wmLocUtilGetNormalAddrMethod?.let { m ->
+            tryHook(m) { chain ->
+                val ctxArg = chain.args.firstOrNull { it is Context || it is Application }
+                val locArg = chain.args.firstOrNull { it is Location } as? Location
+                interceptAddressReturn(chain, ctxArg, locArg, parseRetDms = false)
+            }
+        }
+
+        // 3. LocationUtil.e(boolean, a, Location) -> String (tag location)
+        targets.wmLocUtilGetTagAddrMethod?.let { m ->
+            tryHook(m) { chain ->
+                val locArg = chain.args.firstOrNull { it is Location } as? Location
+                interceptAddressReturn(chain, null, locArg, parseRetDms = false)
+            }
+        }
+
+        // 4. LocationUtil.c() -> String (DMS coordinates)
+        targets.wmLocUtilGetLatlngMethod?.let { m ->
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+                if (cfg.stripGps) return@tryHook ""
+
+                val origRet = chain.proceed() as? String
+                LocationResolver.parseDmsToLocation(origRet)?.let(::recordLocation)
+                if (shouldSpoofWatermarkLocation(cfg) && !origRet.isNullOrEmpty() && LocationResolver.containsCjk(origRet)) {
+                    return@tryHook lastKnownLocation.get()?.let { LocationResolver.formatDms(it) }.orEmpty()
+                }
+                origRet
+            }
+        }
+
+        // 5. LocationUtil.h(Location) -> LocationPrepareData (LO5/d$a)
+        targets.wmLocUtilPrepareMethod?.let { m ->
+            tryHook(m) { chain ->
+                val locArg = chain.args.firstOrNull { it is Location } as? Location
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+
+                val ret = chain.proceed() ?: return@tryHook null
+                if (cfg.stripGps) {
+                    runCatching { patchLocationPrepareData(ret, active = false, latlng = "", address = "") }
+                    return@tryHook ret
+                }
+
+                recordLocation(locArg)
+                if (!shouldSpoofWatermarkLocation(cfg)) return@tryHook ret
+
+                val (hasLoc, curLatlng, curAddr) = readLocationPrepareData(ret)
+                LocationResolver.parseDmsToLocation(curLatlng)?.let(::recordLocation)
+                if (!hasLoc && curLatlng.isEmpty() && curAddr.isEmpty() && locArg == null) {
+                    return@tryHook ret
+                }
+
+                val replacement = resolveLocationReplacement(cfg, null, locArg, curLatlng, curAddr)
+                if (replacement != null) {
+                    val newLatlng = when {
+                        replacement.customMode -> replacement.displayText
+                        else -> replacement.dmsCoords.ifEmpty { curLatlng }
+                    }
+                    runCatching { patchLocationPrepareData(ret, active = true, latlng = newLatlng, address = replacement.displayText) }
+                } else if (LocationResolver.containsCjk(curAddr) || LocationResolver.containsCjk(curLatlng)) {
+                    val safeLatlng = curLatlng.takeIf { !LocationResolver.containsCjk(it) }.orEmpty()
+                    runCatching { patchLocationPrepareData(ret, active = hasLoc, latlng = safeLatlng, address = safeLatlng) }
+                }
+                ret
+            }
+        }
+
+        // 6. com.xiaomi.cam.watermark.a;->A0(Context, String latlng, String address)V
+        targets.wmSetLocationMethod?.let { m ->
+            tryHook(m) { chain -> interceptTwoArgLocationSetter(chain) }
+        }
+
+        // 7. com.xiaomi.cam.watermark.a;->F0(Context, String latlng, String address, String mixTextId)V
+        targets.wmSetMixLocationMethod?.let { m ->
+            tryHook(m) { chain -> interceptTwoArgLocationSetter(chain) }
+        }
+
+        // 8. com.xiaomi.cam.watermark.a;->z0(Context, String tagAddress)V
+        targets.wmSetTagLocationMethod?.let { m ->
+            tryHook(m) { chain ->
+                val ctxArg = chain.args.getOrNull(0)
+                recordContext(ctxArg)
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+
+                val newArgs = chain.args.toTypedArray()
+                if (cfg.stripGps) {
+                    if (newArgs.size >= 2) {
+                        newArgs[1] = ""
+                    }
+                    return@tryHook chain.proceed(newArgs)
+                }
+
+                if (!shouldSpoofWatermarkLocation(cfg) || newArgs.size < 2) {
+                    return@tryHook chain.proceed()
+                }
+                val rawAddr = (newArgs[1] as? String).orEmpty()
+                if (rawAddr.isBlank()) return@tryHook chain.proceed()
+
+                val replacement = resolveLocationReplacement(cfg, ctxArg, null, null, rawAddr)
+                if (replacement != null) {
+                    newArgs[1] = replacement.displayText
+                    return@tryHook chain.proceed(newArgs)
+                }
+                if (LocationResolver.containsCjk(rawAddr)) {
+                    newArgs[1] = ""
+                    return@tryHook chain.proceed(newArgs)
+                }
+                chain.proceed()
+            }
+        }
+
+        // 9. Legacy / non-Leica GeocoderManager (LM1/f;->a(Location)V)
+        targets.wmLegacyGeocoderUpdateMethod?.let { m ->
+            tryHook(m) { chain ->
+                val locArg = chain.args.firstOrNull { it is Location } as? Location
+                val cfg = readConfig()
+                if (!cfg.enabled) return@tryHook chain.proceed()
+
+                val listFields = m.declaringClass.declaredFields.filter {
+                    Modifier.isStatic(it.modifiers) && MutableList::class.java.isAssignableFrom(it.type)
+                }
+                if (cfg.stripGps) {
+                    if (listFields.isNotEmpty() && m.returnType == Void.TYPE) {
+                        updateStaticStringLists(listFields, emptyList())
+                        return@tryHook null
+                    }
+                    return@tryHook chain.proceed()
+                }
+
+                recordLocation(locArg)
+                if (!shouldSpoofWatermarkLocation(cfg) || locArg == null) {
+                    return@tryHook chain.proceed()
+                }
+
+                val replacement = resolveLocationReplacement(cfg, null, locArg)
+                if (replacement != null && listFields.isNotEmpty() && m.returnType == Void.TYPE) {
+                    val items = listOf(replacement.displayText, replacement.shortAddress, replacement.fullAddress)
+                        .filter { it.isNotBlank() && !LocationResolver.containsCjk(it) }
+                        .distinct()
+                    updateStaticStringLists(listFields, items)
+                    return@tryHook null
+                }
+
+                val ret = chain.proceed()
+                if (listFields.isNotEmpty()) {
+                    scrubStaticStringLists(listFields, replacement?.displayText.orEmpty())
+                }
+                ret
+            }
+        }
+
+        // 10. Legacy / non-Leica GeocoderManager (LM1/f;->b(int, int, String)String)
+        targets.wmLegacyGeocoderGetMethod?.let { m ->
+            tryHook(m) { chain ->
+                interceptAddressReturn(chain, null, null, parseRetDms = true)
+            }
+        }
+    }
+
+    private fun interceptAddressReturn(
+        chain: XposedInterface.Chain,
+        ctxArg: Any?,
+        locArg: Location?,
+        parseRetDms: Boolean
+    ): Any? {
+        recordContext(ctxArg)
+        val cfg = readConfig()
+        if (!cfg.enabled) return chain.proceed()
+        if (cfg.stripGps) return ""
+
+        recordLocation(locArg)
+        if (!shouldSpoofWatermarkLocation(cfg)) return chain.proceed()
+
+        val origRet = chain.proceed() as? String
+        if (parseRetDms) {
+            LocationResolver.parseDmsToLocation(origRet)?.let(::recordLocation)
+        }
+        if (locArg == null && lastKnownLocation.get() == null && origRet.isNullOrEmpty()) {
+            return ""
+        }
+        val replacement = resolveLocationReplacement(
+            cfg = cfg,
+            ctxCandidate = ctxArg,
+            locCandidate = locArg,
+            fallbackLatlng = if (parseRetDms) origRet else null,
+            fallbackAddr = origRet
+        )
+        return when {
+            replacement != null -> replacement.displayText
+            !origRet.isNullOrEmpty() && LocationResolver.containsCjk(origRet) -> ""
+            else -> origRet
+        }
+    }
+
+    private fun populateKnownLu5cFields(
+        obj: Any,
+        loc: Location?,
+        dms: String,
+        simpleAddr: String,
+        completeAddr: String,
+        tagList: List<String>
+    ): Boolean {
+        val cls = obj.javaClass
+        return runCatching {
+            val fLatlng = cls.getDeclaredField("f")
+            val fSimple = cls.getDeclaredField("h")
+            val fComplete = cls.getDeclaredField("i")
+            val fLoc = cls.getDeclaredField("k")
+            if (fLatlng.type != String::class.java ||
+                fSimple.type != String::class.java ||
+                fComplete.type != String::class.java ||
+                fLoc.type != Location::class.java
+            ) {
+                return@runCatching false
+            }
+            fLatlng.isAccessible = true
+            fSimple.isAccessible = true
+            fComplete.isAccessible = true
+            fLoc.isAccessible = true
+            fLatlng.set(obj, dms)
+            fSimple.set(obj, simpleAddr)
+            fComplete.set(obj, completeAddr)
+            fLoc.set(obj, loc?.let { Location(it) })
+
+            runCatching {
+                val fList = cls.getDeclaredField("e")
+                if (MutableList::class.java.isAssignableFrom(fList.type)) {
+                    fList.isAccessible = true
+                    @Suppress("UNCHECKED_CAST")
+                    val existing = fList.get(obj) as? MutableList<String>
+                    if (existing != null) {
+                        synchronized(existing) {
+                            existing.clear()
+                            existing.addAll(tagList)
+                        }
+                    } else {
+                        fList.set(obj, ArrayList(tagList))
+                    }
+                }
+            }
+            runCatching {
+                val fTime = cls.getDeclaredField("l")
+                if (fTime.type == Long::class.javaPrimitiveType) {
+                    fTime.isAccessible = true
+                    fTime.setLong(obj, if (loc != null) System.currentTimeMillis() else 0L)
+                }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun scrubOrReplaceCjkFieldsOnObject(obj: Any, replacementText: String) {
+        var cls: Class<*>? = obj.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            for (f in cls.declaredFields) {
+                if (Modifier.isStatic(f.modifiers)) continue
+                runCatching {
+                    f.isAccessible = true
+                    when (val v = f.get(obj)) {
+                        is String -> if (LocationResolver.containsCjk(v)) {
+                            f.set(obj, replacementText)
+                        }
+                        is MutableList<*> -> {
+                            @Suppress("UNCHECKED_CAST")
+                            val list = v as? MutableList<Any?> ?: return@runCatching
+                            synchronized(list) {
+                                val updated = list.mapNotNull { item ->
+                                    val s = item as? String
+                                    when {
+                                        s == null -> item
+                                        LocationResolver.containsCjk(s) -> replacementText.takeIf { it.isNotEmpty() }
+                                        else -> s
+                                    }
+                                }.distinct()
+                                list.clear()
+                                list.addAll(updated)
+                            }
+                        }
+                    }
+                }
+            }
+            cls = cls.superclass
+        }
+    }
+
+    private fun readLocationPrepareData(dataObj: Any): Triple<Boolean, String, String> {
+        var active = false
+        val strValues = ArrayList<String>(2)
+        for (f in dataObj.javaClass.declaredFields) {
+            if (Modifier.isStatic(f.modifiers)) continue
+            runCatching {
+                f.isAccessible = true
+                when (f.type) {
+                    Boolean::class.javaPrimitiveType -> active = f.getBoolean(dataObj)
+                    String::class.java -> strValues.add((f.get(dataObj) as? String).orEmpty())
+                }
+            }
+        }
+        val first = strValues.getOrNull(0).orEmpty()
+        val second = strValues.getOrNull(1).orEmpty()
+        return if (!containsDmsCoords(first) && containsDmsCoords(second)) {
+            Triple(active, second, first)
+        } else {
+            Triple(active, first, second)
+        }
+    }
+
+    private fun patchLocationPrepareData(
+        dataObj: Any,
+        active: Boolean,
+        latlng: String,
+        address: String
+    ) {
+        val strFields = dataObj.javaClass.declaredFields.filter {
+            !Modifier.isStatic(it.modifiers) && it.type == String::class.java
+        }
+        for (f in dataObj.javaClass.declaredFields) {
+            if (!Modifier.isStatic(f.modifiers) && f.type == Boolean::class.javaPrimitiveType) {
+                runCatching {
+                    f.isAccessible = true
+                    f.setBoolean(dataObj, active)
+                }
+            }
+        }
+        if (strFields.size >= 2) {
+            val f0 = strFields[0].apply { isAccessible = true }
+            val f1 = strFields[1].apply { isAccessible = true }
+            val s0 = (f0.get(dataObj) as? String).orEmpty()
+            val s1 = (f1.get(dataObj) as? String).orEmpty()
+            if (!containsDmsCoords(s0) && containsDmsCoords(s1)) {
+                f0.set(dataObj, address)
+                f1.set(dataObj, latlng)
+            } else {
+                f0.set(dataObj, latlng)
+                f1.set(dataObj, address)
+            }
+        } else if (strFields.size == 1) {
+            strFields[0].isAccessible = true
+            strFields[0].set(dataObj, address)
+        }
+    }
+
+    private fun updateStaticStringLists(fields: List<java.lang.reflect.Field>, items: List<String>) {
+        for (f in fields) {
+            runCatching {
+                f.isAccessible = true
+                @Suppress("UNCHECKED_CAST")
+                val existing = f.get(null) as? MutableList<String>
+                if (existing != null) {
+                    synchronized(existing) {
+                        existing.clear()
+                        existing.addAll(items)
+                    }
+                } else {
+                    f.set(null, ArrayList(items))
+                }
+            }
+        }
+    }
+
+    private fun scrubStaticStringLists(fields: List<java.lang.reflect.Field>, fallback: String) {
+        for (f in fields) {
+            runCatching {
+                f.isAccessible = true
+                @Suppress("UNCHECKED_CAST")
+                val existing = f.get(null) as? MutableList<String> ?: return@runCatching
+                synchronized(existing) {
+                    val cleaned = existing.mapNotNull { s ->
+                        if (LocationResolver.containsCjk(s)) fallback.takeIf { it.isNotEmpty() } else s
+                    }.distinct()
+                    existing.clear()
+                    existing.addAll(cleaned)
+                }
+            }
+        }
+    }
+
     private fun cleanClassicWatermarkName(rawName: String): String {
         val trimmed = rawName.trim()
         return if (DUP_SHOT_ON_REGEX.containsMatchIn(trimmed)) {
@@ -618,8 +1394,28 @@ class CamExifModule : XposedModule() {
                                 item.put("text", patchExifTemplateText(rawText, cfg))
                             }
                         }
-                        if (cfg.stripGps && sanitizeSerializedWatermarkItem(item) == 2) {
-                            jsonArr.remove(idx)
+                        if (cfg.stripGps) {
+                            if (sanitizeSerializedWatermarkItem(item) == 2) {
+                                jsonArr.remove(idx)
+                            }
+                        } else if (shouldSpoofWatermarkLocation(cfg) &&
+                            (itemId == "location" || itemId.startsWith("location_"))
+                        ) {
+                            val rawText = item.optString("text")
+                            if (rawText.isNotBlank()) {
+                                val rep = resolveLocationReplacement(
+                                    cfg = cfg,
+                                    ctxCandidate = null,
+                                    locCandidate = null,
+                                    fallbackLatlng = rawText,
+                                    fallbackAddr = rawText
+                                )
+                                if (rep != null) {
+                                    item.put("text", rep.displayText)
+                                } else if (LocationResolver.containsCjk(rawText)) {
+                                    item.put("text", "")
+                                }
+                            }
                         }
                     }
                 }
@@ -662,6 +1458,8 @@ class CamExifModule : XposedModule() {
                     ) {
                         return@tryHook null
                     }
+                } else if (cfg.enabled) {
+                    chain.args.filterIsInstance<Location>().forEach(::recordLocation)
                 }
                 val ret = chain.proceed()
                 if (cfg.enabled && cfg.stripGps) {
@@ -721,7 +1519,8 @@ class CamExifModule : XposedModule() {
                 val cfg = readConfig()
                 if (!cfg.enabled) return@tryHook chain.proceed()
                 val cleanName = cfg.resolveWatermarkDeviceName()
-                if (cleanName.isEmpty() && !cfg.stripGps) return@tryHook chain.proceed()
+                val spoofLoc = shouldSpoofWatermarkLocation(cfg)
+                if (cleanName.isEmpty() && !cfg.stripGps && !spoofLoc) return@tryHook chain.proceed()
 
                 var modified = false
                 val newArgs = chain.args.toTypedArray()
@@ -729,7 +1528,7 @@ class CamExifModule : XposedModule() {
                     when (val arg = newArgs[i]) {
                         is String -> {
                             val updated = runCatching {
-                                sanitizeMiviHalJson(arg, cleanName, cfg.stripGps)
+                                sanitizeMiviHalJson(arg, cleanName, cfg)
                             }.getOrDefault(arg)
                             if (updated != arg) {
                                 newArgs[i] = updated
@@ -741,7 +1540,7 @@ class CamExifModule : XposedModule() {
                             if (firstChar == '{'.code.toByte() || firstChar == '['.code.toByte()) {
                                 val str = String(arg, Charsets.UTF_8)
                                 val updated = runCatching {
-                                    sanitizeMiviHalJson(str, cleanName, cfg.stripGps)
+                                    sanitizeMiviHalJson(str, cleanName, cfg)
                                 }.getOrDefault(str)
                                 if (updated != str) {
                                     newArgs[i] = updated.toByteArray(Charsets.UTF_8)
@@ -754,13 +1553,13 @@ class CamExifModule : XposedModule() {
 
                 val ret = if (modified) chain.proceed(newArgs) else chain.proceed()
                 when (ret) {
-                    is String -> runCatching { sanitizeMiviHalJson(ret, cleanName, cfg.stripGps) }.getOrDefault(ret)
+                    is String -> runCatching { sanitizeMiviHalJson(ret, cleanName, cfg) }.getOrDefault(ret)
                     is ByteArray -> {
                         val firstChar = firstNonWhitespaceByte(ret)
                         if (firstChar == '{'.code.toByte() || firstChar == '['.code.toByte()) {
                             val str = String(ret, Charsets.UTF_8)
                             val updated = runCatching {
-                                sanitizeMiviHalJson(str, cleanName, cfg.stripGps)
+                                sanitizeMiviHalJson(str, cleanName, cfg)
                             }.getOrDefault(str)
                             if (updated != str) updated.toByteArray(Charsets.UTF_8) else ret
                         } else {
@@ -788,19 +1587,22 @@ class CamExifModule : XposedModule() {
         return 0
     }
 
-    private fun sanitizeMiviHalJson(raw: String, cleanName: String, stripGps: Boolean): String {
+    private fun sanitizeMiviHalJson(raw: String, cleanName: String, cfg: SpoofConfig): String {
         val trimmed = raw.trim()
         if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return raw
 
+        val stripGps = cfg.stripGps
+        val spoofLoc = shouldSpoofWatermarkLocation(cfg)
         val hasWatermarkMeta = raw.contains("watermark_type") || raw.contains("cloud_json_name")
-        val maybeHasGps = stripGps && (
+        val maybeHasLocOrGps = (stripGps || spoofLoc) && (
             raw.contains("location", ignoreCase = true) ||
+                raw.contains("address", ignoreCase = true) ||
                 raw.contains("gps", ignoreCase = true) ||
                 raw.contains("latitude", ignoreCase = true) ||
                 raw.contains("longitude", ignoreCase = true) ||
                 containsDmsCoords(raw)
             )
-        if (!hasWatermarkMeta && !maybeHasGps) return raw
+        if (!hasWatermarkMeta && !maybeHasLocOrGps) return raw
 
         if (trimmed.startsWith("{")) {
             val json = JSONObject(trimmed)
@@ -821,6 +1623,8 @@ class CamExifModule : XposedModule() {
             }
             if (stripGps && stripGpsFromJsonObject(json)) {
                 changed = true
+            } else if (!stripGps && spoofLoc && rewriteLocationInMiviJsonObject(json, cfg)) {
+                changed = true
             }
             return if (changed) json.toString() else raw
         }
@@ -828,6 +1632,91 @@ class CamExifModule : XposedModule() {
         val arr = JSONArray(trimmed)
         val changed = stripGps && stripGpsFromJsonArray(arr)
         return if (changed) arr.toString() else raw
+    }
+
+    private fun rewriteLocationInMiviJsonObject(json: JSONObject, cfg: SpoofConfig): Boolean {
+        var changed = false
+        var cachedLatlng: String? = null
+        var cachedAddr: String? = null
+        var resolved: LocationReplacement? = null
+        var attempted = false
+
+        fun getReplacement(): LocationReplacement? {
+            if (!attempted) {
+                attempted = true
+                resolved = resolveLocationReplacement(
+                    cfg = cfg,
+                    ctxCandidate = null,
+                    locCandidate = null,
+                    fallbackLatlng = cachedLatlng,
+                    fallbackAddr = cachedAddr
+                )
+            }
+            return resolved
+        }
+
+        val keys = ArrayList<String>()
+        val iter = json.keys()
+        while (iter.hasNext()) {
+            keys.add(iter.next())
+        }
+        for (key in keys) {
+            val v = json.opt(key)
+            if (v is String && (key == "location_data_latlng" || key == "locationLatlng")) {
+                cachedLatlng = v
+                LocationResolver.parseDmsToLocation(v)?.let(::recordLocation)
+            } else if (v is String && (key == "location_data_address" || key == "locationAddress")) {
+                cachedAddr = v
+            }
+        }
+
+        for (key in keys) {
+            when (val value = json.opt(key)) {
+                is JSONObject -> if (rewriteLocationInMiviJsonObject(value, cfg)) changed = true
+                is JSONArray -> {
+                    for (idx in 0 until value.length()) {
+                        val elem = value.optJSONObject(idx) ?: continue
+                        if (rewriteLocationInMiviJsonObject(elem, cfg)) changed = true
+                    }
+                }
+                is String -> {
+                    if (value.isEmpty() ||
+                        key == "location_option" ||
+                        key.startsWith("mix_text_type_option_") ||
+                        value.startsWith("location_", ignoreCase = true)
+                    ) {
+                        continue
+                    }
+                    val isLocTextField = key == "location_data_address" ||
+                        key == "location_data_complete_address" ||
+                        key == "last_tag_address" ||
+                        key == "locationAddress" ||
+                        (isLocationOrGpsKey(key) && LocationResolver.containsCjk(value))
+                    if (isLocTextField) {
+                        val rep = getReplacement()
+                        if (rep != null) {
+                            if (rep.displayText != value) {
+                                json.put(key, rep.displayText)
+                                changed = true
+                            }
+                        } else if (LocationResolver.containsCjk(value)) {
+                            json.put(key, "")
+                            changed = true
+                        }
+                    } else if ((key == "location_data_latlng" || key == "locationLatlng") && value.isNotEmpty()) {
+                        val rep = getReplacement()
+                        if (rep != null && rep.customMode && rep.displayText != value) {
+                            json.put(key, rep.displayText)
+                            changed = true
+                        } else if (LocationResolver.containsCjk(value)) {
+                            json.put(key, "")
+                            changed = true
+                        }
+                    }
+                }
+            }
+        }
+        return changed
     }
 
     /** Returns 0 if unchanged, 1 if modified in place, 2 if the entire item should be removed. */

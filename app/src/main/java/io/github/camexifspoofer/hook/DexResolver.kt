@@ -56,7 +56,17 @@ data class ResolvedTargets(
     val wmClassicTextMethod: Method? = null,      // Optional classic non-Leica device watermark text getter
     val wmSaveLocUserConfigMethod: Method? = null, // Optional LO5/d;->i(Application, boolean, Location, String)V
     val wmCloudZipMethod: Method? = null,          // Optional Lcom/xiaomi/cam/watermark/a;->J()[B
-    val cloudWaterSetBytesMethod: Method? = null   // Optional Lyf/d;->h([B)V (APP5: CLOUD_WATER)
+    val cloudWaterSetBytesMethod: Method? = null,  // Optional Lyf/d;->h([B)V (APP5: CLOUD_WATER)
+    val wmLocUtilGetNormalAddrMethod: Method? = null, // Optional LO5/d;->d(Context, Location, String)String
+    val wmLocUtilGetTagAddrMethod: Method? = null,    // Optional LO5/d;->e(boolean, a, Location)String
+    val wmLocUtilGetLatlngMethod: Method? = null,     // Optional LO5/d;->c()String
+    val wmLocUtilPrepareMethod: Method? = null,       // Optional LO5/d;->h(Location)LO5/d$a
+    val wmGeocoderUpdateMethod: Method? = null,       // Optional Lu5/c;->i(Location, boolean, String, boolean)V
+    val wmSetLocationMethod: Method? = null,          // Optional Lcom/xiaomi/cam/watermark/a;->A0(Context, String, String)V
+    val wmSetMixLocationMethod: Method? = null,       // Optional Lcom/xiaomi/cam/watermark/a;->F0(Context, String, String, String)V
+    val wmSetTagLocationMethod: Method? = null,       // Optional Lcom/xiaomi/cam/watermark/a;->z0(Context, String)V
+    val wmLegacyGeocoderUpdateMethod: Method? = null, // Optional LM1/f;->a(Location)V
+    val wmLegacyGeocoderGetMethod: Method? = null     // Optional LM1/f;->b(int, int, String)String
 ) {
     fun hasCoreExifTargets(): Boolean {
         return exifSetAttrMethod != null && (exifWriteBytesMethod != null || exifSyncMethod != null)
@@ -81,7 +91,14 @@ data class ResolvedTargets(
             wmNativeImgLoadMethod != null &&
             wmSaveLocUserConfigMethod != null &&
             wmCloudZipMethod != null &&
-            cloudWaterSetBytesMethod != null
+            cloudWaterSetBytesMethod != null &&
+            wmLocUtilGetNormalAddrMethod != null &&
+            wmLocUtilGetTagAddrMethod != null &&
+            wmLocUtilGetLatlngMethod != null &&
+            wmGeocoderUpdateMethod != null &&
+            wmSetLocationMethod != null &&
+            wmSetMixLocationMethod != null &&
+            wmSetTagLocationMethod != null
     }
 }
 
@@ -98,7 +115,7 @@ object DexResolver {
     private const val TARGET_680022300_VERSION_CODE = 680022300L
     private const val TARGET_680022300_VERSION_NAME = "6.8.002230.0"
 
-    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v6"
+    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v7"
 
     private const val K_EXIF_CLS = "dex_exif_cls"
     private const val K_EXIF_SYNC = "dex_exif_sync"
@@ -123,6 +140,16 @@ object DexResolver {
     private const val K_WM_SAVE_LOC_UC = "dex_wm_save_loc_uc"
     private const val K_WM_CLOUD_ZIP = "dex_wm_cloud_zip"
     private const val K_CLOUD_WATER_SET = "dex_cloud_water_set"
+    private const val K_WM_LOC_NORMAL = "dex_wm_loc_normal"
+    private const val K_WM_LOC_TAG = "dex_wm_loc_tag"
+    private const val K_WM_LOC_LATLNG = "dex_wm_loc_latlng"
+    private const val K_WM_LOC_PREPARE = "dex_wm_loc_prepare"
+    private const val K_WM_GEOCODER_UPD = "dex_wm_geocoder_upd"
+    private const val K_WM_SET_LOC = "dex_wm_set_loc"
+    private const val K_WM_SET_MIX_LOC = "dex_wm_set_mix_loc"
+    private const val K_WM_SET_TAG_LOC = "dex_wm_set_tag_loc"
+    private const val K_WM_LEGACY_GEO_UPD = "dex_wm_legacy_geo_upd"
+    private const val K_WM_LEGACY_GEO_GET = "dex_wm_legacy_geo_get"
     private const val K_EXTRA_WM_FP = "dex_extra_wm_fp_v3"
     private const val K_EXTRA_MIVI_LIST = "dex_extra_mivi_methods"
     private const val K_EXTRA_SUB_SER = "dex_extra_sub_ser"
@@ -366,6 +393,8 @@ object DexResolver {
             ?: runCatching { cl.loadClass("vs.o") }.getOrNull()
         val wmNativeCls = runCatching { cl.loadClass("Ds.b") }.getOrNull()
         val locUtilCls = runCatching { cl.loadClass("O5.d") }.getOrNull()
+        val wmGeocoderCls = runCatching { cl.loadClass("u5.c") }.getOrNull()
+        val legacyGeocoderCls = runCatching { cl.loadClass("M1.f") }.getOrNull()
         val cloudWaterCls = runCatching { cl.loadClass("yf.d") }.getOrNull()
 
         val wmTextSer = findWmSerializeMethod(wmTextBaseCls, "e")
@@ -445,6 +474,71 @@ object DexResolver {
                 "h",
                 Void.TYPE,
                 ByteArray::class.java
+            ),
+            wmLocUtilGetNormalAddrMethod = locUtilCls?.findDeclaredWithReturn(
+                "d",
+                String::class.java,
+                Context::class.java,
+                Location::class.java,
+                String::class.java
+            ),
+            wmLocUtilGetTagAddrMethod = if (wmCls != null) {
+                locUtilCls?.findDeclaredWithReturn(
+                    "e",
+                    String::class.java,
+                    Boolean::class.javaPrimitiveType!!,
+                    wmCls,
+                    Location::class.java
+                )
+            } else null,
+            wmLocUtilGetLatlngMethod = locUtilCls?.findDeclaredWithReturn("c", String::class.java),
+            wmLocUtilPrepareMethod = locUtilCls?.declaredMethods?.singleOrNull { m ->
+                !Modifier.isStatic(m.modifiers) &&
+                    m.parameterTypes.size == 1 &&
+                    m.parameterTypes[0] == Location::class.java &&
+                    m.returnType != Void.TYPE &&
+                    m.returnType != String::class.java
+            }?.apply { isAccessible = true },
+            wmGeocoderUpdateMethod = wmGeocoderCls?.findDeclaredWithReturn(
+                "i",
+                Void.TYPE,
+                Location::class.java,
+                Boolean::class.javaPrimitiveType!!,
+                String::class.java,
+                Boolean::class.javaPrimitiveType!!
+            ),
+            wmSetLocationMethod = wmCls?.findDeclaredWithReturn(
+                "A0",
+                Void.TYPE,
+                Context::class.java,
+                String::class.java,
+                String::class.java
+            ),
+            wmSetMixLocationMethod = wmCls?.findDeclaredWithReturn(
+                "F0",
+                Void.TYPE,
+                Context::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java
+            ),
+            wmSetTagLocationMethod = wmCls?.findDeclaredWithReturn(
+                "z0",
+                Void.TYPE,
+                Context::class.java,
+                String::class.java
+            ),
+            wmLegacyGeocoderUpdateMethod = legacyGeocoderCls?.findDeclaredWithReturn(
+                "a",
+                Void.TYPE,
+                Location::class.java
+            ),
+            wmLegacyGeocoderGetMethod = legacyGeocoderCls?.findDeclaredWithReturn(
+                "b",
+                String::class.java,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                String::class.java
             )
         )
     }
@@ -843,6 +937,126 @@ object DexResolver {
                     }?.apply { isAccessible = true }
                 }.getOrNull()
 
+                // Group 5: Watermark Location / Geocoder resolution (all optional, isolated per lookup)
+                val wmLocUtilGetNormalAddrMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("getNormalLocationAddress is hitTargetAddressCache.")
+                            paramTypes("android.content.Context", "android.location.Location", "java.lang.String")
+                            returnType = "java.lang.String"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmLocUtilGetTagAddrMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("getTagLocationAddress is hitTargetAddressCache.")
+                            paramCount = 3
+                            returnType = "java.lang.String"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val locUtilCls = wmLocUtilGetNormalAddrMethod?.declaringClass
+                    ?: wmSaveLocUserConfigMethod?.declaringClass
+                    ?: wmLocUtilGetTagAddrMethod?.declaringClass
+
+                val wmLocUtilGetLatlngMethod = runCatching {
+                    locUtilCls?.declaredMethods?.singleOrNull { m ->
+                        m.returnType == String::class.java && m.parameterTypes.isEmpty()
+                    }?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmLocUtilPrepareMethod = runCatching {
+                    locUtilCls?.declaredMethods?.singleOrNull { m ->
+                        !Modifier.isStatic(m.modifiers) &&
+                            m.parameterTypes.size == 1 &&
+                            m.parameterTypes[0] == Location::class.java &&
+                            m.returnType != Void.TYPE &&
+                            m.returnType != String::class.java
+                    }?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmGeocoderUpdateMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("updateLocationAddress start", "getFromLocationForBiz: the size of allAddress from Geocoder is ")
+                            returnType = "void"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            usingStrings("WatermarkGeocoder", "updateLocationAddress start")
+                            paramTypes("android.location.Location", "boolean", "java.lang.String", "boolean")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmSetLocationMethod = runCatching {
+                    if (wmClassName == null) return@runCatching null
+                    val md = bridge.findMethod {
+                        matcher {
+                            declaredClass = wmClassName
+                            usingStrings("locationLatlng", "locationAddress")
+                            paramTypes("android.content.Context", "java.lang.String", "java.lang.String")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmSetMixLocationMethod = runCatching {
+                    if (wmClassName == null) return@runCatching null
+                    val md = bridge.findMethod {
+                        matcher {
+                            declaredClass = wmClassName
+                            usingStrings("locationLatlng", "locationAddress", ", targetMixTextOption->")
+                            paramTypes("android.content.Context", "java.lang.String", "java.lang.String", "java.lang.String")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmSetTagLocationMethod = runCatching {
+                    if (wmClassName == null) return@runCatching null
+                    val md = bridge.findMethod {
+                        matcher {
+                            declaredClass = wmClassName
+                            usingStrings("location_address_type", "setLocationAddressType: ")
+                            paramTypes("android.content.Context", "java.lang.String")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmLegacyGeocoderUpdateMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("GeocoderManager", "[getDataFromGeocoder] start")
+                            paramTypes("android.location.Location")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmLegacyGeocoderGetMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("GeocoderManager", "In 3 min do not fresh the location list")
+                            paramTypes("int", "int", "java.lang.String")
+                            returnType = "java.lang.String"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
                 if (cachePrefs != null &&
                     identity.fingerprint.isNotEmpty() &&
                     exifClassName != null &&
@@ -875,6 +1089,16 @@ object DexResolver {
                             .putString(K_WM_SAVE_LOC_UC, serializeMethods(listOfNotNull(wmSaveLocUserConfigMethod)))
                             .putString(K_WM_CLOUD_ZIP, serializeMethods(listOfNotNull(wmCloudZipMethod)))
                             .putString(K_CLOUD_WATER_SET, serializeMethods(listOfNotNull(cloudWaterSetBytesMethod)))
+                            .putString(K_WM_LOC_NORMAL, serializeMethods(listOfNotNull(wmLocUtilGetNormalAddrMethod)))
+                            .putString(K_WM_LOC_TAG, serializeMethods(listOfNotNull(wmLocUtilGetTagAddrMethod)))
+                            .putString(K_WM_LOC_LATLNG, serializeMethods(listOfNotNull(wmLocUtilGetLatlngMethod)))
+                            .putString(K_WM_LOC_PREPARE, serializeMethods(listOfNotNull(wmLocUtilPrepareMethod)))
+                            .putString(K_WM_GEOCODER_UPD, serializeMethods(listOfNotNull(wmGeocoderUpdateMethod)))
+                            .putString(K_WM_SET_LOC, serializeMethods(listOfNotNull(wmSetLocationMethod)))
+                            .putString(K_WM_SET_MIX_LOC, serializeMethods(listOfNotNull(wmSetMixLocationMethod)))
+                            .putString(K_WM_SET_TAG_LOC, serializeMethods(listOfNotNull(wmSetTagLocationMethod)))
+                            .putString(K_WM_LEGACY_GEO_UPD, serializeMethods(listOfNotNull(wmLegacyGeocoderUpdateMethod)))
+                            .putString(K_WM_LEGACY_GEO_GET, serializeMethods(listOfNotNull(wmLegacyGeocoderGetMethod)))
                             .apply()
                     }
                 }
@@ -918,7 +1142,17 @@ object DexResolver {
                     wmClassicTextMethod = wmClassicTextMethod,
                     wmSaveLocUserConfigMethod = wmSaveLocUserConfigMethod,
                     wmCloudZipMethod = wmCloudZipMethod,
-                    cloudWaterSetBytesMethod = cloudWaterSetBytesMethod
+                    cloudWaterSetBytesMethod = cloudWaterSetBytesMethod,
+                    wmLocUtilGetNormalAddrMethod = wmLocUtilGetNormalAddrMethod,
+                    wmLocUtilGetTagAddrMethod = wmLocUtilGetTagAddrMethod,
+                    wmLocUtilGetLatlngMethod = wmLocUtilGetLatlngMethod,
+                    wmLocUtilPrepareMethod = wmLocUtilPrepareMethod,
+                    wmGeocoderUpdateMethod = wmGeocoderUpdateMethod,
+                    wmSetLocationMethod = wmSetLocationMethod,
+                    wmSetMixLocationMethod = wmSetMixLocationMethod,
+                    wmSetTagLocationMethod = wmSetTagLocationMethod,
+                    wmLegacyGeocoderUpdateMethod = wmLegacyGeocoderUpdateMethod,
+                    wmLegacyGeocoderGetMethod = wmLegacyGeocoderGetMethod
                 )
             }
         } catch (t: Throwable) {
@@ -1063,6 +1297,26 @@ object DexResolver {
                 .firstOrNull()
             val cloudWaterSetMethod = deserializeMethods(prefs.getString(K_CLOUD_WATER_SET, "").orEmpty(), cl)
                 .firstOrNull()
+            val locUtilGetNormalMethod = deserializeMethods(prefs.getString(K_WM_LOC_NORMAL, "").orEmpty(), cl)
+                .firstOrNull()
+            val locUtilGetTagMethod = deserializeMethods(prefs.getString(K_WM_LOC_TAG, "").orEmpty(), cl)
+                .firstOrNull()
+            val locUtilGetLatlngMethod = deserializeMethods(prefs.getString(K_WM_LOC_LATLNG, "").orEmpty(), cl)
+                .firstOrNull()
+            val locUtilPrepareMethod = deserializeMethods(prefs.getString(K_WM_LOC_PREPARE, "").orEmpty(), cl)
+                .firstOrNull()
+            val geocoderUpdateMethod = deserializeMethods(prefs.getString(K_WM_GEOCODER_UPD, "").orEmpty(), cl)
+                .firstOrNull()
+            val setLocationMethod = deserializeMethods(prefs.getString(K_WM_SET_LOC, "").orEmpty(), cl)
+                .firstOrNull()
+            val setMixLocationMethod = deserializeMethods(prefs.getString(K_WM_SET_MIX_LOC, "").orEmpty(), cl)
+                .firstOrNull()
+            val setTagLocationMethod = deserializeMethods(prefs.getString(K_WM_SET_TAG_LOC, "").orEmpty(), cl)
+                .firstOrNull()
+            val legacyGeoUpdMethod = deserializeMethods(prefs.getString(K_WM_LEGACY_GEO_UPD, "").orEmpty(), cl)
+                .firstOrNull()
+            val legacyGeoGetMethod = deserializeMethods(prefs.getString(K_WM_LEGACY_GEO_GET, "").orEmpty(), cl)
+                .firstOrNull()
 
             ResolvedTargets(
                 exifSyncMethod = prefs.getString(K_EXIF_SYNC, "")?.takeIf { it.isNotEmpty() }
@@ -1133,7 +1387,17 @@ object DexResolver {
                 wmClassicTextMethod = classicMethod,
                 wmSaveLocUserConfigMethod = saveLocUcMethod,
                 wmCloudZipMethod = cloudZipMethod,
-                cloudWaterSetBytesMethod = cloudWaterSetMethod
+                cloudWaterSetBytesMethod = cloudWaterSetMethod,
+                wmLocUtilGetNormalAddrMethod = locUtilGetNormalMethod,
+                wmLocUtilGetTagAddrMethod = locUtilGetTagMethod,
+                wmLocUtilGetLatlngMethod = locUtilGetLatlngMethod,
+                wmLocUtilPrepareMethod = locUtilPrepareMethod,
+                wmGeocoderUpdateMethod = geocoderUpdateMethod,
+                wmSetLocationMethod = setLocationMethod,
+                wmSetMixLocationMethod = setMixLocationMethod,
+                wmSetTagLocationMethod = setTagLocationMethod,
+                wmLegacyGeocoderUpdateMethod = legacyGeoUpdMethod,
+                wmLegacyGeocoderGetMethod = legacyGeoGetMethod
             )
         } catch (_: Throwable) {
             null

@@ -40,6 +40,7 @@
     <string name="home_gps_badge_keep">Location enabled</string>
     <string name="home_gps_detail_strip">Removes location metadata from EXIF and watermark</string>
     <string name="home_gps_detail_keep">Preserves native GPS coordinates when taking photos</string>
+    <string name="home_gps_detail_keep_mode">Keep native GPS • Watermark location: %1$s</string>
 
     <string name="home_system_status_title">System Status (Root &amp; LSPosed)</string>
     <string name="home_lsposed_label">LSPosed API 102</string>
@@ -129,6 +130,18 @@
     <string name="privacy_gallery_title">Privacy &amp; Gallery Compatibility</string>
     <string name="privacy_strip_gps_title">Strip GPS Coordinates (EXIF + Watermark)</string>
     <string name="privacy_strip_gps_subtitle">Removes location metadata from photos and prevents coordinates from printing on watermarks.</string>
+
+    <!-- Watermark Location Replacement -->
+    <string name="privacy_wm_loc_mode_title">Watermark Location Source</string>
+    <string name="privacy_wm_loc_default_rom">ROM Default (Chinese on CN ROM)</string>
+    <string name="privacy_wm_loc_auto_vi">Auto - Vietnamese (GMS + Fallback)</string>
+    <string name="privacy_wm_loc_auto_en">Auto - English (GMS + Fallback)</string>
+    <string name="privacy_wm_loc_dms_coords">Coordinates (20°57\'54\"N 105°45\'24\"E)</string>
+    <string name="privacy_wm_loc_custom">Custom Location Text</string>
+    <string name="privacy_wm_loc_detail_label">Address Detail</string>
+    <string name="privacy_wm_loc_detail_full">Full (District, City)</string>
+    <string name="privacy_wm_loc_detail_short">Short (City)</string>
+    <string name="privacy_wm_loc_custom_hint">e.g. Hanoi, Vietnam or San Francisco</string>
     <string name="privacy_strip_xiaomi_title">Strip Xiaomi Metadata (stripXiaomiTags)</string>
     <string name="privacy_strip_xiaomi_subtitle">Keep OFF to preserve UltraHDR GainMap, Leica filter/watermark tags, and HyperOS Gallery editing (micamedit).</string>
 
