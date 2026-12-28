@@ -157,10 +157,10 @@ data class SpoofConfig(
             }.toFloat()
 
             return when {
-                effectiveLen <= 18f -> 1.0f
-                effectiveLen <= 22f -> 0.88f
-                effectiveLen <= 27f -> 0.78f
-                else -> (21.0f / effectiveLen).coerceIn(0.62f, 0.74f)
+                effectiveLen <= 17f -> 1.0f
+                effectiveLen <= 21f -> 0.86f
+                effectiveLen <= 25f -> 0.76f
+                else -> (19.5f / effectiveLen).coerceIn(0.60f, 0.72f)
             }
         }
 

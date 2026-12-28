@@ -377,6 +377,51 @@ object LocationResolver {
         return runCatching { future.get(NOMINATIM_FUTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
     }
 
+    fun wrapLocationToTwoLines(address: String, maxSingleLineChars: Int = 30): String {
+        val rawTrimmed = address.trim()
+        if (rawTrimmed.isEmpty()) return ""
+        if (rawTrimmed.contains('\n')) {
+            return rawTrimmed.split('\n')
+                .map { it.trim().replace(Regex("\\s+"), " ") }
+                .filter { it.isNotEmpty() }
+                .take(2)
+                .joinToString("\n")
+        }
+
+        val clean = rawTrimmed.replace(Regex("\\s+"), " ")
+        if (clean.length <= maxSingleLineChars) return clean
+
+        val parts = clean.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size < 2) {
+            // No commas: split at the space closest to the midpoint
+            val mid = clean.length / 2
+            val beforeMid = clean.lastIndexOf(' ', mid).takeIf { it > 8 }
+            val afterMid = clean.indexOf(' ', mid).takeIf { it > 0 }
+            val splitIdx = when {
+                beforeMid != null && afterMid != null ->
+                    if (mid - beforeMid <= afterMid - mid) beforeMid else afterMid
+                else -> beforeMid ?: afterMid ?: return clean
+            }
+            return clean.substring(0, splitIdx).trim() + "\n" + clean.substring(splitIdx + 1).trim()
+        }
+
+        // Balance line lengths across comma-separated segments
+        var bestSplit = 1
+        var bestDiff = Int.MAX_VALUE
+        for (i in 1 until parts.size) {
+            val line1 = parts.subList(0, i).joinToString(", ") + ","
+            val line2 = parts.subList(i, parts.size).joinToString(", ")
+            val diff = abs(line1.length - line2.length)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestSplit = i
+            }
+        }
+        val firstLine = parts.subList(0, bestSplit).joinToString(", ") + ","
+        val secondLine = parts.subList(bestSplit, parts.size).joinToString(", ")
+        return "$firstLine\n$secondLine"
+    }
+
     private fun JSONObject.optNonBlank(key: String): String? =
         optString(key, "").trim().takeIf { it.isNotBlank() }
 }

@@ -75,6 +75,9 @@ data class ResolvedTargets(
     val wmExifViewCls: Class<*>? = null,              // Optional Lvs/d; (WmExifView)
     val wmExifViewUpdateMethod: Method? = null,       // Optional Lvs/d;->o(I, String, F, I)V
     val wmMixTextViewCls: Class<*>? = null,           // Optional Lvs/l; (WmMixTextView)
+    val wmLocationViewCls: Class<*>? = null,          // Optional Lvs/j; (WmLocationView)
+    val wmLocationWrapMethod: Method? = null,         // Optional Lvs/j;->q(Context, String, LinkedHashMap, Lus/a$a, String)String
+    val wmMixLocationWrapMethod: Method? = null,      // Optional Lvs/l;->q(Context, String, LinkedHashMap, Lus/a$a, String)String
     val wmDecorTextUpdateMethod: Method? = null       // Optional LDs/c;->e(LCs/a;)V
 ) {
     fun hasCoreExifTargets(): Boolean {
@@ -128,7 +131,7 @@ object DexResolver {
     private const val TARGET_680022300_VERSION_CODE = 680022300L
     private const val TARGET_680022300_VERSION_NAME = "6.8.002230.0"
 
-    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v8"
+    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v9"
 
     private const val K_EXIF_CLS = "dex_exif_cls"
     private const val K_EXIF_SYNC = "dex_exif_sync"
@@ -169,6 +172,9 @@ object DexResolver {
     private const val K_WM_EXIF_VIEW_CLS = "dex_wm_exif_view_cls"
     private const val K_WM_EXIF_VIEW_UPD = "dex_wm_exif_view_upd"
     private const val K_WM_MIX_VIEW_CLS = "dex_wm_mix_view_cls"
+    private const val K_WM_LOC_VIEW_CLS = "dex_wm_loc_view_cls"
+    private const val K_WM_LOC_WRAP = "dex_wm_loc_wrap"
+    private const val K_WM_MIX_LOC_WRAP = "dex_wm_mix_loc_wrap"
     private const val K_WM_DECOR_TEXT_UPD = "dex_wm_decor_text_upd"
     private const val K_EXTRA_WM_FP = "dex_extra_wm_fp_v3"
     private const val K_EXTRA_MIVI_LIST = "dex_extra_mivi_methods"
@@ -414,6 +420,7 @@ object DexResolver {
         val wmNativeCls = runCatching { cl.loadClass("Ds.b") }.getOrNull()
         val wmExifViewCls = runCatching { cl.loadClass("vs.d") }.getOrNull()
         val wmMixTextViewCls = runCatching { cl.loadClass("vs.l") }.getOrNull()
+        val wmLocationViewCls = runCatching { cl.loadClass("vs.j") }.getOrNull()
         val decorTextCls = runCatching { cl.loadClass("Ds.c") }.getOrNull()
         val decorBeanCls = runCatching { cl.loadClass("Cs.a") }.getOrNull()
         val locUtilCls = runCatching { cl.loadClass("O5.d") }.getOrNull()
@@ -586,6 +593,9 @@ object DexResolver {
                 Int::class.javaPrimitiveType!!
             ),
             wmMixTextViewCls = wmMixTextViewCls,
+            wmLocationViewCls = wmLocationViewCls,
+            wmLocationWrapMethod = findWmLocationWrapMethod(wmLocationViewCls),
+            wmMixLocationWrapMethod = findWmLocationWrapMethod(wmMixTextViewCls),
             wmDecorTextUpdateMethod = if (decorTextCls != null && decorBeanCls != null) {
                 decorTextCls.findDeclaredWithReturn("e", Void.TYPE, decorBeanCls)
             } else null
@@ -609,6 +619,19 @@ object DexResolver {
                 m.parameterTypes.size == 4 &&
                 m.parameterTypes.any { p -> p == JSONArray::class.java }
         })?.apply { isAccessible = true }
+    }
+
+    private fun findWmLocationWrapMethod(cls: Class<*>?): Method? {
+        if (cls == null) return null
+        return cls.declaredMethods.firstOrNull { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                !Modifier.isAbstract(m.modifiers) &&
+                m.returnType == String::class.java &&
+                m.parameterTypes.size == 5 &&
+                m.parameterTypes[0] == Context::class.java &&
+                m.parameterTypes[1] == String::class.java &&
+                m.parameterTypes[4] == String::class.java
+        }?.apply { isAccessible = true }
     }
 
     private fun collectRenderEntryMethods(wmCls: Class<*>?): List<Method> {
@@ -1200,6 +1223,20 @@ object DexResolver {
 
                 val wmMixTextViewCls = wmMixTextViewClsName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
 
+                val wmLocationViewClsName = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("WmLocationView")
+                            paramCount = 0
+                            returnType = "java.lang.String"
+                        }
+                    }.firstOrNull()?.declaredClassName
+                }.getOrNull()
+
+                val wmLocationViewCls = wmLocationViewClsName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+                val wmLocationWrapMethod = findWmLocationWrapMethod(wmLocationViewCls)
+                val wmMixLocationWrapMethod = findWmLocationWrapMethod(wmMixTextViewCls)
+
                 val wmDecorTextUpdateMethod = runCatching {
                     bridge.findMethod {
                         matcher {
@@ -1258,6 +1295,9 @@ object DexResolver {
                             .putString(K_WM_EXIF_VIEW_CLS, wmExifViewCls?.name ?: "")
                             .putString(K_WM_EXIF_VIEW_UPD, serializeMethods(listOfNotNull(wmExifViewUpdateMethod)))
                             .putString(K_WM_MIX_VIEW_CLS, wmMixTextViewCls?.name ?: "")
+                            .putString(K_WM_LOC_VIEW_CLS, wmLocationViewCls?.name ?: "")
+                            .putString(K_WM_LOC_WRAP, serializeMethods(listOfNotNull(wmLocationWrapMethod)))
+                            .putString(K_WM_MIX_LOC_WRAP, serializeMethods(listOfNotNull(wmMixLocationWrapMethod)))
                             .putString(K_WM_DECOR_TEXT_UPD, serializeMethods(listOfNotNull(wmDecorTextUpdateMethod)))
                             .apply()
                     }
@@ -1319,6 +1359,9 @@ object DexResolver {
                     wmExifViewCls = wmExifViewCls,
                     wmExifViewUpdateMethod = wmExifViewUpdateMethod,
                     wmMixTextViewCls = wmMixTextViewCls,
+                    wmLocationViewCls = wmLocationViewCls,
+                    wmLocationWrapMethod = wmLocationWrapMethod,
+                    wmMixLocationWrapMethod = wmMixLocationWrapMethod,
                     wmDecorTextUpdateMethod = wmDecorTextUpdateMethod
                 )
             }
@@ -1500,6 +1543,12 @@ object DexResolver {
                 .firstOrNull()
             val wmMixTextViewCls = prefs.getString(K_WM_MIX_VIEW_CLS, null)?.takeIf { it.isNotEmpty() }
                 ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+            val wmLocationViewCls = prefs.getString(K_WM_LOC_VIEW_CLS, null)?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+            val wmLocationWrapMethod = deserializeMethods(prefs.getString(K_WM_LOC_WRAP, "").orEmpty(), cl)
+                .firstOrNull() ?: findWmLocationWrapMethod(wmLocationViewCls)
+            val wmMixLocationWrapMethod = deserializeMethods(prefs.getString(K_WM_MIX_LOC_WRAP, "").orEmpty(), cl)
+                .firstOrNull() ?: findWmLocationWrapMethod(wmMixTextViewCls)
             val wmDecorTextUpdMethod = deserializeMethods(prefs.getString(K_WM_DECOR_TEXT_UPD, "").orEmpty(), cl)
                 .firstOrNull()
 
@@ -1589,6 +1638,9 @@ object DexResolver {
                 wmExifViewCls = wmExifViewCls,
                 wmExifViewUpdateMethod = wmExifViewUpdMethod,
                 wmMixTextViewCls = wmMixTextViewCls,
+                wmLocationViewCls = wmLocationViewCls,
+                wmLocationWrapMethod = wmLocationWrapMethod,
+                wmMixLocationWrapMethod = wmMixLocationWrapMethod,
                 wmDecorTextUpdateMethod = wmDecorTextUpdMethod
             )
         } catch (_: Throwable) {
