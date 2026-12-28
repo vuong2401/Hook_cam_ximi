@@ -237,14 +237,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnRecordLogs: MaterialButton
     private lateinit var btnClearDexCache: MaterialButton
 
-    private lateinit var cardSettingsAbout: MaterialCardView
+    private lateinit var cardHomeAbout: MaterialCardView
+    private lateinit var tvAboutAppName: TextView
     private lateinit var tvAboutIntegrityBadge: TextView
     private lateinit var tvAboutVersion: TextView
-    private lateinit var tvAboutAuthorLicense: TextView
     private lateinit var tvAboutFreeNotice: TextView
     private lateinit var cardAboutSha256: MaterialCardView
+    private lateinit var tvAboutSha256Label: TextView
     private lateinit var tvAboutSha256: TextView
-    private lateinit var tvAboutSha256Hint: TextView
+    private lateinit var ivAboutCopy: ImageView
     private lateinit var btnAboutGithub: MaterialButton
     private lateinit var btnAboutLicense: MaterialButton
 
@@ -636,14 +637,15 @@ class MainActivity : AppCompatActivity() {
         btnRecordLogs = findViewById(R.id.btnRecordLogs)
         btnClearDexCache = findViewById(R.id.btnClearDexCache)
 
-        cardSettingsAbout = findViewById(R.id.cardSettingsAbout)
+        cardHomeAbout = findViewById(R.id.cardHomeAbout)
+        tvAboutAppName = findViewById(R.id.tvAboutAppName)
         tvAboutIntegrityBadge = findViewById(R.id.tvAboutIntegrityBadge)
         tvAboutVersion = findViewById(R.id.tvAboutVersion)
-        tvAboutAuthorLicense = findViewById(R.id.tvAboutAuthorLicense)
         tvAboutFreeNotice = findViewById(R.id.tvAboutFreeNotice)
         cardAboutSha256 = findViewById(R.id.cardAboutSha256)
+        tvAboutSha256Label = findViewById(R.id.tvAboutSha256Label)
         tvAboutSha256 = findViewById(R.id.tvAboutSha256)
-        tvAboutSha256Hint = findViewById(R.id.tvAboutSha256Hint)
+        ivAboutCopy = findViewById(R.id.ivAboutCopy)
         btnAboutGithub = findViewById(R.id.btnAboutGithub)
         btnAboutLicense = findViewById(R.id.btnAboutLicense)
     }
@@ -671,11 +673,11 @@ class MainActivity : AppCompatActivity() {
             BuildConfig.VERSION_CODE
         )
         val shortSha = BuildIntegrityChecker.formatShortSha256(integrityReport.actualSha256)
-        tvAboutSha256.text = getString(R.string.about_sha256_fmt, shortSha)
+        tvAboutSha256.text = shortSha
         val hasSha = integrityReport.actualSha256.isNotEmpty()
         cardAboutSha256.isClickable = hasSha
         cardAboutSha256.isFocusable = hasSha
-        tvAboutSha256Hint.visibility = if (hasSha) View.VISIBLE else View.GONE
+        ivAboutCopy.visibility = if (hasSha) View.VISIBLE else View.GONE
     }
 
     private fun setupLiquidGlassNavBar() {
@@ -869,7 +871,7 @@ class MainActivity : AppCompatActivity() {
             cardMaster, cardDeviceSpoof, cardOptical,
             cardExtendedExif, cardPrivacyGallery,
             cardSettingsAppearance, cardSettingsLiquidGlass, cardSettingsCustomBg,
-            cardSettingsColorEngine, cardSettingsDiagnostics, cardSettingsAbout
+            cardSettingsColorEngine, cardSettingsDiagnostics, cardHomeAbout
         )
 
         if (customBgActive && liquidGlass) {
@@ -893,8 +895,12 @@ class MainActivity : AppCompatActivity() {
             cardWmPreview.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
             cardFocalCalcMode.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
             cardFocalCalcMode.strokeColor = specularOutline
-            cardAboutSha256.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
-            cardAboutSha256.strokeColor = specularOutline
+            // Translucent dark well keeps SHA-256 crisp on bright/dark custom backgrounds
+            cardAboutSha256.setCardBackgroundColor(if (p.isDark) 0x38000000 else 0x14000000)
+            cardAboutSha256.strokeColor = if (p.isDark) 0x33FFFFFF else 0x1F000000
+            btnAboutLicense.backgroundTintList = ColorStateList.valueOf(
+                if (p.isDark) 0x26000000 else ColorUtils.setAlphaComponent(Color.WHITE, 0x59)
+            )
         } else {
             surfaceCards.forEach { card ->
                 card.setCardBackgroundColor(p.surfaceContainer)
@@ -908,6 +914,7 @@ class MainActivity : AppCompatActivity() {
             cardFocalCalcMode.strokeColor = p.outlineVariant
             cardAboutSha256.setCardBackgroundColor(p.surfaceContainerHigh)
             cardAboutSha256.strokeColor = p.outlineVariant
+            btnAboutLicense.backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
         }
 
         liquidGlassNavBar.applyStyle(
@@ -976,10 +983,16 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvSettingColorSpecLabel),
             findViewById<TextView>(R.id.tvSettingPaletteStyleLabel),
             findViewById<TextView>(R.id.tvSettingsDiagnosticsTitle),
-            findViewById<TextView>(R.id.tvSettingsAboutTitle),
-            tvAboutVersion, tvAboutSha256
+            tvAboutAppName, tvAboutSha256
         )
         primaryTexts.forEach { it.setTextColor(p.onSurface) }
+
+        // About card: high-contrast onSurface with alpha (readable on custom backgrounds)
+        tvAboutVersion.setTextColor(ColorUtils.setAlphaComponent(p.onSurface, (0.78f * 255).toInt()))
+        tvAboutFreeNotice.setTextColor(ColorUtils.setAlphaComponent(p.onSurface, (0.85f * 255).toInt()))
+        tvAboutSha256Label.setTextColor(ColorUtils.setAlphaComponent(p.onSurface, (0.68f * 255).toInt()))
+        ivAboutCopy.imageTintList = ColorStateList.valueOf(p.onSurface)
+        ivAboutCopy.alpha = 0.8f
 
         val secondaryTexts = listOf(
             tvHomeStatusSubtitle, tvHomeOpticalDetail, tvHomeGpsDetail,
@@ -994,8 +1007,7 @@ class MainActivity : AppCompatActivity() {
             tvFloatingNavSubtitle, tvLiquidGlassSubtitle,
             tvGlassBlurUnsupported, tvCustomBgSubtitle, tvBgBlurUnsupported,
             tvDynamicColorSubtitle,
-            findViewById<TextView>(R.id.tvDiagnosticsSubtitle),
-            tvAboutAuthorLicense, tvAboutFreeNotice, tvAboutSha256Hint
+            findViewById<TextView>(R.id.tvDiagnosticsSubtitle)
         )
         secondaryTexts.forEach { it.setTextColor(p.onSurfaceVariant) }
 
@@ -1477,18 +1489,24 @@ class MainActivity : AppCompatActivity() {
             IntegrityStatus.OFFICIAL -> {
                 tvAboutIntegrityBadge.text = getString(R.string.integrity_badge_official)
                 tvAboutIntegrityBadge.setTextColor(p.statusActiveFg)
-                tvAboutIntegrityBadge.background = pillDrawable(p.statusActiveBg, dp(999))
+                tvAboutIntegrityBadge.background = pillDrawable(p.statusActiveBg, dp(999)).apply {
+                    setStroke(dp(1), ColorUtils.setAlphaComponent(p.statusActiveFg, 96))
+                }
             }
             IntegrityStatus.SELF_BUILT_OR_DEBUG -> {
                 tvAboutIntegrityBadge.text = getString(R.string.integrity_badge_self_built)
                 tvAboutIntegrityBadge.setTextColor(p.onSurfaceVariant)
-                tvAboutIntegrityBadge.background = pillDrawable(p.surfaceContainerHigh, dp(999))
+                tvAboutIntegrityBadge.background = pillDrawable(p.surfaceContainerHigh, dp(999)).apply {
+                    setStroke(dp(1), ColorUtils.setAlphaComponent(p.onSurfaceVariant, 80))
+                }
             }
             IntegrityStatus.TAMPERED_PACKAGE,
             IntegrityStatus.UNOFFICIAL_SIGNATURE -> {
                 tvAboutIntegrityBadge.text = getString(R.string.integrity_badge_unofficial)
                 tvAboutIntegrityBadge.setTextColor(p.statusInactiveFg)
-                tvAboutIntegrityBadge.background = pillDrawable(p.statusInactiveBg, dp(999))
+                tvAboutIntegrityBadge.background = pillDrawable(p.statusInactiveBg, dp(999)).apply {
+                    setStroke(dp(1), ColorUtils.setAlphaComponent(p.statusInactiveFg, 96))
+                }
             }
         }
     }
