@@ -49,6 +49,7 @@ data class SpoofConfig(
     val watermarkLocationDetail: String = WatermarkLocationDetail.FULL.key,
     val customLocationText: String = "",
     val customOpticalEnabled: Boolean = false,
+    val hideWatermarkExif: Boolean = false,
     val focalLength35mm: String = "",
     val focalCalcMode: FocalCalcMode = FocalCalcMode.AUTO_PHONE,
     val fNumber: String = "",
@@ -115,6 +116,7 @@ data class SpoofConfig(
             .putString(KEY_WM_LOC_DETAIL, watermarkLocationDetail)
             .putString(KEY_CUSTOM_LOC_TEXT, customLocationText)
             .putBoolean(KEY_CUSTOM_OPTICAL, customOpticalEnabled)
+            .putBoolean(KEY_HIDE_WM_EXIF, hideWatermarkExif)
             .putString(KEY_FOCAL_35MM, focalLength35mm)
             .putString(KEY_FOCAL_CALC_MODE, focalCalcMode.key)
             .putString(KEY_FNUMBER, fNumber)
@@ -141,6 +143,27 @@ data class SpoofConfig(
         fun parseClampedIso(raw: String): Int? =
             raw.trim().toLongOrNull()?.takeIf { it > 0L }?.coerceAtMost(MAX_ISO.toLong())?.toInt()
 
+        fun computeDeviceNameTextScale(deviceName: String): Float {
+            val trimmed = deviceName.trim()
+            if (trimmed.isEmpty()) return 1.0f
+
+            // Uppercase characters are ~1.22x wider than lowercase (e.g. "HASSELBLAD 907X & CFV 100C")
+            val effectiveLen = trimmed.sumOf { ch ->
+                when {
+                    ch.isWhitespace() -> 0.55
+                    ch.isUpperCase() -> 1.22
+                    else -> 1.0
+                }
+            }.toFloat()
+
+            return when {
+                effectiveLen <= 18f -> 1.0f
+                effectiveLen <= 22f -> 0.88f
+                effectiveLen <= 27f -> 0.78f
+                else -> (21.0f / effectiveLen).coerceIn(0.62f, 0.74f)
+            }
+        }
+
         const val KEY_ENABLED = "enabled"
         const val KEY_MAKE = "make"
         const val KEY_MODEL = "model"
@@ -151,6 +174,7 @@ data class SpoofConfig(
         const val KEY_WM_LOC_DETAIL = "watermark_location_detail"
         const val KEY_CUSTOM_LOC_TEXT = "custom_location_text"
         const val KEY_CUSTOM_OPTICAL = "custom_optical_enabled"
+        const val KEY_HIDE_WM_EXIF = "hide_watermark_exif"
         const val KEY_FOCAL_35MM = "focal_35mm"
         const val KEY_FOCAL_CALC_MODE = "focal_calc_mode"
         const val KEY_FNUMBER = "fnumber"
@@ -186,6 +210,7 @@ data class SpoofConfig(
                 ).key,
                 customLocationText = prefs.getString(KEY_CUSTOM_LOC_TEXT, "").orEmpty(),
                 customOpticalEnabled = prefs.getBoolean(KEY_CUSTOM_OPTICAL, false),
+                hideWatermarkExif = prefs.getBoolean(KEY_HIDE_WM_EXIF, false),
                 focalLength35mm = prefs.getString(KEY_FOCAL_35MM, "").orEmpty(),
                 focalCalcMode = FocalCalcMode.fromKey(prefs.getString(KEY_FOCAL_CALC_MODE, null)),
                 fNumber = prefs.getString(KEY_FNUMBER, "").orEmpty(),

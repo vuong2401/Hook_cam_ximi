@@ -15,11 +15,13 @@ import org.json.JSONObject
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.enums.StringMatchType
 import java.io.File
+import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.ZipFile
+import kotlin.math.abs
 
 data class ApkIdentity(
     val versionCode: Long,
@@ -66,7 +68,14 @@ data class ResolvedTargets(
     val wmSetMixLocationMethod: Method? = null,       // Optional Lcom/xiaomi/cam/watermark/a;->F0(Context, String, String, String)V
     val wmSetTagLocationMethod: Method? = null,       // Optional Lcom/xiaomi/cam/watermark/a;->z0(Context, String)V
     val wmLegacyGeocoderUpdateMethod: Method? = null, // Optional LM1/f;->a(Location)V
-    val wmLegacyGeocoderGetMethod: Method? = null     // Optional LM1/f;->b(int, int, String)String
+    val wmLegacyGeocoderGetMethod: Method? = null,    // Optional LM1/f;->b(int, int, String)String
+    val wmExifSwitchMethod: Method? = null,           // Optional Lcom/xiaomi/cam/watermark/a;->k(Z)V
+    val wmSaveFontScaleMethod: Method? = null,        // Optional Lcom/xiaomi/cam/watermark/a;->P0(F)V
+    val wmTextScaleField: Field? = null,              // Optional Lvs/o;->r:F
+    val wmExifViewCls: Class<*>? = null,              // Optional Lvs/d; (WmExifView)
+    val wmExifViewUpdateMethod: Method? = null,       // Optional Lvs/d;->o(I, String, F, I)V
+    val wmMixTextViewCls: Class<*>? = null,           // Optional Lvs/l; (WmMixTextView)
+    val wmDecorTextUpdateMethod: Method? = null       // Optional LDs/c;->e(LCs/a;)V
 ) {
     fun hasCoreExifTargets(): Boolean {
         return exifSetAttrMethod != null && (exifWriteBytesMethod != null || exifSyncMethod != null)
@@ -98,7 +107,11 @@ data class ResolvedTargets(
             wmGeocoderUpdateMethod != null &&
             wmSetLocationMethod != null &&
             wmSetMixLocationMethod != null &&
-            wmSetTagLocationMethod != null
+            wmSetTagLocationMethod != null &&
+            wmExifSwitchMethod != null &&
+            wmSaveFontScaleMethod != null &&
+            wmTextScaleField != null &&
+            wmExifViewUpdateMethod != null
     }
 }
 
@@ -115,7 +128,7 @@ object DexResolver {
     private const val TARGET_680022300_VERSION_CODE = 680022300L
     private const val TARGET_680022300_VERSION_NAME = "6.8.002230.0"
 
-    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v7"
+    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v8"
 
     private const val K_EXIF_CLS = "dex_exif_cls"
     private const val K_EXIF_SYNC = "dex_exif_sync"
@@ -150,6 +163,13 @@ object DexResolver {
     private const val K_WM_SET_TAG_LOC = "dex_wm_set_tag_loc"
     private const val K_WM_LEGACY_GEO_UPD = "dex_wm_legacy_geo_upd"
     private const val K_WM_LEGACY_GEO_GET = "dex_wm_legacy_geo_get"
+    private const val K_WM_EXIF_SW = "dex_wm_exif_sw"
+    private const val K_WM_FONT_SCALE = "dex_wm_font_scale"
+    private const val K_WM_TEXT_SCALE_FIELD = "dex_wm_text_scale_field"
+    private const val K_WM_EXIF_VIEW_CLS = "dex_wm_exif_view_cls"
+    private const val K_WM_EXIF_VIEW_UPD = "dex_wm_exif_view_upd"
+    private const val K_WM_MIX_VIEW_CLS = "dex_wm_mix_view_cls"
+    private const val K_WM_DECOR_TEXT_UPD = "dex_wm_decor_text_upd"
     private const val K_EXTRA_WM_FP = "dex_extra_wm_fp_v3"
     private const val K_EXTRA_MIVI_LIST = "dex_extra_mivi_methods"
     private const val K_EXTRA_SUB_SER = "dex_extra_sub_ser"
@@ -392,6 +412,10 @@ object DexResolver {
         val wmTextBaseCls = wmModelCls?.superclass?.takeIf { it != Any::class.java && it != wmBaseCls }
             ?: runCatching { cl.loadClass("vs.o") }.getOrNull()
         val wmNativeCls = runCatching { cl.loadClass("Ds.b") }.getOrNull()
+        val wmExifViewCls = runCatching { cl.loadClass("vs.d") }.getOrNull()
+        val wmMixTextViewCls = runCatching { cl.loadClass("vs.l") }.getOrNull()
+        val decorTextCls = runCatching { cl.loadClass("Ds.c") }.getOrNull()
+        val decorBeanCls = runCatching { cl.loadClass("Cs.a") }.getOrNull()
         val locUtilCls = runCatching { cl.loadClass("O5.d") }.getOrNull()
         val wmGeocoderCls = runCatching { cl.loadClass("u5.c") }.getOrNull()
         val legacyGeocoderCls = runCatching { cl.loadClass("M1.f") }.getOrNull()
@@ -539,7 +563,32 @@ object DexResolver {
                 Int::class.javaPrimitiveType!!,
                 Int::class.javaPrimitiveType!!,
                 String::class.java
-            )
+            ),
+            wmExifSwitchMethod = wmCls?.findDeclaredWithReturn(
+                "k",
+                Void.TYPE,
+                Boolean::class.javaPrimitiveType!!
+            ),
+            wmSaveFontScaleMethod = wmCls?.findDeclaredWithReturn(
+                "P0",
+                Void.TYPE,
+                Float::class.javaPrimitiveType!!
+            ),
+            wmTextScaleField = wmTextBaseCls?.findDeclaredFieldOfType("r", Float::class.javaPrimitiveType!!)
+                ?: resolveWmTextScaleField(wmTextBaseCls, wmModelCls),
+            wmExifViewCls = wmExifViewCls,
+            wmExifViewUpdateMethod = wmExifViewCls?.findDeclaredWithReturn(
+                "o",
+                Void.TYPE,
+                Int::class.javaPrimitiveType!!,
+                String::class.java,
+                Float::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!
+            ),
+            wmMixTextViewCls = wmMixTextViewCls,
+            wmDecorTextUpdateMethod = if (decorTextCls != null && decorBeanCls != null) {
+                decorTextCls.findDeclaredWithReturn("e", Void.TYPE, decorBeanCls)
+            } else null
         )
     }
 
@@ -1057,6 +1106,110 @@ object DexResolver {
                     md?.getMethodInstance(cl)?.apply { isAccessible = true }
                 }.getOrNull()
 
+                // Group 6: Watermark EXIF switch, Exif/MixText views & Model text scale (all optional)
+                val wmExifSwitchMethod = runCatching {
+                    if (wmClassName == null) return@runCatching null
+                    val md = bridge.findMethod {
+                        matcher {
+                            declaredClass = wmClassName
+                            usingStrings("saveExifSwitch: ", "exif_switch")
+                            paramTypes("boolean")
+                            returnType = "void"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            declaredClass = wmClassName
+                            usingStrings("exif_switch")
+                            paramTypes("boolean")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmSaveFontScaleMethod = runCatching {
+                    if (wmClassName == null) return@runCatching null
+                    val md = bridge.findMethod {
+                        matcher {
+                            declaredClass = wmClassName
+                            usingStrings("saveFontScale: ", "font_scale")
+                            paramTypes("float")
+                            returnType = "void"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            declaredClass = wmClassName
+                            usingStrings("font_scale")
+                            paramTypes("float")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmTextScaleField = runCatching {
+                    resolveWmTextScaleField(wmTextBaseCls, wmModelCls)
+                }.getOrNull()
+
+                val wmExifViewUpdData = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("updateExifString start: ")
+                            paramTypes("int", "java.lang.String", "float", "int")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                }.getOrNull()
+
+                val wmExifViewClsName = wmExifViewUpdData?.declaredClassName ?: runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("WmExifView")
+                            paramCount = 0
+                            returnType = "java.lang.String"
+                        }
+                    }.firstOrNull()?.declaredClassName
+                }.getOrNull()
+
+                val wmExifViewCls = wmExifViewClsName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+
+                val wmExifViewUpdateMethod = runCatching {
+                    wmExifViewUpdData?.getMethodInstance(cl)?.apply { isAccessible = true }
+                        ?: wmExifViewCls?.declaredMethods?.firstOrNull { m ->
+                            m.returnType == Void.TYPE &&
+                                m.parameterTypes.contentEquals(
+                                    arrayOf(
+                                        Int::class.javaPrimitiveType,
+                                        String::class.java,
+                                        Float::class.javaPrimitiveType,
+                                        Int::class.javaPrimitiveType
+                                    )
+                                )
+                        }?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val wmMixTextViewClsName = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("WmMixTextView")
+                            paramCount = 0
+                            returnType = "java.lang.String"
+                        }
+                    }.firstOrNull()?.declaredClassName
+                }.getOrNull()
+
+                val wmMixTextViewCls = wmMixTextViewClsName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+
+                val wmDecorTextUpdateMethod = runCatching {
+                    bridge.findMethod {
+                        matcher {
+                            usingStrings("DEVICE_NAME", "FOCAL", "APERTURE", "ISO", "EXPOSURE")
+                            paramCount = 1
+                            returnType = "void"
+                        }
+                    }.firstOrNull()?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
                 if (cachePrefs != null &&
                     identity.fingerprint.isNotEmpty() &&
                     exifClassName != null &&
@@ -1099,6 +1252,13 @@ object DexResolver {
                             .putString(K_WM_SET_TAG_LOC, serializeMethods(listOfNotNull(wmSetTagLocationMethod)))
                             .putString(K_WM_LEGACY_GEO_UPD, serializeMethods(listOfNotNull(wmLegacyGeocoderUpdateMethod)))
                             .putString(K_WM_LEGACY_GEO_GET, serializeMethods(listOfNotNull(wmLegacyGeocoderGetMethod)))
+                            .putString(K_WM_EXIF_SW, serializeMethods(listOfNotNull(wmExifSwitchMethod)))
+                            .putString(K_WM_FONT_SCALE, serializeMethods(listOfNotNull(wmSaveFontScaleMethod)))
+                            .putString(K_WM_TEXT_SCALE_FIELD, wmTextScaleField?.name ?: "")
+                            .putString(K_WM_EXIF_VIEW_CLS, wmExifViewCls?.name ?: "")
+                            .putString(K_WM_EXIF_VIEW_UPD, serializeMethods(listOfNotNull(wmExifViewUpdateMethod)))
+                            .putString(K_WM_MIX_VIEW_CLS, wmMixTextViewCls?.name ?: "")
+                            .putString(K_WM_DECOR_TEXT_UPD, serializeMethods(listOfNotNull(wmDecorTextUpdateMethod)))
                             .apply()
                     }
                 }
@@ -1152,7 +1312,14 @@ object DexResolver {
                     wmSetMixLocationMethod = wmSetMixLocationMethod,
                     wmSetTagLocationMethod = wmSetTagLocationMethod,
                     wmLegacyGeocoderUpdateMethod = wmLegacyGeocoderUpdateMethod,
-                    wmLegacyGeocoderGetMethod = wmLegacyGeocoderGetMethod
+                    wmLegacyGeocoderGetMethod = wmLegacyGeocoderGetMethod,
+                    wmExifSwitchMethod = wmExifSwitchMethod,
+                    wmSaveFontScaleMethod = wmSaveFontScaleMethod,
+                    wmTextScaleField = wmTextScaleField,
+                    wmExifViewCls = wmExifViewCls,
+                    wmExifViewUpdateMethod = wmExifViewUpdateMethod,
+                    wmMixTextViewCls = wmMixTextViewCls,
+                    wmDecorTextUpdateMethod = wmDecorTextUpdateMethod
                 )
             }
         } catch (t: Throwable) {
@@ -1317,6 +1484,24 @@ object DexResolver {
                 .firstOrNull()
             val legacyGeoGetMethod = deserializeMethods(prefs.getString(K_WM_LEGACY_GEO_GET, "").orEmpty(), cl)
                 .firstOrNull()
+            val exifSwitchMethod = deserializeMethods(prefs.getString(K_WM_EXIF_SW, "").orEmpty(), cl)
+                .firstOrNull()
+            val saveFontScaleMethod = deserializeMethods(prefs.getString(K_WM_FONT_SCALE, "").orEmpty(), cl)
+                .firstOrNull()
+            val wmTextScaleFieldName = prefs.getString(K_WM_TEXT_SCALE_FIELD, "").orEmpty()
+            val wmTextScaleField = if (wmTextScaleFieldName.isNotEmpty()) {
+                wmTextBaseCls?.findDeclaredFieldOfType(wmTextScaleFieldName, Float::class.javaPrimitiveType!!)
+            } else {
+                resolveWmTextScaleField(wmTextBaseCls, wmModelCls)
+            }
+            val wmExifViewCls = prefs.getString(K_WM_EXIF_VIEW_CLS, null)?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+            val wmExifViewUpdMethod = deserializeMethods(prefs.getString(K_WM_EXIF_VIEW_UPD, "").orEmpty(), cl)
+                .firstOrNull()
+            val wmMixTextViewCls = prefs.getString(K_WM_MIX_VIEW_CLS, null)?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+            val wmDecorTextUpdMethod = deserializeMethods(prefs.getString(K_WM_DECOR_TEXT_UPD, "").orEmpty(), cl)
+                .firstOrNull()
 
             ResolvedTargets(
                 exifSyncMethod = prefs.getString(K_EXIF_SYNC, "")?.takeIf { it.isNotEmpty() }
@@ -1397,7 +1582,14 @@ object DexResolver {
                 wmSetMixLocationMethod = setMixLocationMethod,
                 wmSetTagLocationMethod = setTagLocationMethod,
                 wmLegacyGeocoderUpdateMethod = legacyGeoUpdMethod,
-                wmLegacyGeocoderGetMethod = legacyGeoGetMethod
+                wmLegacyGeocoderGetMethod = legacyGeoGetMethod,
+                wmExifSwitchMethod = exifSwitchMethod,
+                wmSaveFontScaleMethod = saveFontScaleMethod,
+                wmTextScaleField = wmTextScaleField,
+                wmExifViewCls = wmExifViewCls,
+                wmExifViewUpdateMethod = wmExifViewUpdMethod,
+                wmMixTextViewCls = wmMixTextViewCls,
+                wmDecorTextUpdateMethod = wmDecorTextUpdMethod
             )
         } catch (_: Throwable) {
             null
@@ -1523,7 +1715,9 @@ object DexResolver {
                         targets.wmSetDeviceMethod,
                         targets.wmSetMixExifMethod,
                         targets.wmSetStdExifMethod,
-                        targets.wmEnableIconMethod
+                        targets.wmEnableIconMethod,
+                        targets.wmExifSwitchMethod,
+                        targets.wmSaveFontScaleMethod
                     ) + targets.wmRenderEntryMethods + targets.wmLocationMethods
                     val queryTerms = listOf(
                         listOf("location") to true,
@@ -1639,6 +1833,36 @@ object DexResolver {
 
     private fun Class<*>.findDeclared(name: String, vararg params: Class<*>): Method? {
         return runCatching { getDeclaredMethod(name, *params).apply { isAccessible = true } }.getOrNull()
+    }
+
+    private fun resolveWmTextScaleField(wmTextBaseCls: Class<*>?, wmModelCls: Class<*>?): Field? {
+        val baseCls = wmTextBaseCls ?: return null
+        val floatFields = baseCls.declaredFields.filter {
+            !Modifier.isStatic(it.modifiers) && it.type == Float::class.javaPrimitiveType
+        }.onEach { it.isAccessible = true }
+        if (floatFields.isEmpty()) return null
+        if (floatFields.size == 1) return floatFields[0]
+
+        val probe = runCatching {
+            wmModelCls?.getDeclaredConstructor()?.apply { isAccessible = true }?.newInstance()
+        }.getOrNull() ?: runCatching {
+            baseCls.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+        }.getOrNull()
+
+        if (probe != null) {
+            floatFields.singleOrNull { f ->
+                runCatching { abs(f.getFloat(probe) - 1.0f) < 1e-4f }.getOrDefault(false)
+            }?.let { return it }
+        }
+        return floatFields.firstOrNull { it.name == "r" } ?: floatFields.first()
+    }
+
+    private fun Class<*>.findDeclaredFieldOfType(name: String, expectedType: Class<*>): Field? {
+        return runCatching {
+            getDeclaredField(name)
+                .takeIf { it.type == expectedType }
+                ?.apply { isAccessible = true }
+        }.getOrNull()
     }
 
     private fun Class<*>.findDeclaredWithReturn(

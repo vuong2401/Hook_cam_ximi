@@ -23,10 +23,12 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.lang.reflect.Array as ReflectArray
+import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -79,6 +81,12 @@ class CamExifModule : XposedModule() {
     private val hookedMethodKeys = ConcurrentHashMap.newKeySet<String>()
     private val appContextRef = AtomicReference<Context?>(null)
     private val lastKnownLocation = AtomicReference<Location?>(null)
+    private val baseModelTextScaleMap: MutableMap<Any, Float> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val baseDecorTextSizeMap: MutableMap<Any, Float> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val disabledByHideExifSet: MutableSet<Any> =
+        Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         if (param.packageName != TARGET_PKG) {
@@ -143,6 +151,8 @@ class CamExifModule : XposedModule() {
                 "cloudSeg=${targets.cloudWaterSetBytesMethod != null}, " +
                 "locNorm=${targets.wmLocUtilGetNormalAddrMethod != null}, locGeo=${targets.wmGeocoderUpdateMethod != null}, " +
                 "locSet=${targets.wmSetLocationMethod != null}, locLegacy=${targets.wmLegacyGeocoderGetMethod != null}, " +
+                "exifSw=${targets.wmExifSwitchMethod != null}, exifView=${targets.wmExifViewUpdateMethod != null}, " +
+                "textScale=${targets.wmTextScaleField != null}, " +
                 "renderEntries=${targets.wmRenderEntryMethods.size}, canvasDraw=${targets.wmCanvasDrawMethods.size}, " +
                 "wmLoc=${targets.wmLocationMethods.size})"
         )
@@ -371,13 +381,25 @@ class CamExifModule : XposedModule() {
         targets.wmCloudZipMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
-                if (cfg.enabled && (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps)) {
+                if (cfg.enabled) {
+                    if (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps || cfg.hideWatermarkExif) {
+                        chain.thisObject?.let { wmObj ->
+                            runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                        }
+                    } else {
+                        chain.thisObject?.let { wmObj ->
+                            runCatching { restoreWatermarkOverridesIfNeeded(wmObj, targets, cfg) }
+                        }
+                    }
+                } else {
                     chain.thisObject?.let { wmObj ->
-                        runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                        runCatching { restoreWatermarkOverridesIfNeeded(wmObj, targets, cfg) }
                     }
                 }
                 val ret = chain.proceed()
-                if (cfg.enabled && ret is ByteArray && (cfg.stripGps || shouldSpoofWatermarkLocation(cfg))) {
+                if (cfg.enabled && ret is ByteArray &&
+                    (cfg.stripGps || cfg.hideWatermarkExif || shouldSpoofWatermarkLocation(cfg))
+                ) {
                     return@tryHook processCloudWaterZipBytes(ret, cfg)
                 }
                 ret
@@ -388,7 +410,9 @@ class CamExifModule : XposedModule() {
         targets.cloudWaterSetBytesMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
-                if (!cfg.enabled || (!cfg.stripGps && !shouldSpoofWatermarkLocation(cfg))) {
+                if (!cfg.enabled ||
+                    (!cfg.stripGps && !cfg.hideWatermarkExif && !shouldSpoofWatermarkLocation(cfg))
+                ) {
                     return@tryHook chain.proceed()
                 }
 
@@ -415,8 +439,9 @@ class CamExifModule : XposedModule() {
     private fun processCloudWaterZipBytes(rawZip: ByteArray, cfg: SpoofConfig): ByteArray {
         if (!isZipBytes(rawZip)) return rawZip
         val stripGps = cfg.stripGps
+        val hideExif = cfg.hideWatermarkExif
         val spoofLoc = !stripGps && shouldSpoofWatermarkLocation(cfg)
-        if (!stripGps && !spoofLoc) return rawZip
+        if (!stripGps && !hideExif && !spoofLoc) return rawZip
 
         return runCatching {
             var modified = false
@@ -439,11 +464,25 @@ class CamExifModule : XposedModule() {
                             if (isUserConfig) {
                                 val rawStr = String(entryBytes, Charsets.UTF_8)
                                 val updatedStr = runCatching {
-                                    if (stripGps) {
-                                        sanitizeCloudWaterUserConfigJson(rawStr)
-                                    } else {
-                                        rewriteCloudWaterLocationJson(rawStr, cfg)
+                                    var cur = rawStr
+                                    var entryChanged = false
+                                    val locPatched = when {
+                                        stripGps -> sanitizeCloudWaterUserConfigJson(cur)
+                                        spoofLoc -> rewriteCloudWaterLocationJson(cur, cfg)
+                                        else -> null
                                     }
+                                    if (locPatched != null) {
+                                        cur = locPatched
+                                        entryChanged = true
+                                    }
+                                    if (hideExif) {
+                                        val exifPatched = applyHideExifToCloudWaterJson(cur)
+                                        if (exifPatched != null) {
+                                            cur = exifPatched
+                                            entryChanged = true
+                                        }
+                                    }
+                                    if (entryChanged) cur else null
                                 }.getOrNull()
                                 if (updatedStr != null) {
                                     zos.write(updatedStr.toByteArray(Charsets.UTF_8))
@@ -463,11 +502,10 @@ class CamExifModule : XposedModule() {
                 }
             }
             if (modified) {
-                if (stripGps) {
-                    Log.d(TAG, "Sanitized CLOUD_WATER userConfig.json GPS fields (stripGps=true)")
-                } else {
-                    Log.d(TAG, "Rewrote CLOUD_WATER userConfig.json location (mode=${cfg.watermarkLocationMode})")
-                }
+                Log.d(
+                    TAG,
+                    "Patched CLOUD_WATER userConfig.json (stripGps=$stripGps, hideExif=$hideExif, locMode=${cfg.watermarkLocationMode})"
+                )
                 baos.toByteArray()
             } else {
                 rawZip
@@ -540,6 +578,36 @@ class CamExifModule : XposedModule() {
             }
         }
 
+        return if (changed) json.toString() else null
+    }
+
+    private fun applyHideExifToCloudWaterJson(rawJson: String): String? {
+        val trimmed = rawJson.trim()
+        if (!trimmed.startsWith("{")) return null
+        val json = JSONObject(trimmed)
+        var changed = false
+
+        if (!json.has("exif_switch") || json.optBoolean("exif_switch", true)) {
+            json.put("exif_switch", false)
+            changed = true
+        }
+
+        val keys = ArrayList<String>()
+        val iter = json.keys()
+        while (iter.hasNext()) {
+            keys.add(iter.next())
+        }
+        for (key in keys) {
+            if (key.startsWith("mix_text_type_option_")) {
+                val optVal = json.optString(key, "")
+                if (optVal.equals("exif", ignoreCase = true) ||
+                    optVal.startsWith("exif_", ignoreCase = true)
+                ) {
+                    json.put(key, "off")
+                    changed = true
+                }
+            }
+        }
         return if (changed) json.toString() else null
     }
 
@@ -685,11 +753,20 @@ class CamExifModule : XposedModule() {
         targets.wmSetDeviceMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
-                if (!cfg.enabled) return@tryHook chain.proceed()
+                if (!cfg.enabled) {
+                    chain.thisObject?.let { wmObj ->
+                        runCatching { restoreWatermarkOverridesIfNeeded(wmObj, targets, cfg) }
+                    }
+                    return@tryHook chain.proceed()
+                }
                 val cleanName = cfg.resolveWatermarkDeviceName()
-                if (cleanName.isNotEmpty() || cfg.stripGps) {
+                if (cleanName.isNotEmpty() || cfg.stripGps || cfg.hideWatermarkExif) {
                     chain.thisObject?.let { wmObj ->
                         runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                    }
+                } else {
+                    chain.thisObject?.let { wmObj ->
+                        runCatching { restoreWatermarkOverridesIfNeeded(wmObj, targets, cfg) }
                     }
                 }
                 if (cleanName.isEmpty()) return@tryHook chain.proceed()
@@ -707,13 +784,19 @@ class CamExifModule : XposedModule() {
         targets.wmModelUpdateMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
-                if (!cfg.enabled) return@tryHook chain.proceed()
-                val cleanName = cfg.resolveWatermarkDeviceName()
                 val modelView = chain.thisObject
-                if (cleanName.isNotEmpty() || cfg.stripGps) {
+                if (!cfg.enabled) {
+                    modelView?.let { runCatching { restoreModelTextScaleIfTracked(it, targets) } }
+                    return@tryHook chain.proceed()
+                }
+                val cleanName = cfg.resolveWatermarkDeviceName()
+                if (cleanName.isNotEmpty() || cfg.stripGps || cfg.hideWatermarkExif) {
                     modelView?.let { runCatching { sanitizeWatermarkTree(it, targets, cfg) } }
                 }
-                if (cleanName.isEmpty()) return@tryHook chain.proceed()
+                if (cleanName.isEmpty()) {
+                    modelView?.let { runCatching { restoreModelTextScaleIfTracked(it, targets) } }
+                    return@tryHook chain.proceed()
+                }
 
                 val newArgs = chain.args.toTypedArray()
                 if (newArgs.size >= 2) {
@@ -722,8 +805,32 @@ class CamExifModule : XposedModule() {
                 }
                 val ret = chain.proceed(newArgs)
 
-                if (modelView != null && extractViewId(modelView, targets) == "model") {
+                if (modelView != null &&
+                    (targets.wmModelCls?.isInstance(modelView) == true || extractViewId(modelView, targets) == "model")
+                ) {
                     stripLeadingSpaceAndMargin(modelView, cleanName, targets)
+                    applyDeviceNameTextScale(modelView, cleanName, targets)
+                }
+                ret
+            }
+        }
+
+        // 2a. Keep user font_scale slider in sync as the base scale without compounding
+        targets.wmSaveFontScaleMethod?.let { m ->
+            tryHook(m) { chain ->
+                val newBase = (chain.args.getOrNull(0) as? Float)?.takeIf { it > 0f && it.isFinite() }
+                val ret = chain.proceed()
+                if (newBase != null) {
+                    runCatching { updateTrackedModelBaseScale(newBase, targets) }
+                }
+                val cfg = readConfig()
+                if (cfg.enabled) {
+                    val cleanName = cfg.resolveWatermarkDeviceName()
+                    if (cleanName.isNotEmpty() || cfg.stripGps || cfg.hideWatermarkExif) {
+                        chain.thisObject?.let { wmObj ->
+                            runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                        }
+                    }
                 }
                 ret
             }
@@ -738,16 +845,56 @@ class CamExifModule : XposedModule() {
         targets.wmRenderEntryMethods.forEach { renderMethod ->
             tryHook(renderMethod) { chain ->
                 val cfg = readConfig()
-                if (cfg.enabled && (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps)) {
+                if (cfg.enabled) {
+                    if (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps || cfg.hideWatermarkExif) {
+                        chain.thisObject?.let { wmObj ->
+                            runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
+                        }
+                    } else {
+                        chain.thisObject?.let { wmObj ->
+                            runCatching { restoreWatermarkOverridesIfNeeded(wmObj, targets, cfg) }
+                        }
+                    }
+                } else {
+                    chain.thisObject?.let { wmObj ->
+                        runCatching { restoreWatermarkOverridesIfNeeded(wmObj, targets, cfg) }
+                    }
+                }
+                val ret = chain.proceed()
+                if (cfg.enabled && ret is ByteArray &&
+                    (cfg.stripGps || cfg.hideWatermarkExif || shouldSpoofWatermarkLocation(cfg))
+                ) {
+                    return@tryHook processCloudWaterZipBytes(ret, cfg)
+                }
+                ret
+            }
+        }
+
+        // 3b. Enforce in-memory Exif node disable right after restoreFromUserConfig / saveExifSwitch
+        targets.wmExifSwitchMethod?.let { m ->
+            tryHook(m) { chain ->
+                val ret = chain.proceed()
+                val cfg = readConfig()
+                if (cfg.enabled && cfg.hideWatermarkExif) {
                     chain.thisObject?.let { wmObj ->
                         runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
                     }
                 }
-                val ret = chain.proceed()
-                if (cfg.enabled && ret is ByteArray && (cfg.stripGps || shouldSpoofWatermarkLocation(cfg))) {
-                    return@tryHook processCloudWaterZipBytes(ret, cfg)
-                }
                 ret
+            }
+        }
+
+        // 3c. Block initial/runtime Exif string population on WmExifView.o(int, String, float, int)
+        targets.wmExifViewUpdateMethod?.let { m ->
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                if (cfg.enabled && cfg.hideWatermarkExif) {
+                    chain.thisObject?.let { viewObj ->
+                        runCatching { disableAndClearExifNode(viewObj, targets) }
+                    }
+                    return@tryHook null
+                }
+                chain.proceed()
             }
         }
 
@@ -821,11 +968,12 @@ class CamExifModule : XposedModule() {
             tryHook(m) { chain ->
                 val cfg = readConfig()
                 if (!cfg.enabled) return@tryHook chain.proceed()
-                if (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps) {
+                if (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps || cfg.hideWatermarkExif) {
                     chain.thisObject?.let { wmObj ->
                         runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
                     }
                 }
+                if (cfg.hideWatermarkExif) return@tryHook null
                 if (!cfg.customOpticalEnabled) return@tryHook chain.proceed()
                 val newArgs = chain.args.toTypedArray()
                 if (newArgs.size >= 5) {
@@ -847,11 +995,12 @@ class CamExifModule : XposedModule() {
             tryHook(m) { chain ->
                 val cfg = readConfig()
                 if (!cfg.enabled) return@tryHook chain.proceed()
-                if (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps) {
+                if (cfg.resolveWatermarkDeviceName().isNotEmpty() || cfg.stripGps || cfg.hideWatermarkExif) {
                     chain.thisObject?.let { wmObj ->
                         runCatching { sanitizeWatermarkTree(wmObj, targets, cfg) }
                     }
                 }
+                if (cfg.hideWatermarkExif) return@tryHook null
                 if (!cfg.customOpticalEnabled) return@tryHook chain.proceed()
                 val newArgs = chain.args.toTypedArray()
                 if (newArgs.size >= 4) {
@@ -865,6 +1014,21 @@ class CamExifModule : XposedModule() {
                     SpoofConfig.parseClampedIso(cfg.iso)?.let { newArgs[3] = it }
                 }
                 chain.proceed(newArgs)
+            }
+        }
+
+        // 9b. Optional Collage / Decoration text item (LDs/c;->e(LCs/a;)V) auto-scale for DEVICE_NAME
+        targets.wmDecorTextUpdateMethod?.let { m ->
+            tryHook(m) { chain ->
+                val decorItem = chain.thisObject
+                if (decorItem != null) {
+                    val cfg = readConfig()
+                    val cleanName = if (cfg.enabled) cfg.resolveWatermarkDeviceName() else ""
+                    runCatching {
+                        applyDecorDeviceNameScale(decorItem, chain.args.getOrNull(0), cfg.enabled, cleanName)
+                    }
+                }
+                chain.proceed()
             }
         }
 
@@ -1374,20 +1538,52 @@ class CamExifModule : XposedModule() {
             if (m == targets.wmImgSerializeMethod) continue
             tryHook(m) { chain ->
                 val cfg = readConfig()
-                if (!cfg.enabled) return@tryHook chain.proceed()
+                val thisObj = chain.thisObject
+                if (!cfg.enabled) {
+                    if (thisObj != null &&
+                        (targets.wmModelCls?.isInstance(thisObj) == true || extractViewId(thisObj, targets) == "model")
+                    ) {
+                        runCatching { restoreModelTextScaleIfTracked(thisObj, targets) }
+                    }
+                    return@tryHook chain.proceed()
+                }
+
+                if (cfg.hideWatermarkExif && thisObj != null && isActiveWatermarkExifNode(thisObj, targets)) {
+                    runCatching { disableAndClearExifNode(thisObj, targets) }
+                    return@tryHook null
+                }
+
+                val cleanName = cfg.resolveWatermarkDeviceName()
+                var appliedModelScale: Float? = null
+                if (thisObj != null &&
+                    (targets.wmModelCls?.isInstance(thisObj) == true || extractViewId(thisObj, targets) == "model")
+                ) {
+                    appliedModelScale = if (cleanName.isNotEmpty()) {
+                        applyDeviceNameTextScale(thisObj, cleanName, targets)
+                    } else {
+                        restoreModelTextScaleIfTracked(thisObj, targets)
+                        null
+                    }
+                }
 
                 val jsonArr = chain.args.firstOrNull { it is JSONArray } as? JSONArray
                 val beforeLen = jsonArr?.length() ?: -1
                 val ret = chain.proceed()
 
                 if (jsonArr != null && beforeLen >= 0 && jsonArr.length() > beforeLen) {
-                    val cleanName = cfg.resolveWatermarkDeviceName()
                     for (idx in (jsonArr.length() - 1) downTo beforeLen) {
                         val item = jsonArr.optJSONObject(idx) ?: continue
                         val itemId = item.optString("id")
+                        if (cfg.hideWatermarkExif && isSerializedExifItem(item)) {
+                            jsonArr.remove(idx)
+                            continue
+                        }
                         if (itemId == "model" && cleanName.isNotEmpty()) {
                             item.put("text", cleanName)
                             item.put("margin_left", "0.0dp")
+                            val scaleToWrite = appliedModelScale
+                                ?: SpoofConfig.computeDeviceNameTextScale(cleanName)
+                            item.put("scale", scaleToWrite.toDouble())
                         } else if (itemId == "exif" && cfg.customOpticalEnabled) {
                             val rawText = item.optString("text")
                             if (rawText.isNotEmpty()) {
@@ -1432,6 +1628,9 @@ class CamExifModule : XposedModule() {
                     val elem = chain.thisObject
                     if (elem != null) {
                         if (cfg.resolveWatermarkDeviceName().isNotEmpty() && isXiaomiLogoElement(elem, targets)) {
+                            return@tryHook null
+                        }
+                        if (cfg.hideWatermarkExif && isActiveWatermarkExifNode(elem, targets)) {
                             return@tryHook null
                         }
                         if (cfg.stripGps) {
@@ -1520,7 +1719,9 @@ class CamExifModule : XposedModule() {
                 if (!cfg.enabled) return@tryHook chain.proceed()
                 val cleanName = cfg.resolveWatermarkDeviceName()
                 val spoofLoc = shouldSpoofWatermarkLocation(cfg)
-                if (cleanName.isEmpty() && !cfg.stripGps && !spoofLoc) return@tryHook chain.proceed()
+                if (cleanName.isEmpty() && !cfg.stripGps && !cfg.hideWatermarkExif && !spoofLoc) {
+                    return@tryHook chain.proceed()
+                }
 
                 var modified = false
                 val newArgs = chain.args.toTypedArray()
@@ -1592,6 +1793,7 @@ class CamExifModule : XposedModule() {
         if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return raw
 
         val stripGps = cfg.stripGps
+        val hideExif = cfg.hideWatermarkExif
         val spoofLoc = shouldSpoofWatermarkLocation(cfg)
         val hasWatermarkMeta = raw.contains("watermark_type") || raw.contains("cloud_json_name")
         val maybeHasLocOrGps = (stripGps || spoofLoc) && (
@@ -1602,7 +1804,11 @@ class CamExifModule : XposedModule() {
                 raw.contains("longitude", ignoreCase = true) ||
                 containsDmsCoords(raw)
             )
-        if (!hasWatermarkMeta && !maybeHasLocOrGps) return raw
+        val maybeHasExif = hideExif && (
+            raw.contains("exif", ignoreCase = true) ||
+                raw.contains("@{focal}")
+            )
+        if (!hasWatermarkMeta && !maybeHasLocOrGps && !maybeHasExif) return raw
 
         if (trimmed.startsWith("{")) {
             val json = JSONObject(trimmed)
@@ -1621,6 +1827,9 @@ class CamExifModule : XposedModule() {
                     changed = true
                 }
             }
+            if (hideExif && stripWatermarkExifFromJsonObject(json)) {
+                changed = true
+            }
             if (stripGps && stripGpsFromJsonObject(json)) {
                 changed = true
             } else if (!stripGps && spoofLoc && rewriteLocationInMiviJsonObject(json, cfg)) {
@@ -1630,8 +1839,81 @@ class CamExifModule : XposedModule() {
         }
 
         val arr = JSONArray(trimmed)
-        val changed = stripGps && stripGpsFromJsonArray(arr)
-        return if (changed) arr.toString() else raw
+        var arrChanged = false
+        if (hideExif && stripWatermarkExifFromJsonArray(arr)) {
+            arrChanged = true
+        }
+        if (stripGps && stripGpsFromJsonArray(arr)) {
+            arrChanged = true
+        }
+        return if (arrChanged) arr.toString() else raw
+    }
+
+    private fun stripWatermarkExifFromJsonObject(json: JSONObject): Boolean {
+        var changed = false
+        if (json.has("exif_switch") && json.optBoolean("exif_switch", true)) {
+            json.put("exif_switch", false)
+            changed = true
+        }
+        val keys = ArrayList<String>()
+        val iter = json.keys()
+        while (iter.hasNext()) {
+            keys.add(iter.next())
+        }
+        for (key in keys) {
+            val value = json.opt(key) ?: continue
+            if (key.startsWith("mix_text_type_option_") && value is String) {
+                if (value.equals("exif", ignoreCase = true) || value.startsWith("exif_", ignoreCase = true)) {
+                    json.put(key, "off")
+                    changed = true
+                }
+                continue
+            }
+            when (value) {
+                is JSONObject -> if (stripWatermarkExifFromJsonObject(value)) changed = true
+                is JSONArray -> if (stripWatermarkExifFromJsonArray(value)) changed = true
+            }
+        }
+        return changed
+    }
+
+    private fun stripWatermarkExifFromJsonArray(arr: JSONArray): Boolean {
+        var changed = false
+        for (idx in (arr.length() - 1) downTo 0) {
+            when (val elem = arr.opt(idx)) {
+                is JSONObject -> {
+                    if (isSerializedExifItem(elem)) {
+                        arr.remove(idx)
+                        changed = true
+                    } else if (stripWatermarkExifFromJsonObject(elem)) {
+                        changed = true
+                    }
+                }
+                is JSONArray -> if (stripWatermarkExifFromJsonArray(elem)) changed = true
+            }
+        }
+        return changed
+    }
+
+    private fun isSerializedExifItem(item: JSONObject): Boolean {
+        val id = item.optString("id")
+        if (id.equals("exif", ignoreCase = true) || id.startsWith("exif_", ignoreCase = true)) {
+            return true
+        }
+        val optType = item.optString("setting_optional_type")
+        if (optType.equals("type_exif", ignoreCase = true)) {
+            return true
+        }
+        val rawText = item.optString("text")
+        if (rawText.startsWith("@exif=", ignoreCase = true) ||
+            rawText.contains("@{focal}") ||
+            rawText.contains("@{aperture}") ||
+            rawText.contains("@{speed}") ||
+            rawText.contains("@{iso}")
+        ) {
+            return true
+        }
+        return false
     }
 
     private fun rewriteLocationInMiviJsonObject(json: JSONObject, cfg: SpoofConfig): Boolean {
@@ -1832,8 +2114,11 @@ class CamExifModule : XposedModule() {
                 runCatching {
                     f.isAccessible = true
                     val v = f.get(modelView) as? String
-                    if (v != null && v != cleanName && v.trim() == cleanName) {
-                        f.set(modelView, cleanName)
+                    if (v != null) {
+                        val trimmed = v.trim()
+                        if (v != trimmed && trimmed.equals(cleanName, ignoreCase = true)) {
+                            f.set(modelView, trimmed)
+                        }
                     }
                 }
             }
@@ -1848,6 +2133,337 @@ class CamExifModule : XposedModule() {
                         f.setFloat(modelView, 0f)
                     }
                 }
+            }
+        }
+    }
+
+    private fun resolveModelScaleField(modelView: Any, targets: ResolvedTargets): Field? {
+        targets.wmTextScaleField?.takeIf { it.declaringClass.isInstance(modelView) }?.let { return it }
+        val textBase = targets.wmTextBaseCls ?: modelView.javaClass.superclass ?: return null
+        if (textBase == Any::class.java || isFrameworkClassName(textBase.name)) return null
+        val floatFields = textBase.declaredFields.filter {
+            !Modifier.isStatic(it.modifiers) && it.type == Float::class.javaPrimitiveType
+        }.onEach { it.isAccessible = true }
+        return floatFields.firstOrNull { it.name == "r" }
+            ?: floatFields.firstOrNull { f ->
+                val v = runCatching { f.getFloat(modelView) }.getOrDefault(0f)
+                v in 0.25f..2.5f
+            }
+    }
+
+    /**
+     * Scales WmModelView textSize/scale safely via WeakHashMap<Any, Float> so repeated captures
+     * never compound-shrink the text, and switching back to a short name restores 100% base size.
+     */
+    private fun applyDeviceNameTextScale(modelView: Any, cleanName: String, targets: ResolvedTargets): Float? {
+        val scaleField = resolveModelScaleField(modelView, targets) ?: return null
+        return runCatching {
+            scaleField.isAccessible = true
+            val currentScale = scaleField.getFloat(modelView)
+            val baseScale = synchronized(baseModelTextScaleMap) {
+                baseModelTextScaleMap.getOrPut(modelView) {
+                    currentScale.takeIf { it > 0f && it.isFinite() } ?: 1.0f
+                }
+            }
+            val factor = if (cleanName.isNotEmpty()) {
+                SpoofConfig.computeDeviceNameTextScale(cleanName)
+            } else {
+                1.0f
+            }
+            val targetScale = baseScale * factor
+            if (abs(currentScale - targetScale) > 1e-4f) {
+                scaleField.setFloat(modelView, targetScale)
+            }
+            targetScale
+        }.getOrNull()
+    }
+
+    private fun restoreModelTextScaleIfTracked(modelView: Any, targets: ResolvedTargets) {
+        val baseScale = synchronized(baseModelTextScaleMap) {
+            baseModelTextScaleMap[modelView]
+        } ?: return
+        val scaleField = resolveModelScaleField(modelView, targets) ?: return
+        runCatching {
+            scaleField.isAccessible = true
+            if (abs(scaleField.getFloat(modelView) - baseScale) > 1e-4f) {
+                scaleField.setFloat(modelView, baseScale)
+            }
+        }
+    }
+
+    private fun updateTrackedModelBaseScale(newBase: Float, targets: ResolvedTargets) {
+        val snapshot = synchronized(baseModelTextScaleMap) {
+            baseModelTextScaleMap.keys.toList()
+        }
+        for (modelView in snapshot) {
+            val scaleField = resolveModelScaleField(modelView, targets) ?: continue
+            val currentVal = runCatching {
+                scaleField.isAccessible = true
+                scaleField.getFloat(modelView)
+            }.getOrNull() ?: continue
+            if (abs(currentVal - newBase) < 1e-4f) {
+                synchronized(baseModelTextScaleMap) {
+                    baseModelTextScaleMap[modelView] = newBase
+                }
+            }
+        }
+    }
+
+    private fun applyDecorDeviceNameScale(
+        decorItem: Any,
+        bean: Any?,
+        enabled: Boolean,
+        cleanName: String
+    ) {
+        val itemCls = decorItem.javaClass
+        val placeholdersField = itemCls.declaredFields.firstOrNull {
+            !Modifier.isStatic(it.modifiers) && it.type == Array<String>::class.java
+        }?.apply { isAccessible = true } ?: return
+        @Suppress("UNCHECKED_CAST")
+        val placeholders = placeholdersField.get(decorItem) as? Array<String> ?: return
+        if (placeholders.none { it == "DEVICE_NAME" }) return
+
+        if (enabled && cleanName.isNotEmpty() && bean != null) {
+            runCatching {
+                val fDev = bean.javaClass.getDeclaredField("b")
+                if (fDev.type == String::class.java) {
+                    fDev.isAccessible = true
+                    fDev.set(bean, cleanName)
+                }
+            }
+        }
+
+        val textSizeField = runCatching {
+            itemCls.getDeclaredField("x").takeIf { it.type == Float::class.javaPrimitiveType }
+        }.getOrNull()?.apply { isAccessible = true } ?: return
+
+        val curSize = textSizeField.getFloat(decorItem)
+        if ((curSize <= 0f || !curSize.isFinite()) && !baseDecorTextSizeMap.containsKey(decorItem)) {
+            return
+        }
+        val baseSize = synchronized(baseDecorTextSizeMap) {
+            baseDecorTextSizeMap.getOrPut(decorItem) { curSize }
+        }
+        val factor = if (enabled && cleanName.isNotEmpty()) {
+            SpoofConfig.computeDeviceNameTextScale(cleanName)
+        } else {
+            1.0f
+        }
+        val targetSize = baseSize * factor
+        if (abs(curSize - targetSize) > 1e-3f) {
+            textSizeField.setFloat(decorItem, targetSize)
+        }
+    }
+
+    private fun isActiveWatermarkExifNode(node: Any, targets: ResolvedTargets): Boolean {
+        if (!shouldTraverseObject(node)) return false
+        if (targets.wmCls?.isInstance(node) == true) return false
+        if (targets.wmModelCls?.isInstance(node) == true) return false
+
+        if (targets.wmExifViewCls?.isInstance(node) == true) return true
+
+        val nodeId = extractAnyNodeId(node, targets)
+        if (nodeId.equals("exif", ignoreCase = true) || nodeId.startsWith("exif_", ignoreCase = true)) {
+            return true
+        }
+
+        // Container or leaf view tagged with setting_optional_type = "type_exif"
+        if (hasDeclaredStringFieldEquals(node, "type_exif")) {
+            return true
+        }
+
+        // WmMixTextView (Lvs/l) currently configured as "exif"
+        if (isMixTextViewInExifMode(node, targets)) {
+            return true
+        }
+        return false
+    }
+
+    private fun isMixTextViewInExifMode(node: Any, targets: ResolvedTargets): Boolean {
+        val isMixCls = targets.wmMixTextViewCls?.isInstance(node) == true
+        val nodeId = extractAnyNodeId(node, targets)
+        if (!isMixCls && !nodeId.startsWith("mix_text_", ignoreCase = true)) return false
+
+        val cls = targets.wmMixTextViewCls?.takeIf { it.isInstance(node) } ?: node.javaClass
+        if (cls == Any::class.java || isFrameworkClassName(cls.name)) return false
+
+        val fieldA = runCatching {
+            cls.getDeclaredField("A").takeIf { it.type == String::class.java }?.apply { isAccessible = true }
+        }.getOrNull()
+        if (fieldA != null) {
+            val mode = (runCatching { fieldA.get(node) as? String }.getOrNull()).orEmpty()
+            return mode.equals("exif", ignoreCase = true)
+        }
+
+        for (f in cls.declaredFields) {
+            if (Modifier.isStatic(f.modifiers) || f.type != String::class.java) continue
+            val v = runCatching {
+                f.isAccessible = true
+                f.get(node) as? String
+            }.getOrNull()
+            if (v != null && v.equals("exif", ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun extractAnyNodeId(node: Any, targets: ResolvedTargets): String {
+        val baseId = extractViewId(node, targets)
+        if (baseId.isNotEmpty()) return baseId
+        return runCatching {
+            val m = node.javaClass.methods.firstOrNull {
+                it.name == "a" && it.parameterTypes.isEmpty() && it.returnType == String::class.java
+            }
+            (m?.invoke(node) as? String).orEmpty()
+        }.getOrDefault("").ifEmpty {
+            readDeclaredStringField(node, node.javaClass, "b")
+        }
+    }
+
+    private fun hasDeclaredStringFieldEquals(node: Any, expected: String): Boolean {
+        var cls: Class<*>? = node.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            for (f in cls.declaredFields) {
+                if (Modifier.isStatic(f.modifiers) || f.type != String::class.java) continue
+                val v = runCatching {
+                    f.isAccessible = true
+                    f.get(node) as? String
+                }.getOrNull()
+                if (v != null && v.equals(expected, ignoreCase = true)) return true
+            }
+            cls = cls.superclass
+        }
+        return false
+    }
+
+    private fun readWatermarkNodeEnabled(node: Any): Boolean? {
+        runCatching {
+            val getter = node.javaClass.methods.firstOrNull {
+                it.name == "p1" && it.parameterTypes.isEmpty() && it.returnType == Boolean::class.javaPrimitiveType
+            }
+            if (getter != null) {
+                return getter.invoke(node) as? Boolean
+            }
+        }
+        var cls: Class<*>? = node.javaClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            val fieldName = if (cls.simpleName == "h") "p" else "d"
+            val f = runCatching {
+                cls.getDeclaredField(fieldName).takeIf { it.type == Boolean::class.javaPrimitiveType }
+            }.getOrNull()
+            if (f != null) {
+                return runCatching {
+                    f.isAccessible = true
+                    f.getBoolean(node)
+                }.getOrNull()
+            }
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    private fun setWatermarkNodeEnabled(node: Any, enabled: Boolean) {
+        val invoked = runCatching {
+            var cls: Class<*>? = node.javaClass
+            var setter: Method? = null
+            while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+                val candidates = cls.declaredMethods.filter {
+                    !Modifier.isStatic(it.modifiers) &&
+                        !Modifier.isAbstract(it.modifiers) &&
+                        it.returnType == Void.TYPE &&
+                        it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                }
+                setter = candidates.firstOrNull { it.name == "d" } ?: candidates.singleOrNull()
+                if (setter != null) break
+                cls = cls.superclass
+            }
+            if (setter != null) {
+                setter.isAccessible = true
+                setter.invoke(node, enabled)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+
+        if (!invoked) {
+            var cls: Class<*>? = node.javaClass
+            while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+                for (fname in listOf("d", "p")) {
+                    val f = runCatching {
+                        cls.getDeclaredField(fname).takeIf { it.type == Boolean::class.javaPrimitiveType }
+                    }.getOrNull()
+                    if (f != null) {
+                        runCatching {
+                            f.isAccessible = true
+                            f.setBoolean(node, enabled)
+                        }
+                        return
+                    }
+                }
+                cls = cls.superclass
+            }
+        }
+    }
+
+    private fun clearExifTextOnNode(node: Any, targets: ResolvedTargets) {
+        val textBase = targets.wmTextBaseCls ?: return
+        if (!textBase.isInstance(node)) return
+        val setter = textBase.declaredMethods.singleOrNull {
+            !Modifier.isStatic(it.modifiers) &&
+                !Modifier.isAbstract(it.modifiers) &&
+                it.returnType == Void.TYPE &&
+                it.parameterTypes.size == 1 &&
+                it.parameterTypes[0] == String::class.java
+        }
+        if (setter != null) {
+            runCatching {
+                setter.isAccessible = true
+                setter.invoke(node, "")
+            }
+            return
+        }
+        runCatching {
+            val f = textBase.getDeclaredField("p")
+            if (f.type == String::class.java) {
+                f.isAccessible = true
+                f.set(node, "")
+            }
+        }
+    }
+
+    private fun disableAndClearExifNode(node: Any, targets: ResolvedTargets) {
+        val wasEnabled = readWatermarkNodeEnabled(node)
+        if (wasEnabled == true) {
+            disabledByHideExifSet.add(node)
+        }
+        setWatermarkNodeEnabled(node, false)
+        clearExifTextOnNode(node, targets)
+    }
+
+    private fun restoreWatermarkOverridesIfNeeded(root: Any, targets: ResolvedTargets, cfg: SpoofConfig) {
+        val restoreExif = !cfg.enabled || !cfg.hideWatermarkExif
+        val restoreScale = !cfg.enabled || cfg.resolveWatermarkDeviceName().isEmpty()
+
+        if (restoreExif) {
+            val trackedDisabled = synchronized(disabledByHideExifSet) {
+                disabledByHideExifSet.toList()
+            }
+            for (node in trackedDisabled) {
+                runCatching { setWatermarkNodeEnabled(node, true) }
+                disabledByHideExifSet.remove(node)
+            }
+        }
+
+        if (restoreScale) {
+            val trackedModels = synchronized(baseModelTextScaleMap) {
+                baseModelTextScaleMap.keys.toList()
+            }
+            for (modelView in trackedModels) {
+                restoreModelTextScaleIfTracked(modelView, targets)
+            }
+            if (targets.wmModelCls?.isInstance(root) == true) {
+                restoreModelTextScaleIfTracked(root, targets)
             }
         }
     }
@@ -1876,8 +2492,15 @@ class CamExifModule : XposedModule() {
      * leaf nodes from parent container lists/arrays before layout measurement & rendering.
      */
     private fun sanitizeWatermarkTree(root: Any, targets: ResolvedTargets, cfg: SpoofConfig) {
-        val stripLogo = cfg.resolveWatermarkDeviceName().isNotEmpty()
+        val cleanName = cfg.resolveWatermarkDeviceName()
+        val stripLogo = cleanName.isNotEmpty()
         val stripGps = cfg.stripGps
+        val hideExif = cfg.hideWatermarkExif
+
+        if (!hideExif || !stripLogo) {
+            restoreWatermarkOverridesIfNeeded(root, targets, cfg)
+        }
+
         val enableIcon = targets.wmEnableIconMethod
         if (stripLogo && enableIcon != null && enableIcon.declaringClass.isInstance(root)) {
             runCatching { enableIcon.invoke(root, "mi_logo", "mi_logo_switch", false) }
@@ -1888,6 +2511,8 @@ class CamExifModule : XposedModule() {
 
         val visited = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
         val queue = ArrayDeque<Pair<Any, Int>>()
+        val candidateMixContainers = ArrayList<Pair<String, Any>>()
+        val disabledMixExifIds = HashSet<String>()
         visited.add(root)
         queue.addLast(root to 0)
 
@@ -1897,6 +2522,30 @@ class CamExifModule : XposedModule() {
         while (queue.isNotEmpty() && visited.size < 800) {
             val (curr, depth) = queue.removeFirst()
             if (depth > 14) continue
+
+            if (targets.wmModelCls?.isInstance(curr) == true || extractViewId(curr, targets) == "model") {
+                if (cleanName.isNotEmpty()) {
+                    stripLeadingSpaceAndMargin(curr, cleanName, targets)
+                    applyDeviceNameTextScale(curr, cleanName, targets)
+                } else {
+                    restoreModelTextScaleIfTracked(curr, targets)
+                }
+            }
+
+            if (hideExif) {
+                val anyId = extractAnyNodeId(curr, targets)
+                if (anyId.startsWith("mix_text_", ignoreCase = true) &&
+                    targets.wmMixTextViewCls?.isInstance(curr) != true
+                ) {
+                    candidateMixContainers.add(anyId to curr)
+                }
+                if (isActiveWatermarkExifNode(curr, targets)) {
+                    disableAndClearExifNode(curr, targets)
+                    if (anyId.startsWith("mix_text_", ignoreCase = true)) {
+                        disabledMixExifIds.add(anyId)
+                    }
+                }
+            }
 
             val currId = if (stripGps) extractViewId(curr, targets) else ""
             val currIsLocNode = stripGps && isLocationOrGpsKey(currId)
@@ -2076,6 +2725,14 @@ class CamExifModule : XposedModule() {
                     }
                 }
                 cls = cls.superclass
+            }
+        }
+
+        if (hideExif && disabledMixExifIds.isNotEmpty()) {
+            for ((cid, container) in candidateMixContainers) {
+                if (cid in disabledMixExifIds) {
+                    disableAndClearExifNode(container, targets)
+                }
             }
         }
 

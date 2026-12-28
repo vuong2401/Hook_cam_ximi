@@ -157,7 +157,7 @@ object LogExporter {
             appendLine("LSPosed Service : $lsposedInfo")
             appendLine("--- Active SpoofConfig (Sanitized) ---")
             appendLine("enabled=${config.enabled}, make=${config.make}, model=${config.model}, customWm=${config.customWatermarkText}")
-            appendLine("customOptical=${config.customOpticalEnabled}, focal35=${config.focalLength35mm}, focalMode=${config.focalCalcMode.key}, fNumber=${config.fNumber}, exposure=${config.exposureTime}, iso=${config.iso}")
+            appendLine("customOptical=${config.customOpticalEnabled}, hideWtmExif=${config.hideWatermarkExif}, focal35=${config.focalLength35mm}, focalMode=${config.focalCalcMode.key}, fNumber=${config.fNumber}, exposure=${config.exposureTime}, iso=${config.iso}")
             appendLine("stripGps=${config.stripGps}, stripXiaomiTags=${config.stripXiaomiTags}")
             appendLine("locationMode=${config.watermarkLocationMode}, locationDetail=${config.watermarkLocationDetail}, hasCustomLoc=${config.customLocationText.isNotBlank()}")
             appendLine("extendedModes: Software=${config.softwareMode}, LensMake=${config.lensMakeMode}, LensModel=${config.lensModelMode}, Artist=${config.artistMode}, Copyright=${config.copyrightMode}, UserComment=${config.userCommentMode}")

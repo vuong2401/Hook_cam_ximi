@@ -54,6 +54,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.divider.MaterialDivider
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
@@ -173,6 +174,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swCustomOptical: MaterialSwitch
     private lateinit var tvOpticalSubtitle: TextView
     private lateinit var layoutOpticalFields: LinearLayout
+    private lateinit var divOpticalHideWtm: MaterialDivider
+    private lateinit var switchHideWtmExif: MaterialSwitch
+    private lateinit var tvHideWtmExifSubtitle: TextView
     private lateinit var tilFocal35: TextInputLayout
     private lateinit var tilFNumber: TextInputLayout
     private lateinit var tilExposure: TextInputLayout
@@ -602,6 +606,9 @@ class MainActivity : AppCompatActivity() {
         swCustomOptical = findViewById(R.id.swCustomOptical)
         tvOpticalSubtitle = findViewById(R.id.tvOpticalSubtitle)
         layoutOpticalFields = findViewById(R.id.layoutOpticalFields)
+        divOpticalHideWtm = findViewById(R.id.divOpticalHideWtm)
+        switchHideWtmExif = findViewById(R.id.switchHideWtmExif)
+        tvHideWtmExifSubtitle = findViewById(R.id.tvHideWtmExifSubtitle)
         tilFocal35 = findViewById(R.id.tilFocal35)
         tilFNumber = findViewById(R.id.tilFNumber)
         tilExposure = findViewById(R.id.tilExposure)
@@ -1053,7 +1060,7 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvInfoOsLabel),
             findViewById<TextView>(R.id.tvInfoCameraLabel),
             findViewById<TextView>(R.id.tvInfoModuleLabel),
-            tvMasterSubtitle, tvOpticalSubtitle,
+            tvMasterSubtitle, tvOpticalSubtitle, tvHideWtmExifSubtitle,
             findViewById<TextView>(R.id.tvExtendedSubtitle),
             tvStripGpsSubtitle, tvStripXiaomiSubtitle,
             tvFloatingNavSubtitle, tvLiquidGlassSubtitle,
@@ -1079,10 +1086,11 @@ class MainActivity : AppCompatActivity() {
             R.id.divSetColor1, R.id.divSetColor2
         )
         dividers.forEach { id -> findViewById<View>(id)?.setBackgroundColor(p.outlineVariant) }
+        divOpticalHideWtm.dividerColor = p.outlineVariant
 
         // Switches
         val switches = listOf(
-            swEnabled, swCustomOptical, swStripGps, swStripXiaomi,
+            swEnabled, swCustomOptical, switchHideWtmExif, swStripGps, swStripXiaomi,
             swFloatingNav, swLiquidGlass, swDynamicColor
         )
         switches.forEach { sw -> styleSwitch(sw, p) }
@@ -1405,6 +1413,10 @@ class MainActivity : AppCompatActivity() {
 
         swCustomOptical.setOnCheckedChangeListener { _, isChecked ->
             layoutOpticalFields.visibility = if (isChecked) View.VISIBLE else View.GONE
+            if (!isBindingUi) updateHomeSummary()
+        }
+
+        switchHideWtmExif.setOnCheckedChangeListener { _, _ ->
             if (!isBindingUi) updateHomeSummary()
         }
 
@@ -2427,6 +2439,7 @@ class MainActivity : AppCompatActivity() {
 
         swCustomOptical.isChecked = cfg.customOpticalEnabled
         layoutOpticalFields.visibility = if (cfg.customOpticalEnabled) View.VISIBLE else View.GONE
+        switchHideWtmExif.isChecked = cfg.hideWatermarkExif
         selectedFocalCalcMode = cfg.focalCalcMode
         etFocal35.setText(cfg.focalLength35mm)
         etFNumber.setText(cfg.fNumber)
@@ -2498,6 +2511,7 @@ class MainActivity : AppCompatActivity() {
             },
             customLocationText = etCustomLocation.text?.toString().orEmpty().trim(),
             customOpticalEnabled = swCustomOptical.isChecked,
+            hideWatermarkExif = switchHideWtmExif.isChecked,
             focalLength35mm = etFocal35.text?.toString().orEmpty().trim(),
             focalCalcMode = selectedFocalCalcMode,
             fNumber = etFNumber.text?.toString().orEmpty().trim(),
@@ -2617,11 +2631,21 @@ class MainActivity : AppCompatActivity() {
                 cfg.exposureTime.takeIf { it.isNotEmpty() }?.let { add(it) }
                 cfg.iso.takeIf { it.isNotEmpty() }?.let { add("ISO $it") }
             }
-            tvHomeOpticalDetail.text = if (parts.isNotEmpty()) {
+            val baseDetail = if (parts.isNotEmpty()) {
                 parts.joinToString("  •  ")
             } else {
                 getString(R.string.home_optical_detail_on_empty)
             }
+            tvHomeOpticalDetail.text = if (cfg.hideWatermarkExif) {
+                "$baseDetail  •  ${getString(R.string.home_optical_wtm_hidden_suffix)}"
+            } else {
+                baseDetail
+            }
+        } else if (cfg.hideWatermarkExif) {
+            tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_wtm_hidden)
+            tvHomeOpticalBadge.setTextColor(palette.statusActiveFg)
+            tvHomeOpticalBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+            tvHomeOpticalDetail.text = getString(R.string.home_optical_detail_wtm_hidden)
         } else {
             tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_off)
             tvHomeOpticalBadge.setTextColor(palette.onSurfaceVariant)

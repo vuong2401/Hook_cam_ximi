@@ -32,8 +32,11 @@
     <string name="home_optical_title">Optical</string>
     <string name="home_optical_badge_on">Custom</string>
     <string name="home_optical_badge_off">Default</string>
+    <string name="home_optical_badge_wtm_hidden">Hidden on frame</string>
     <string name="home_optical_detail_on_empty">Overriding camera EXIF &amp; watermark optics</string>
     <string name="home_optical_detail_off">Keeping native camera optical parameters</string>
+    <string name="home_optical_detail_wtm_hidden">Keeping native EXIF • Specs hidden on watermark frame</string>
+    <string name="home_optical_wtm_hidden_suffix">Hidden on watermark</string>
 
     <string name="home_gps_title">GPS</string>
     <string name="home_gps_badge_strip">Location stripped</string>
@@ -85,6 +88,8 @@
 
     <string name="spoof_optical_switch">Custom Camera Parameters (EXIF + Watermark)</string>
     <string name="spoof_optical_subtitle">OFF = keep real camera optics. ON = override and print directly on watermark.</string>
+    <string name="spoof_hide_wtm_exif_switch">Hide specs on Watermark</string>
+    <string name="spoof_hide_wtm_exif_subtitle">Hide focal length, aperture, shutter speed, and ISO on the watermark frame while keeping full EXIF.</string>
     <string name="spoof_hint_focal">Focal length (mm, e.g. 50)</string>
     <string name="spoof_hint_fnumber">Aperture (e.g. 1.4)</string>
     <string name="spoof_hint_exposure">Shutter speed (e.g. 1/250)</string>

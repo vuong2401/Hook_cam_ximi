@@ -32,8 +32,11 @@
     <string name="home_optical_title">Quang học</string>
     <string name="home_optical_badge_on">Đang tùy biến</string>
     <string name="home_optical_badge_off">Mặc định</string>
+    <string name="home_optical_badge_wtm_hidden">Ẩn trên khung</string>
     <string name="home_optical_detail_on_empty">Đang tùy biến thông số EXIF &amp; Watermark</string>
     <string name="home_optical_detail_off">Giữ nguyên thông số quang học thật của camera</string>
+    <string name="home_optical_detail_wtm_hidden">Giữ EXIF thật • Đã ẩn thông số trên khung Watermark</string>
+    <string name="home_optical_wtm_hidden_suffix">Ẩn trên khung Watermark</string>
 
     <string name="home_gps_title">GPS</string>
     <string name="home_gps_badge_strip">Đã xóa vị trí</string>
@@ -85,6 +88,8 @@
 
     <string name="spoof_optical_switch">Tùy chỉnh thông số Camera (EXIF + Watermark)</string>
     <string name="spoof_optical_subtitle">Tắt = giữ nguyên thông số thật của camera. Bật = sửa và in trực tiếp lên khung Watermark.</string>
+    <string name="spoof_hide_wtm_exif_switch">Ẩn thông số trên Watermark</string>
+    <string name="spoof_hide_wtm_exif_subtitle">Ẩn tiêu cự, khẩu độ, tốc màn trập, ISO khỏi khung ảnh nhưng vẫn giữ đủ trong EXIF.</string>
     <string name="spoof_hint_focal">Tiêu cự (mm, VD: 50)</string>
     <string name="spoof_hint_fnumber">Khẩu độ (VD: 1.4)</string>
     <string name="spoof_hint_exposure">Tốc màn trập (VD: 1/250)</string>
