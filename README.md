@@ -101,5 +101,5 @@ app/src/main/java/io/github/camexifspoofer/
 
 ### 🔐 Verify Official Release
 - Package Name: `io.github.camexifspoofer`
-- Signing Certificate SHA-256: `<PASTE_YOUR_KEYSTORE_SHA256_AFTER_CREATION>`
+- Signing Certificate SHA-256: `32:E3:05:A9:14:7F:96:FD:EB:65:A1:88:56:27:1E:D6:0B:BA:B9:76:D8:02:88:B5:E3:EF:49:B7:0E:B2:44:F3`
 - Verify the `.apk` file SHA-256 hash against the `checksums.txt` file attached to each GitHub Release.
