@@ -1,5 +1,7 @@
 # CamExifSpoofer
 
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 **[🇻🇳 Tiếng Việt](#-tiếng-việt) • [🇬🇧 English](#-english)**
 
 ---
@@ -42,6 +44,16 @@ app/src/main/java/io/github/camexifspoofer/
 └── ui/             # Giao diện Material 3, Liquid Glass, cắt ảnh nền & quản lý chủ đề
 ```
 
+### ⚠️ Thông báo miễn phí / Free & Open Source Notice
+**CamExifSpoofer** hoàn toàn **MIỄN PHÍ** và phát hành mã nguồn mở theo giấy phép **[GNU GPL-3.0](LICENSE)**.
+- Nếu bạn phải trả tiền để mua ứng dụng này, **bạn đã bị lừa** — hãy yêu cầu hoàn tiền và tải bản chính chủ tại [GitHub Releases](https://github.com/vuong2401/Hook_cam_ximi/releases).
+- Mọi hành vi phân phối lại bản sửa đổi mà **không công khai mã nguồn theo GPL-3.0** hoặc **xóa thông tin bản quyền tác giả** đều vi phạm giấy phép và sẽ bị yêu cầu gỡ bỏ (DMCA Takedown).
+
+### 🔐 Xác minh bản chính chủ (Verify Official Release)
+- Package Name: `io.github.camexifspoofer`
+- Signing Certificate SHA-256: `<DÁN_SHA256_KEYSTORE_CỦA_BẠN_SAU_KHI_TẠO>`
+- Đối chiếu mã SHA-256 của file `.apk` với tệp `checksums.txt` đính kèm trong mỗi bản Release.
+
 ---
 
 ## 🇬🇧 English
@@ -81,3 +93,13 @@ app/src/main/java/io/github/camexifspoofer/
 ├── service/        # Background ForegroundService for live logcat recording
 └── ui/             # Material 3 UI, Liquid Glass controls, image cropper & theme engine
 ```
+
+### ⚠️ Free & Open Source Notice (GNU GPL-3.0)
+**CamExifSpoofer** is completely **FREE** and open-source software released under the **[GNU GPL-3.0](LICENSE)** license.
+- If you paid money to purchase this app, **you have been scammed** — request a refund and download the official release from [GitHub Releases](https://github.com/vuong2401/Hook_cam_ximi/releases).
+- Any redistribution of modified builds **without disclosing the source code under GPL-3.0** or **removing author copyright notices** violates the license and will be subject to a DMCA Takedown.
+
+### 🔐 Verify Official Release
+- Package Name: `io.github.camexifspoofer`
+- Signing Certificate SHA-256: `<PASTE_YOUR_KEYSTORE_SHA256_AFTER_CREATION>`
+- Verify the `.apk` file SHA-256 hash against the `checksums.txt` file attached to each GitHub Release.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vuong2401 (https://github.com/vuong2401/Hook_cam_ximi)
+
 package io.github.camexifspoofer.ui
 
 import android.app.Dialog

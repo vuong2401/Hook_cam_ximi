@@ -222,4 +222,23 @@
     <string name="toast_master_enabled">Đã bật giả lập CamExifSpoofer</string>
     <string name="toast_master_disabled">Đã tắt giả lập CamExifSpoofer</string>
     <string name="toast_restart_failed">Chưa force-stop được Camera (hãy kiểm tra quyền Root).</string>
+
+    <!-- Integrity Verification & Open-Source License -->
+    <string name="integrity_warning_title">Cảnh báo: Bản cài đặt không chính chủ</string>
+    <string name="integrity_warning_body">Ứng dụng này có chữ ký hoặc tên gói khác với bản phát hành chính thức. Nếu bạn phải trả tiền để mua, bạn đã bị lừa. Hãy tải miễn phí tại GitHub chính chủ.</string>
+    <string name="integrity_btn_open_github">Mở GitHub chính chủ</string>
+    <string name="integrity_badge_official">Bản chính chủ ✓</string>
+    <string name="integrity_badge_self_built">Bản tự build / Debug</string>
+    <string name="integrity_badge_unofficial">Không chính chủ ⚠</string>
+
+    <string name="settings_about_title">Thông tin &amp; Bản quyền</string>
+    <string name="about_version_fmt">CamExifSpoofer v%1$s (versionCode: %2$d)</string>
+    <string name="about_author_license">Tác giả: vuong2401 • Giấy phép: GNU GPL-3.0</string>
+    <string name="about_free_notice">Hoàn toàn miễn phí &amp; mã nguồn mở. Nếu bạn phải trả tiền để mua ứng dụng này, bạn đã bị lừa.</string>
+    <string name="about_sha256_fmt">SHA-256: %1$s</string>
+    <string name="about_sha256_tap_hint">Chạm để sao chép đầy đủ chữ ký SHA-256</string>
+    <string name="about_sha256_copied_toast">Đã sao chép mã SHA-256</string>
+    <string name="about_btn_github">GitHub chính chủ</string>
+    <string name="about_btn_gpl_license">Giấy phép GPL-3.0</string>
+    <string name="toast_open_url_failed">Không tìm thấy trình duyệt để mở liên kết</string>
 </resources>

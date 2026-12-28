@@ -15,14 +15,35 @@ android {
         targetSdk = 36
         versionCode = buildVersionCode
         versionName = buildVersionName
+
+        val officialSha256 = System.getenv("OFFICIAL_SIGNING_SHA256")
+            ?.replace(":", "")
+            ?.replace(Regex("\\s+"), "")
+            ?.uppercase()
+            .orEmpty()
+        buildConfigField("String", "OFFICIAL_SIGNING_SHA256", "\"$officialSha256\"")
+        buildConfigField("String", "OFFICIAL_REPO_URL", "\"https://github.com/vuong2401/Hook_cam_ximi\"")
     }
 
     buildFeatures {
         buildConfig = true
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("KEYSTORE_PATH")
+        if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

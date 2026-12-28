@@ -1,6 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vuong2401 (https://github.com/vuong2401/Hook_cam_ximi)
+
 package io.github.camexifspoofer.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -62,6 +67,9 @@ import io.github.camexifspoofer.model.PresetRepository
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.camexifspoofer.model.TagMode
 import io.github.camexifspoofer.service.LogRecorderService
+import io.github.camexifspoofer.util.BuildIntegrityChecker
+import io.github.camexifspoofer.util.IntegrityReport
+import io.github.camexifspoofer.util.IntegrityStatus
 import io.github.libxposed.service.XposedService
 import java.io.File
 import java.io.FileOutputStream
@@ -103,6 +111,12 @@ class MainActivity : AppCompatActivity() {
     )
 
     // Tab 1: Home (Status Display Only)
+    private lateinit var cardHomeIntegrityWarning: MaterialCardView
+    private lateinit var ivHomeIntegrityWarning: ImageView
+    private lateinit var tvHomeIntegrityTitle: TextView
+    private lateinit var tvHomeIntegrityBody: TextView
+    private lateinit var btnHomeIntegrityGithub: MaterialButton
+
     private lateinit var cardHomeStatus: MaterialCardView
     private lateinit var tvHomeStatusTitle: TextView
     private lateinit var tvHomeMasterBadge: TextView
@@ -223,6 +237,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnRecordLogs: MaterialButton
     private lateinit var btnClearDexCache: MaterialButton
 
+    private lateinit var cardSettingsAbout: MaterialCardView
+    private lateinit var tvAboutIntegrityBadge: TextView
+    private lateinit var tvAboutVersion: TextView
+    private lateinit var tvAboutAuthorLicense: TextView
+    private lateinit var tvAboutFreeNotice: TextView
+    private lateinit var cardAboutSha256: MaterialCardView
+    private lateinit var tvAboutSha256: TextView
+    private lateinit var tvAboutSha256Hint: TextView
+    private lateinit var btnAboutGithub: MaterialButton
+    private lateinit var btnAboutLicense: MaterialButton
+
+    private lateinit var integrityReport: IntegrityReport
     private lateinit var palette: ThemePalette
     private var currentTab: Int = TAB_HOME
     private var lastSysBarBottom: Int = 0
@@ -336,6 +362,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         palette = ThemeColorEngine.resolve(this)
+        integrityReport = BuildIntegrityChecker.verify(this)
         setContentView(R.layout.activity_main)
 
         currentTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, TAB_HOME)
@@ -349,6 +376,7 @@ class MainActivity : AppCompatActivity() {
         setupLiquidGlassNavBar()
         buildExtendedRows()
         populateDeviceInfoCard()
+        populateIntegrityAndAboutInfo()
         bindSettingsValues()
         applyEdgeToEdgeInsets()
         setupListeners()
@@ -483,6 +511,12 @@ class MainActivity : AppCompatActivity() {
         )
 
         // Tab 1: Home
+        cardHomeIntegrityWarning = findViewById(R.id.cardHomeIntegrityWarning)
+        ivHomeIntegrityWarning = findViewById(R.id.ivHomeIntegrityWarning)
+        tvHomeIntegrityTitle = findViewById(R.id.tvHomeIntegrityTitle)
+        tvHomeIntegrityBody = findViewById(R.id.tvHomeIntegrityBody)
+        btnHomeIntegrityGithub = findViewById(R.id.btnHomeIntegrityGithub)
+
         cardHomeStatus = findViewById(R.id.cardHomeStatus)
         tvHomeStatusTitle = findViewById(R.id.tvHomeStatusTitle)
         tvHomeMasterBadge = findViewById(R.id.tvHomeMasterBadge)
@@ -601,6 +635,17 @@ class MainActivity : AppCompatActivity() {
         tvRecordLogStatus = findViewById(R.id.tvRecordLogStatus)
         btnRecordLogs = findViewById(R.id.btnRecordLogs)
         btnClearDexCache = findViewById(R.id.btnClearDexCache)
+
+        cardSettingsAbout = findViewById(R.id.cardSettingsAbout)
+        tvAboutIntegrityBadge = findViewById(R.id.tvAboutIntegrityBadge)
+        tvAboutVersion = findViewById(R.id.tvAboutVersion)
+        tvAboutAuthorLicense = findViewById(R.id.tvAboutAuthorLicense)
+        tvAboutFreeNotice = findViewById(R.id.tvAboutFreeNotice)
+        cardAboutSha256 = findViewById(R.id.cardAboutSha256)
+        tvAboutSha256 = findViewById(R.id.tvAboutSha256)
+        tvAboutSha256Hint = findViewById(R.id.tvAboutSha256Hint)
+        btnAboutGithub = findViewById(R.id.btnAboutGithub)
+        btnAboutLicense = findViewById(R.id.btnAboutLicense)
     }
 
     private fun populateDeviceInfoCard() {
@@ -613,6 +658,24 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.home_camera_not_found)
         }
         tvInfoModule.text = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+    }
+
+    private fun populateIntegrityAndAboutInfo() {
+        val showWarning = integrityReport.status == IntegrityStatus.TAMPERED_PACKAGE ||
+            integrityReport.status == IntegrityStatus.UNOFFICIAL_SIGNATURE
+        cardHomeIntegrityWarning.visibility = if (showWarning) View.VISIBLE else View.GONE
+
+        tvAboutVersion.text = getString(
+            R.string.about_version_fmt,
+            BuildConfig.VERSION_NAME,
+            BuildConfig.VERSION_CODE
+        )
+        val shortSha = BuildIntegrityChecker.formatShortSha256(integrityReport.actualSha256)
+        tvAboutSha256.text = getString(R.string.about_sha256_fmt, shortSha)
+        val hasSha = integrityReport.actualSha256.isNotEmpty()
+        cardAboutSha256.isClickable = hasSha
+        cardAboutSha256.isFocusable = hasSha
+        tvAboutSha256Hint.visibility = if (hasSha) View.VISIBLE else View.GONE
     }
 
     private fun setupLiquidGlassNavBar() {
@@ -806,7 +869,7 @@ class MainActivity : AppCompatActivity() {
             cardMaster, cardDeviceSpoof, cardOptical,
             cardExtendedExif, cardPrivacyGallery,
             cardSettingsAppearance, cardSettingsLiquidGlass, cardSettingsCustomBg,
-            cardSettingsColorEngine, cardSettingsDiagnostics
+            cardSettingsColorEngine, cardSettingsDiagnostics, cardSettingsAbout
         )
 
         if (customBgActive && liquidGlass) {
@@ -824,19 +887,27 @@ class MainActivity : AppCompatActivity() {
                 card.setCardBackgroundColor(cardBg)
                 card.strokeColor = specularOutline
             }
+            cardHomeIntegrityWarning.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.statusInactiveBg, 224))
+            cardHomeIntegrityWarning.strokeColor = ColorUtils.setAlphaComponent(p.statusInactiveFg, 140)
             cardHomeSummary.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.secondaryContainer, subCardAlpha))
             cardWmPreview.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
             cardFocalCalcMode.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
             cardFocalCalcMode.strokeColor = specularOutline
+            cardAboutSha256.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
+            cardAboutSha256.strokeColor = specularOutline
         } else {
             surfaceCards.forEach { card ->
                 card.setCardBackgroundColor(p.surfaceContainer)
                 card.strokeColor = p.outlineVariant
             }
+            cardHomeIntegrityWarning.setCardBackgroundColor(p.statusInactiveBg)
+            cardHomeIntegrityWarning.strokeColor = ColorUtils.setAlphaComponent(p.statusInactiveFg, 128)
             cardHomeSummary.setCardBackgroundColor(p.secondaryContainer)
             cardWmPreview.setCardBackgroundColor(p.surfaceContainerHigh)
             cardFocalCalcMode.setCardBackgroundColor(p.surfaceContainerHigh)
             cardFocalCalcMode.strokeColor = p.outlineVariant
+            cardAboutSha256.setCardBackgroundColor(p.surfaceContainerHigh)
+            cardAboutSha256.strokeColor = p.outlineVariant
         }
 
         liquidGlassNavBar.applyStyle(
@@ -904,7 +975,9 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvSettingsColorTitle),
             findViewById<TextView>(R.id.tvSettingColorSpecLabel),
             findViewById<TextView>(R.id.tvSettingPaletteStyleLabel),
-            findViewById<TextView>(R.id.tvSettingsDiagnosticsTitle)
+            findViewById<TextView>(R.id.tvSettingsDiagnosticsTitle),
+            findViewById<TextView>(R.id.tvSettingsAboutTitle),
+            tvAboutVersion, tvAboutSha256
         )
         primaryTexts.forEach { it.setTextColor(p.onSurface) }
 
@@ -921,7 +994,8 @@ class MainActivity : AppCompatActivity() {
             tvFloatingNavSubtitle, tvLiquidGlassSubtitle,
             tvGlassBlurUnsupported, tvCustomBgSubtitle, tvBgBlurUnsupported,
             tvDynamicColorSubtitle,
-            findViewById<TextView>(R.id.tvDiagnosticsSubtitle)
+            findViewById<TextView>(R.id.tvDiagnosticsSubtitle),
+            tvAboutAuthorLicense, tvAboutFreeNotice, tvAboutSha256Hint
         )
         secondaryTexts.forEach { it.setTextColor(p.onSurfaceVariant) }
 
@@ -972,12 +1046,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Buttons & FAB
+        ivHomeIntegrityWarning.imageTintList = ColorStateList.valueOf(p.statusInactiveFg)
+        tvHomeIntegrityTitle.setTextColor(p.statusInactiveFg)
+        tvHomeIntegrityBody.setTextColor(p.statusInactiveFg)
+        btnHomeIntegrityGithub.backgroundTintList = ColorStateList.valueOf(p.statusInactiveFg)
+        btnHomeIntegrityGithub.setTextColor(if (p.isDark) 0xFF410002.toInt() else Color.WHITE)
+
         styleTonalButton(btnChoosePreset, p)
         styleOutlinedButton(btnSavePreset, p)
         styleTonalButton(btnPickCustomBg, p)
         styleOutlinedButton(btnRecropCustomBg, p)
         styleOutlinedButton(btnRemoveCustomBg, p)
         styleOutlinedButton(btnClearDexCache, p)
+        styleTonalButton(btnAboutGithub, p)
+        styleOutlinedButton(btnAboutLicense, p)
+        updateIntegrityBadgeStyle(p)
         updateLogRecorderUi()
 
         fabSave.backgroundTintList = ColorStateList.valueOf(p.primary)
@@ -1199,6 +1282,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         // Tab 1: Home
+        btnHomeIntegrityGithub.setOnClickListener {
+            openExternalUrl(BuildConfig.OFFICIAL_REPO_URL)
+        }
+
         swEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (isBindingUi) return@setOnCheckedChangeListener
             persistConfig(buildConfigFromUi())
@@ -1370,6 +1457,56 @@ class MainActivity : AppCompatActivity() {
 
         btnClearDexCache.setOnClickListener {
             showClearDexCacheDialog()
+        }
+
+        cardAboutSha256.setOnClickListener {
+            copySigningSha256()
+        }
+
+        btnAboutGithub.setOnClickListener {
+            openExternalUrl(BuildConfig.OFFICIAL_REPO_URL)
+        }
+
+        btnAboutLicense.setOnClickListener {
+            openExternalUrl("${BuildConfig.OFFICIAL_REPO_URL}/blob/main/LICENSE")
+        }
+    }
+
+    private fun updateIntegrityBadgeStyle(p: ThemePalette) {
+        when (integrityReport.status) {
+            IntegrityStatus.OFFICIAL -> {
+                tvAboutIntegrityBadge.text = getString(R.string.integrity_badge_official)
+                tvAboutIntegrityBadge.setTextColor(p.statusActiveFg)
+                tvAboutIntegrityBadge.background = pillDrawable(p.statusActiveBg, dp(999))
+            }
+            IntegrityStatus.SELF_BUILT_OR_DEBUG -> {
+                tvAboutIntegrityBadge.text = getString(R.string.integrity_badge_self_built)
+                tvAboutIntegrityBadge.setTextColor(p.onSurfaceVariant)
+                tvAboutIntegrityBadge.background = pillDrawable(p.surfaceContainerHigh, dp(999))
+            }
+            IntegrityStatus.TAMPERED_PACKAGE,
+            IntegrityStatus.UNOFFICIAL_SIGNATURE -> {
+                tvAboutIntegrityBadge.text = getString(R.string.integrity_badge_unofficial)
+                tvAboutIntegrityBadge.setTextColor(p.statusInactiveFg)
+                tvAboutIntegrityBadge.background = pillDrawable(p.statusInactiveBg, dp(999))
+            }
+        }
+    }
+
+    private fun copySigningSha256() {
+        val sha = integrityReport.actualSha256
+        if (sha.isEmpty()) return
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm?.setPrimaryClip(ClipData.newPlainText("Signing SHA-256", sha))
+        Toast.makeText(this, R.string.about_sha256_copied_toast, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openExternalUrl(url: String) {
+        val ok = runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.isSuccess
+        if (!ok) {
+            Toast.makeText(this, R.string.toast_open_url_failed, Toast.LENGTH_SHORT).show()
         }
     }
 

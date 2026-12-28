@@ -32,28 +32,56 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK
+      - name: Decode Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n[:space:]' | base64 -d > /tmp/release.jks
+            echo "KEYSTORE_PATH=/tmp/release.jks" >> $GITHUB_ENV
+            echo "Release keystore decoded."
+          else
+            echo "KEYSTORE_BASE64 not set; building with debug signing fallback."
+          fi
+
+      - name: Build Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          OFFICIAL_SIGNING_SHA256: ${{ secrets.OFFICIAL_SIGNING_SHA256 }}
+        run: |
+          trap 'rm -f /tmp/release.jks' EXIT
           V_CODE=$((200 + ${{ github.run_number }}))
           V_NAME="2.0.${{ github.run_number }}"
           APK_NAME="cam_exif_spoofer_${V_NAME}.apk"
           echo "V_NAME=$V_NAME" >> $GITHUB_ENV
           echo "APK_NAME=$APK_NAME" >> $GITHUB_ENV
-          gradle assembleDebug -PversionCode=$V_CODE -PversionName=$V_NAME --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/${APK_NAME}"
+          gradle assembleRelease -PversionCode=$V_CODE -PversionName=$V_NAME --no-daemon
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
 
-      - name: Upload Debug APK
+      - name: Generate SHA-256 Checksum & Cleanup Keystore
+        run: |
+          (cd dist && sha256sum "${APK_NAME}" > checksums.txt && cat checksums.txt)
+          rm -f /tmp/release.jks
+
+      - name: Upload Release APK & Checksum
         uses: actions/upload-artifact@v4
         with:
           name: cam_exif_spoofer_${{ env.V_NAME }}
-          path: app/build/outputs/apk/debug/${{ env.APK_NAME }}
+          path: |
+            dist/${{ env.APK_NAME }}
+            dist/checksums.txt
 
       - name: Publish Public Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.V_NAME }}
           name: CamExifSpoofer v${{ env.V_NAME }}
-          files: app/build/outputs/apk/debug/${{ env.APK_NAME }}
+          files: |
+            dist/${{ env.APK_NAME }}
+            dist/checksums.txt
 
       - name: Send APK to Telegram
         if: success()
@@ -69,7 +97,7 @@ jobs:
           CAPTION="✅ Build xong CamExifSpoofer v${V_NAME}"$'\n'"📝 Commit: ${COMMIT_MSG}"
           curl --retry 3 --retry-delay 3 --fail-with-body -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" \
             -F "chat_id=${CHAT_ID}" \
-            -F "document=@app/build/outputs/apk/debug/${APK_NAME}" \
+            -F "document=@dist/${APK_NAME}" \
             --form-string "caption=${CAPTION}"
 
       - name: Notify Failure on Telegram
