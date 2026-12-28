@@ -9,6 +9,9 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.SystemClock
 import android.util.Log
 import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.model.FocalLengthCalculator
@@ -33,6 +36,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -47,6 +51,7 @@ class CamExifModule : XposedModule() {
         private const val TARGET_PKG = "com.android.camera"
         private const val CACHE_PREF_NAME = "cam_exif_dex_cache"
         private const val HIDDEN_EXIF_PLACEHOLDER = " "
+        private const val CONFIG_CACHE_TTL_MS = 400L
 
         private val DMS_PAIR_REGEX = Regex(
             """\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[NS][\s,;]+\d+°\s*\d+['′]\s*\d+(?:\.\d+)?["″]\s*[EW]"""
@@ -79,10 +84,19 @@ class CamExifModule : XposedModule() {
         )
     }
 
+    private data class CachedConfig(
+        val config: SpoofConfig,
+        val fetchedAtElapsedMs: Long
+    )
+
     private val installed = AtomicBoolean(false)
     private val hookedMethodKeys = ConcurrentHashMap.newKeySet<String>()
     private val appContextRef = AtomicReference<Context?>(null)
     private val lastKnownLocation = AtomicReference<Location?>(null)
+    @Volatile
+    private var cachedConfig: CachedConfig? = null
+    @Volatile
+    private var verifiedCloudZipKey: String = ""
     private val baseModelTextScaleMap: MutableMap<Any, Float> =
         Collections.synchronizedMap(WeakHashMap())
     private val baseLocationScaleMap: MutableMap<Any, Float> =
@@ -122,6 +136,8 @@ class CamExifModule : XposedModule() {
             .onFailure { Log.w(TAG, "installWatermarkHooks failed", it) }
         runCatching { installWatermarkLocationHooks(targets) }
             .onFailure { Log.w(TAG, "installWatermarkLocationHooks failed", it) }
+        runCatching { installLocationLifecycleAndPassiveHooks(param.classLoader) }
+            .onFailure { Log.w(TAG, "installLocationLifecycleAndPassiveHooks failed", it) }
 
         Thread({
             runCatching {
@@ -182,11 +198,23 @@ class CamExifModule : XposedModule() {
         }.getOrDefault(false)
     }
 
+    private fun invalidateConfigCache() {
+        cachedConfig = null
+    }
+
     private fun readConfig(): SpoofConfig {
+        val now = SystemClock.elapsedRealtime()
+        cachedConfig?.let { entry ->
+            if ((now - entry.fetchedAtElapsedMs) in 0L..CONFIG_CACHE_TTL_MS) {
+                return entry.config
+            }
+        }
         val prefs: SharedPreferences = runCatching {
             getRemotePreferences(CamExifApp.PREF_NAME)
-        }.getOrNull() ?: return SpoofConfig(enabled = false)
-        return SpoofConfig.fromPrefs(prefs)
+        }.getOrNull() ?: return cachedConfig?.config ?: SpoofConfig(enabled = false)
+        val fresh = SpoofConfig.fromPrefs(prefs)
+        cachedConfig = CachedConfig(fresh, now)
+        return fresh
     }
 
     private fun installExifHooks(targets: ResolvedTargets) {
@@ -453,11 +481,23 @@ class CamExifModule : XposedModule() {
             bytes[3] == 0x04.toByte()
     }
 
+    private fun cloudWaterConfigSig(cfg: SpoofConfig): String {
+        return "${cfg.stripGps}|${cfg.watermarkLocationMode}|${cfg.watermarkLocationDetail}|${cfg.customLocationText}"
+    }
+
+    private fun computeZipSignature(bytes: ByteArray, cfg: SpoofConfig): String {
+        val crc = CRC32().apply { update(bytes) }.value
+        return "${bytes.size}_${crc}_${cloudWaterConfigSig(cfg)}"
+    }
+
     private fun processCloudWaterZipBytes(rawZip: ByteArray, cfg: SpoofConfig): ByteArray {
         if (!isZipBytes(rawZip)) return rawZip
         val stripGps = cfg.stripGps
         val spoofLoc = !stripGps && shouldSpoofWatermarkLocation(cfg)
         if (!stripGps && !spoofLoc) return rawZip
+
+        val rawSig = computeZipSignature(rawZip, cfg)
+        if (rawSig == verifiedCloudZipKey) return rawZip
 
         return runCatching {
             var modified = false
@@ -508,8 +548,11 @@ class CamExifModule : XposedModule() {
                     TAG,
                     "Patched CLOUD_WATER userConfig.json (stripGps=$stripGps, locMode=${cfg.watermarkLocationMode})"
                 )
-                baos.toByteArray()
+                val outBytes = baos.toByteArray()
+                verifiedCloudZipKey = computeZipSignature(outBytes, cfg)
+                outBytes
             } else {
+                verifiedCloudZipKey = rawSig
                 rawZip
             }
         }.getOrElse { t ->
@@ -1387,6 +1430,139 @@ class CamExifModule : XposedModule() {
         }
     }
 
+    private fun installLocationLifecycleAndPassiveHooks(classLoader: ClassLoader) {
+        val cameraCls = runCatching { classLoader.loadClass("com.android.camera.Camera") }.getOrNull()
+        if (cameraCls != null) {
+            findLifecycleMethod(cameraCls, "onResume")?.let { m ->
+                tryHook(m) { chain ->
+                    if (cameraCls.isInstance(chain.thisObject)) {
+                        LocationResolver.setCameraForeground(true)
+                        invalidateConfigCache()
+                        recordContext(chain.thisObject)
+                    }
+                    val ret = chain.proceed()
+                    if (cameraCls.isInstance(chain.thisObject)) {
+                        val ctx = resolveAppContext(chain.thisObject)
+                        LocationResolver.initDiskCacheAsync(ctx)
+                        val cfg = readConfig()
+                        if (cfg.enabled && !cfg.stripGps) {
+                            val mode = cfg.resolvedWatermarkLocationMode()
+                            if (mode == WatermarkLocationMode.AUTO_VI || mode == WatermarkLocationMode.AUTO_EN) {
+                                LocationResolver.prewarmFromLastKnownAsync(
+                                    context = ctx,
+                                    mode = mode,
+                                    detail = cfg.resolvedWatermarkLocationDetail()
+                                )
+                            }
+                        }
+                    }
+                    ret
+                }
+            }
+
+            findLifecycleMethod(cameraCls, "onPause")?.let { m ->
+                tryHook(m) { chain ->
+                    if (cameraCls.isInstance(chain.thisObject)) {
+                        LocationResolver.setCameraForeground(false)
+                    }
+                    chain.proceed()
+                }
+            }
+
+            findLifecycleMethod(cameraCls, "onStop")?.let { m ->
+                tryHook(m) { chain ->
+                    if (cameraCls.isInstance(chain.thisObject)) {
+                        LocationResolver.setCameraForeground(false)
+                    }
+                    chain.proceed()
+                }
+            }
+        }
+
+        // Passive realtime GPS observation: piggyback on MiuiCamera's existing LocationListener
+        // without opening a second GPS listener and without touching com.google.android.gms.
+        for (m in LocationManager::class.java.declaredMethods) {
+            if (m.name != "requestLocationUpdates") continue
+            if (m.parameterTypes.none { it == LocationListener::class.java }) continue
+            tryHook(m) { chain ->
+                val listener = chain.args.firstOrNull { it is LocationListener } as? LocationListener
+                if (listener != null) {
+                    hookLocationListenerClass(listener.javaClass)
+                }
+                chain.proceed()
+            }
+        }
+    }
+
+    private fun findLifecycleMethod(startClass: Class<*>, methodName: String): Method? {
+        var cls: Class<*>? = startClass
+        while (cls != null && cls != Any::class.java) {
+            val m = runCatching {
+                cls.getDeclaredMethod(methodName).apply { isAccessible = true }
+            }.getOrNull()
+            if (m != null && !Modifier.isAbstract(m.modifiers) && !Modifier.isNative(m.modifiers)) {
+                return m
+            }
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    private fun hookLocationListenerClass(cls: Class<*>) {
+        findDeclaredOrInheritedMethod(cls, "onLocationChanged", Location::class.java)?.let { m ->
+            tryHook(m) { chain ->
+                val loc = chain.args.getOrNull(0) as? Location
+                if (loc != null) {
+                    handlePassiveLocationUpdate(loc)
+                }
+                chain.proceed()
+            }
+        }
+        findDeclaredOrInheritedMethod(cls, "onLocationChanged", List::class.java)?.let { m ->
+            tryHook(m) { chain ->
+                val list = chain.args.getOrNull(0) as? List<*>
+                val loc = list?.lastOrNull() as? Location
+                if (loc != null) {
+                    handlePassiveLocationUpdate(loc)
+                }
+                chain.proceed()
+            }
+        }
+    }
+
+    private fun findDeclaredOrInheritedMethod(
+        startClass: Class<*>,
+        methodName: String,
+        vararg paramTypes: Class<*>
+    ): Method? {
+        var cls: Class<*>? = startClass
+        while (cls != null && cls != Any::class.java && !isFrameworkClassName(cls.name)) {
+            val m = runCatching {
+                cls.getDeclaredMethod(methodName, *paramTypes).apply { isAccessible = true }
+            }.getOrNull()
+            if (m != null && !Modifier.isAbstract(m.modifiers) && !Modifier.isNative(m.modifiers)) {
+                return m
+            }
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    private fun handlePassiveLocationUpdate(loc: Location) {
+        val cfg = readConfig()
+        if (!cfg.enabled || cfg.stripGps) return
+        recordLocation(loc)
+        val mode = cfg.resolvedWatermarkLocationMode()
+        if (mode == WatermarkLocationMode.AUTO_VI || mode == WatermarkLocationMode.AUTO_EN) {
+            LocationResolver.onPassiveLocationUpdate(
+                context = resolveAppContext(),
+                location = loc,
+                mode = mode,
+                detail = cfg.resolvedWatermarkLocationDetail()
+            )
+        }
+    }
+
     private fun interceptAddressReturn(
         chain: XposedInterface.Chain,
         ctxArg: Any?,
@@ -1400,6 +1576,18 @@ class CamExifModule : XposedModule() {
 
         recordLocation(locArg)
         if (!shouldSpoofWatermarkLocation(cfg)) return chain.proceed()
+
+        // Early return in beforeHookedMethod when a location is already known so ROM geocoder/Metok is skipped
+        if (locArg != null || lastKnownLocation.get() != null) {
+            val earlyReplacement = resolveLocationReplacement(
+                cfg = cfg,
+                ctxCandidate = ctxArg,
+                locCandidate = locArg
+            )
+            if (earlyReplacement != null) {
+                return earlyReplacement.displayText
+            }
+        }
 
         val origRet = chain.proceed() as? String
         if (parseRetDms) {
