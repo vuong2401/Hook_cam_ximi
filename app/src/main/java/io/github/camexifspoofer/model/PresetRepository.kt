@@ -14,7 +14,16 @@ data class DevicePreset(
     val model: String,
     val watermarkText: String = "",
     val isCustom: Boolean = false
-)
+) {
+    val bodySpec: CameraBodySpec?
+        get() = LensCatalogRepository.resolveCameraBody(make, model)
+
+    val sensorFormat: SensorFormat
+        get() = bodySpec?.sensorFormat ?: SensorFormat.PHONE
+
+    val mount: CameraMount
+        get() = bodySpec?.mount ?: CameraMount.NONE
+}
 
 enum class DeviceGroup {
     CUSTOM,

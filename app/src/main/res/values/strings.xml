@@ -20,6 +20,7 @@
     <string name="action_share">Chia sẻ</string>
     <string name="action_recheck">Kiểm tra lại</string>
     <string name="action_enter_app">Vào app</string>
+    <string name="action_reset">Đặt lại</string>
 
     <!-- Tab 1: Home -->
     <string name="home_master_title">Trạng thái giả lập CamExifSpoofer</string>
@@ -27,23 +28,29 @@
     <string name="home_status_badge_on">Đang bật</string>
     <string name="home_status_badge_off">Đã tắt</string>
     <string name="home_summary_active">Đang bật • %1$s</string>
+    <string name="home_summary_active_device_off">Đang bật • Giữ nguyên hãng &amp; tên máy gốc</string>
     <string name="home_summary_inactive">Đã tắt • Giữ nguyên EXIF &amp; Watermark gốc</string>
 
-    <string name="home_optical_title">Quang học</string>
+    <string name="home_optical_title">Quang học &amp; Ống kính</string>
     <string name="home_optical_badge_on">Đang tùy biến</string>
+    <string name="home_optical_badge_auto_lens">Auto Lens Flagship</string>
     <string name="home_optical_badge_off">Mặc định</string>
     <string name="home_optical_badge_wtm_hidden">Ẩn trên khung</string>
     <string name="home_optical_detail_on_empty">Đang tùy biến thông số EXIF &amp; Watermark</string>
     <string name="home_optical_detail_off">Giữ nguyên thông số quang học thật của camera</string>
+    <string name="home_optical_detail_auto_lens">Tự ghép ống kính Flagship %1$s (%2$s)</string>
     <string name="home_optical_detail_wtm_hidden">Giữ EXIF thật • Đã ẩn thông số trên khung Watermark</string>
     <string name="home_optical_wtm_hidden_suffix">Ẩn trên khung Watermark</string>
 
-    <string name="home_gps_title">GPS</string>
+    <string name="home_gps_title">GPS &amp; Vị trí</string>
     <string name="home_gps_badge_strip">Đã xóa vị trí</string>
+    <string name="home_gps_badge_spoof">Giả lập tọa độ</string>
     <string name="home_gps_badge_keep">Đã bật vị trí</string>
     <string name="home_gps_detail_strip">Loại bỏ tọa độ địa lý trong EXIF và khung Watermark</string>
     <string name="home_gps_detail_keep">Giữ nguyên tọa độ vị trí gốc khi chụp ảnh</string>
     <string name="home_gps_detail_keep_mode">Giữ GPS gốc • Địa điểm Watermark: %1$s</string>
+    <string name="home_gps_detail_spoof_mode">Tọa độ tùy chỉnh • Địa điểm Watermark: %1$s</string>
+    <string name="home_gps_detail_spoof_pending">Bật giả lập GPS (chưa nhập đủ Vĩ độ / Kinh độ hợp lệ)</string>
 
     <string name="home_system_status_title">Trạng thái hệ thống (Root &amp; LSPosed)</string>
     <string name="home_lsposed_label">LSPosed API 102</string>
@@ -77,7 +84,9 @@
 
     <!-- Tab 2: Spoof -->
     <string name="spoof_master_title">Bật giả lập CamExifSpoofer</string>
+    <string name="spoof_master_subtitle">Công tắc tổng tắt hoặc bật toàn bộ chức năng can thiệp EXIF &amp; Watermark.</string>
     <string name="spoof_device_card_title">Thiết bị (EXIF &amp; Watermark)</string>
+    <string name="spoof_device_subtitle">Tắt = giữ nguyên hãng, tên máy và logo gốc. Bật = giả lập Make, Model và tên thiết bị trên khung Watermark.</string>
     <string name="spoof_btn_choose_preset">Chọn Preset</string>
     <string name="spoof_btn_save_preset">Lưu Preset</string>
     <string name="spoof_hint_make">Make / Hãng (chỉ ghi EXIF, VD: Apple Inc.)</string>
@@ -98,12 +107,45 @@
     <string name="focal_mode_auto_phone">Tự động (Smartphone)</string>
     <string name="focal_mode_full_frame">Full-Frame (1.0x)</string>
     <string name="focal_mode_apsc">APS-C (1.5x)</string>
+    <string name="focal_mode_apsc_16">APS-C Canon (1.6x)</string>
+    <string name="focal_mode_mft">Micro Four Thirds (2.0x)</string>
     <string name="focal_mode_medium_format">Medium Format (0.79x)</string>
     <string name="focal_mode_keep_native">Giữ ống kính gốc</string>
     <string name="focal_preview_empty_keep">EXIF dự kiến: Giữ ống kính thật (chưa nhập tiêu cự 35mm)</string>
     <string name="focal_preview_empty_auto">EXIF dự kiến: Giữ nguyên (nhập tiêu cự 35mm để tự tính)</string>
     <string name="focal_preview_keep_with_35">EXIF dự kiến: Giữ ống kính thật (Tiêu cự quy đổi 35mm: %1$dmm)</string>
     <string name="focal_preview_computed">EXIF dự kiến: %1$s (Tiêu cự quy đổi 35mm: %2$dmm)</string>
+
+    <!-- Tab 2: GPS & Watermark Location Card (moved from Tab 3) -->
+    <string name="spoof_gps_card_title">GPS &amp; Vị trí Watermark</string>
+    <string name="privacy_strip_gps_title">Xóa tọa độ GPS (EXIF + Watermark)</string>
+    <string name="privacy_strip_gps_subtitle">Ưu tiên cao nhất: xóa sạch mọi tag GPS* trong EXIF và ẩn vị trí khỏi khung Watermark.</string>
+    <string name="privacy_wm_loc_mode_title">Nguồn địa điểm Watermark</string>
+    <string name="privacy_wm_loc_default_rom">Mặc định ROM (tiếng Trung trên ROM CN)</string>
+    <string name="privacy_wm_loc_auto_vi">Tự động - Tiếng Việt (GMS + Fallback)</string>
+    <string name="privacy_wm_loc_auto_en">Tự động - Tiếng Anh (GMS + Fallback)</string>
+    <string name="privacy_wm_loc_dms_coords">Tọa độ (20°57\'54\"N 105°45\'24\"E)</string>
+    <string name="privacy_wm_loc_custom">Tự nhập địa điểm riêng</string>
+    <string name="privacy_wm_loc_detail_label">Chi tiết địa điểm</string>
+    <string name="privacy_wm_loc_detail_full">Đầy đủ (Quận, Thành phố)</string>
+    <string name="privacy_wm_loc_detail_short">Ngắn gọn (Thành phố)</string>
+    <string name="privacy_wm_loc_custom_hint">VD: Hanoi, Vietnam hoặc Hà Nội</string>
+
+    <string name="gps_spoof_switch_title">Ghi đè tọa độ GPS tùy chỉnh</string>
+    <string name="gps_spoof_switch_subtitle">Tắt = dùng GPS thật. Bật = ghi tọa độ tùy chọn vào EXIF &amp; đồng bộ dịch địa chỉ tiếng Việt lên Watermark.</string>
+    <string name="gps_btn_quick_place">Địa điểm mẫu</string>
+    <string name="gps_btn_paste_latlng">Dán tọa độ</string>
+    <string name="gps_quick_place_dialog_title">Chọn nhanh tọa độ mẫu</string>
+    <string name="gps_paste_success_toast">Đã tách tọa độ: %1$s, %2$s</string>
+    <string name="gps_paste_invalid_toast">Clipboard không chứa cặp tọa độ hợp lệ (VD: 21.0285, 105.8542)</string>
+    <string name="gps_hint_latitude">Vĩ độ / Latitude (-90..90, VD: 21.0285)</string>
+    <string name="gps_hint_longitude">Kinh độ / Longitude (-180..180, VD: 105.8542)</string>
+    <string name="gps_hint_altitude">Độ cao (m, tùy chọn)</string>
+    <string name="gps_method_label">Phương thức định vị</string>
+    <string name="gps_sync_utc_title">Đồng bộ giờ GPS theo UTC</string>
+    <string name="gps_sync_utc_subtitle">Tự tính GPSDateStamp &amp; GPSTimeStamp khớp với DateTimeOriginal trừ múi giờ.</string>
+    <string name="gps_zero_speed_title">Ép tốc độ di chuyển = 0 km/h</string>
+    <string name="gps_zero_speed_subtitle">Ghi GPSSpeed = 0, GPSSpeedRef = K hợp lý cho tọa độ cố định.</string>
 
     <!-- Preset Dialogs -->
     <string name="preset_picker_title">Chọn nhóm thiết bị</string>
@@ -119,36 +161,81 @@
     <string name="preset_save_hint">Tên hiển thị Preset (VD: My Leica Q3)</string>
     <string name="preset_saved_toast">Đã lưu preset \'%1$s\'</string>
 
-    <!-- Tab 3: Privacy & Extended EXIF -->
-    <string name="privacy_extended_title">Tag EXIF mở rộng</string>
-    <string name="privacy_extended_subtitle">Tùy chỉnh hoặc xóa từng thẻ EXIF nâng cao khi lưu ảnh.</string>
+    <!-- Tab 3: Extended EXIF & Anti-Check (4 Collapsible Groups) -->
     <string name="tag_mode_keep">Giữ nguyên</string>
-    <string name="tag_mode_custom">Tùy chỉnh</string>
-    <string name="tag_mode_remove">Xóa tag</string>
-    <string name="ext_hint_software">Software (VD: iOS 20.0)</string>
-    <string name="ext_hint_lens_make">LensMake (VD: Leica)</string>
-    <string name="ext_hint_lens_model">LensModel (VD: APO-Summicron-M 50 f/2)</string>
-    <string name="ext_hint_artist">Artist (Tên tác giả)</string>
-    <string name="ext_hint_copyright">Copyright (Bản quyền)</string>
-    <string name="ext_hint_user_comment">UserComment (Ghi chú)</string>
+    <string name="ext_badge_auto">Auto</string>
+    <string name="ext_badge_default">Mặc định</string>
+    <string name="ext_badge_custom_count">%1$d tùy chỉnh</string>
+    <string name="ext_badge_sync_count">%1$d/5 bật</string>
 
-    <string name="privacy_gallery_title">Quyền riêng tư &amp; Tương thích Thư viện</string>
-    <string name="privacy_strip_gps_title">Xóa tọa độ GPS (EXIF + Watermark)</string>
-    <string name="privacy_strip_gps_subtitle">Loại bỏ vị trí địa lý trong metadata ảnh và ngăn in tọa độ lên watermark.</string>
+    <!-- Group 1: Lens & Body -->
+    <string name="ext_g1_title">Ống kính &amp; Thân máy</string>
+    <string name="ext_g1_subtitle">Auto-Match ống kính Flagship theo ngàm &amp; cảm biến hoặc tự nhập thủ công</string>
+    <string name="ext_auto_lens_switch">Tự động chọn Lens Flagship theo Preset</string>
+    <string name="ext_auto_lens_subtitle">Khi spoof Máy ảnh và để trống LensMake/LensModel: tự ghép lens chính hãng đắt nhất khớp ngàm, cảm biến, tiêu cự &amp; khẩu độ chụp.</string>
+    <string name="ext_auto_lens_status_manual">Đang ưu tiên thông số Lens nhập thủ công bên dưới.</string>
+    <string name="ext_auto_lens_status_off">Đã tắt tự động chọn Lens Flagship (để trống = giữ nguyên).</string>
+    <string name="ext_auto_lens_status_device_off">Đang tắt giả lập Thiết bị ở Tab Giả lập • Giữ nguyên ống kính gốc của máy.</string>
+    <string name="ext_auto_lens_status_phone">Thiết bị hiện tại là Điện thoại • Không ghép lens máy ảnh rời, chỉ tính tiêu cự cảm biến điện thoại.</string>
+    <string name="ext_auto_lens_status_fixed">Máy ống kính cố định (%1$s) • Khóa cứng: %2$s (%3$s)</string>
+    <string name="ext_auto_lens_status_camera_auto">Ngàm %1$s • %2$s • Sẽ tự chọn lens Flagship khớp tiêu cự &amp; khẩu độ mỗi bức ảnh (VD 50mm → %3$s).</string>
+    <string name="ext_auto_lens_status_camera_forced">Ngàm %1$s • %2$s • Với %3$dmm hiện tại → %4$s (%5$s).</string>
+    <string name="ext_hint_lens_make">LensMake (để trống = Auto theo Flagship / Giữ nguyên)</string>
+    <string name="ext_hint_lens_model">LensModel (ưu tiên cao nhất nếu tự nhập)</string>
+    <string name="ext_hint_lens_spec">LensSpecification (4 số: minF maxF minA maxA, VD: 50 50 1.4 1.4)</string>
+    <string name="ext_hint_lens_serial">LensSerialNumber (Số sê-ri ống kính, tùy chọn)</string>
+    <string name="ext_hint_body_serial">BodySerialNumber (Số sê-ri thân máy, tùy chọn)</string>
+    <string name="ext_hint_software">Software / Firmware (để trống = giữ mặc định)</string>
 
-    <!-- Watermark Location Replacement -->
-    <string name="privacy_wm_loc_mode_title">Nguồn địa điểm Watermark</string>
-    <string name="privacy_wm_loc_default_rom">Mặc định ROM (tiếng Trung trên ROM CN)</string>
-    <string name="privacy_wm_loc_auto_vi">Tự động - Tiếng Việt (GMS + Fallback)</string>
-    <string name="privacy_wm_loc_auto_en">Tự động - Tiếng Anh (GMS + Fallback)</string>
-    <string name="privacy_wm_loc_dms_coords">Tọa độ (20°57\'54\"N 105°45\'24\"E)</string>
-    <string name="privacy_wm_loc_custom">Tự nhập địa điểm riêng</string>
-    <string name="privacy_wm_loc_detail_label">Chi tiết địa điểm</string>
-    <string name="privacy_wm_loc_detail_full">Đầy đủ (Quận, Thành phố)</string>
-    <string name="privacy_wm_loc_detail_short">Ngắn gọn (Thành phố)</string>
-    <string name="privacy_wm_loc_custom_hint">VD: Hanoi, Vietnam hoặc Hà Nội</string>
-    <string name="privacy_strip_xiaomi_title">Xóa siêu dữ liệu Xiaomi (stripXiaomiTags)</string>
-    <string name="privacy_strip_xiaomi_subtitle">Nên giữ TẮT để bảo toàn UltraHDR GainMap, thẻ bộ lọc/watermark Leica và khả năng sửa ảnh trong HyperOS Gallery (micamedit).</string>
+    <!-- Group 2: Author, Copyright & Description -->
+    <string name="ext_g2_title">Tác giả, Bản quyền &amp; Mô tả</string>
+    <string name="ext_g2_subtitle">Ghi thông tin sở hữu vào IFD0 &amp; ExifIFD (để trống = bỏ qua)</string>
+    <string name="ext_hint_artist">Artist (Tên tác giả / Nhiếp ảnh gia)</string>
+    <string name="ext_hint_copyright">Copyright (VD: © 2026 Vuong. All rights reserved.)</string>
+    <string name="ext_hint_camera_owner">CameraOwnerName (Tên chủ sở hữu máy, 0xA430)</string>
+    <string name="ext_hint_image_desc">ImageDescription (Mô tả bức ảnh, IFD0)</string>
+    <string name="ext_hint_user_comment">UserComment (Ghi chú tùy chỉnh, ExifIFD)</string>
+
+    <!-- Group 3: Physical Anti-Check Auto-Sync & Gallery Compatibility -->
+    <string name="ext_g3_title">Đồng bộ Vật lý (Anti-Check)</string>
+    <string name="ext_g3_subtitle">Đảm bảo toán học APEX, tỷ lệ tiêu cự cảm biến, thời gian và tương thích Gallery</string>
+    <string name="ext_sync_aperture_title">Đồng bộ Khẩu độ (APEX)</string>
+    <string name="ext_sync_aperture_sub">Tính chuẩn ApertureValue = 2·log₂(N) và giữ MaxApertureValue ≤ FNumber theo giới hạn quang học.</string>
+    <string name="ext_sync_shutter_title">Đồng bộ Tốc độ màn trập (APEX)</string>
+    <string name="ext_sync_shutter_sub">Tính chuẩn ShutterSpeedValue = −log₂(ExposureTime).</string>
+    <string name="ext_sync_focal_title">Đồng bộ Tiêu cự vật lý &amp; 35mm</string>
+    <string name="ext_sync_focal_sub">Quy đổi FocalLength khớp hệ cảm biến Preset (MF 0.79x, FF 1.0x, APS-C 1.5x/1.6x, MFT 2.0x) hoặc cụm cam điện thoại.</string>
+    <string name="ext_sync_brightness_title">Đồng bộ Độ sáng (BrightnessValue)</string>
+    <string name="ext_sync_brightness_sub">Tính Bv = Av + Tv − log₂(ISO / 3.125) thay vì giá trị 0 mặc định của MIVI.</string>
+    <string name="ext_sync_datetime_title">Đồng bộ Thời gian, Mili-giây &amp; Múi giờ</string>
+    <string name="ext_sync_datetime_sub">Giữ nhất quán 100% giữa ModifyDate, DateTimeOriginal, CreateDate, SubSecTime* và OffsetTime*.</string>
+    <string name="privacy_strip_xiaomi_title">Xóa siêu dữ liệu Xiaomi (XiaomiModel / MakerNote)</string>
+    <string name="privacy_strip_xiaomi_subtitle">Nên giữ TẮT: mặc định tự đồng bộ XiaomiProduct (XiaomiModel) theo tên Watermark để bảo toàn UltraHDR GainMap, màu Leica và sửa khung trong HyperOS Gallery (micamedit).</string>
+
+    <!-- Group 4: Secondary Capture & Lighting Parameters -->
+    <string name="ext_g4_title">Thông số chụp &amp; Ánh sáng phụ</string>
+    <string name="ext_g4_subtitle">Mặc định Giữ nguyên cảm biến; chỉ ghi đè các tag EXIF chuẩn không ảnh hưởng GainMap/HDR</string>
+    <string name="ext_hint_max_aperture">MaxAperture (f/, VD: 1.4)</string>
+    <string name="ext_hint_exposure_comp">Bù sáng EV (VD: -0.7, +0.3)</string>
+    <string name="ext_hint_digital_zoom">Digital Zoom (VD: 1.0)</string>
+
+    <string name="ext_lbl_exposure_program">Chế độ phơi sáng (ExposureProgram)</string>
+    <string name="ext_lbl_exposure_mode">Kiểu phơi sáng (ExposureMode)</string>
+    <string name="ext_lbl_metering_mode">Chế độ đo sáng (MeteringMode)</string>
+    <string name="ext_lbl_white_balance">Cân bằng trắng (WhiteBalance)</string>
+    <string name="ext_lbl_light_source">Nguồn sáng (LightSource)</string>
+    <string name="ext_lbl_flash">Đèn Flash (Flash)</string>
+    <string name="ext_lbl_scene_capture">Kiểu cảnh chụp (SceneCaptureType)</string>
+    <string name="ext_lbl_contrast">Độ tương phản (Contrast)</string>
+    <string name="ext_lbl_saturation">Độ bão hòa màu (Saturation)</string>
+    <string name="ext_lbl_sharpness">Độ sắc nét (Sharpness)</string>
+    <string name="ext_lbl_color_space">Không gian màu (ColorSpace)</string>
+    <string name="ext_color_space_keep_rec">Giữ nguyên (Khuyến nghị cho DCI-P3 / UltraHDR)</string>
+
+    <string name="ext_btn_reset_tab3">Đặt lại mặc định Tab Mở rộng</string>
+    <string name="ext_reset_confirm_title">Đặt lại Tab Mở rộng?</string>
+    <string name="ext_reset_confirm_msg">Đưa toàn bộ tùy chọn Ống kính, Tác giả, Đồng bộ Vật lý và Thông số phụ ở Tab 3 về mặc định an toàn (không ảnh hưởng cấu hình Thiết bị, Quang học &amp; GPS ở Tab 2).</string>
+    <string name="ext_reset_done_toast">Đã đặt lại mặc định cho Tab Mở rộng</string>
 
     <!-- Tab 4: Settings -->
     <string name="settings_appearance_title">Giao diện &amp; Ngôn ngữ</string>

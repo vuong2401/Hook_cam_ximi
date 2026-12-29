@@ -28,13 +28,10 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
@@ -63,12 +60,14 @@ import com.google.android.material.textfield.TextInputLayout
 import io.github.camexifspoofer.BuildConfig
 import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.R
+import io.github.camexifspoofer.hook.ExifAntiCheckEngine
+import io.github.camexifspoofer.model.CameraMount
 import io.github.camexifspoofer.model.DevicePreset
 import io.github.camexifspoofer.model.FocalCalcMode
 import io.github.camexifspoofer.model.FocalLengthCalculator
+import io.github.camexifspoofer.model.LensCatalogRepository
 import io.github.camexifspoofer.model.PresetRepository
 import io.github.camexifspoofer.model.SpoofConfig
-import io.github.camexifspoofer.model.TagMode
 import io.github.camexifspoofer.model.WatermarkLocationDetail
 import io.github.camexifspoofer.model.WatermarkLocationMode
 import io.github.camexifspoofer.service.LogRecorderService
@@ -94,6 +93,44 @@ class MainActivity : AppCompatActivity() {
         private const val CUSTOM_BG_SOURCE_JPEG_QUALITY = 92
         private const val CUSTOM_BG_PENDING_SOURCE_FILE_NAME = "custom_bg_source_pending.jpg"
     }
+
+    private data class SampleGpsPlace(
+        val nameVi: String,
+        val nameEn: String,
+        val lat: String,
+        val lng: String,
+        val alt: String
+    )
+
+    private data class DropdownOption(
+        val value: String,
+        val label: String
+    )
+
+    private data class CaptureDropdownRow(
+        val prefKey: String,
+        val titleRes: Int,
+        val card: MaterialCardView,
+        val tvLabel: TextView,
+        val tvValue: TextView,
+        val options: List<DropdownOption>,
+        var selectedValue: String = SpoofConfig.OPT_KEEP
+    )
+
+    private val sampleGpsPlaces = listOf(
+        SampleGpsPlace("Hà Nội • Hồ Hoàn Kiếm", "Hanoi • Hoan Kiem Lake", "21.0285", "105.8542", "12"),
+        SampleGpsPlace("TP.HCM • Nhà thờ Đức Bà", "Ho Chi Minh City • Notre-Dame", "10.7798", "106.6990", "8"),
+        SampleGpsPlace("Đà Lạt • Hồ Xuân Hương", "Da Lat • Xuan Huong Lake", "11.9404", "108.4483", "1500"),
+        SampleGpsPlace("Đà Nẵng • Cầu Rồng", "Da Nang • Dragon Bridge", "16.0611", "108.2275", "10"),
+        SampleGpsPlace("Sa Pa • Đỉnh Fansipan", "Sa Pa • Fansipan Peak", "22.3033", "103.7750", "3143"),
+        SampleGpsPlace("Phú Quốc • Thị trấn Hoàng Hôn", "Phu Quoc • Sunset Town", "10.0308", "104.0067", "15"),
+        SampleGpsPlace("Tokyo • Shibuya Crossing", "Tokyo • Shibuya Crossing", "35.6595", "139.7005", "33"),
+        SampleGpsPlace("Paris • Tháp Eiffel", "Paris • Eiffel Tower", "48.8584", "2.2945", "35"),
+        SampleGpsPlace("Wetzlar • Leica Welt (Đức)", "Wetzlar • Leica Welt (Germany)", "50.5504", "8.5326", "178"),
+        SampleGpsPlace("Zurich • Hồ Zurich (Thụy Sĩ)", "Zurich • Lake Zurich", "47.3667", "8.5417", "408"),
+        SampleGpsPlace("New York • Central Park", "New York • Central Park", "40.7711", "-73.9742", "28"),
+        SampleGpsPlace("Sydney • Nhà hát Opera", "Sydney • Opera House", "-33.8568", "151.2153", "6")
+    )
 
     // Top chrome, background layers & tabs
     private lateinit var rootContainer: View
@@ -154,11 +191,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvInfoCamera: TextView
     private lateinit var tvInfoModule: TextView
 
-    // Tab 2: Spoof
+    // Tab 2: Spoof (Device + Optical + GPS Cluster)
     private lateinit var cardMaster: MaterialCardView
     private lateinit var swEnabled: MaterialSwitch
     private lateinit var tvMasterSubtitle: TextView
     private lateinit var cardDeviceSpoof: MaterialCardView
+    private lateinit var swDeviceSpoof: MaterialSwitch
+    private lateinit var tvDeviceSpoofSubtitle: TextView
+    private lateinit var layoutDeviceSpoofFields: LinearLayout
     private lateinit var btnChoosePreset: MaterialButton
     private lateinit var btnSavePreset: MaterialButton
     private lateinit var tilMake: TextInputLayout
@@ -191,10 +231,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etIso: TextInputEditText
     private var selectedFocalCalcMode: FocalCalcMode = FocalCalcMode.AUTO_PHONE
 
-    // Tab 3: Privacy & Extended EXIF
-    private lateinit var cardExtendedExif: MaterialCardView
-    private lateinit var layoutExtendedContainer: LinearLayout
-    private lateinit var cardPrivacyGallery: MaterialCardView
+    // Tab 2: GPS & Watermark Location Cluster
+    private lateinit var cardSpoofGps: MaterialCardView
+    private lateinit var tvSpoofGpsTitle: TextView
     private lateinit var swStripGps: MaterialSwitch
     private lateinit var tvStripGpsSubtitle: TextView
     private lateinit var layoutWatermarkLocation: LinearLayout
@@ -208,10 +247,111 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chipWmLocationShort: Chip
     private lateinit var tilCustomLocation: TextInputLayout
     private lateinit var etCustomLocation: TextInputEditText
-    private lateinit var swStripXiaomi: MaterialSwitch
-    private lateinit var tvStripXiaomiSubtitle: TextView
+    private lateinit var divGpsSpoof: MaterialDivider
+    private lateinit var swGpsSpoofEnabled: MaterialSwitch
+    private lateinit var tvGpsSpoofSubtitle: TextView
+    private lateinit var layoutGpsSpoofFields: LinearLayout
+    private lateinit var btnGpsQuickPick: MaterialButton
+    private lateinit var btnGpsPasteClipboard: MaterialButton
+    private lateinit var tilGpsLatitude: TextInputLayout
+    private lateinit var etGpsLatitude: TextInputEditText
+    private lateinit var tilGpsLongitude: TextInputLayout
+    private lateinit var etGpsLongitude: TextInputEditText
+    private lateinit var tilGpsAltitude: TextInputLayout
+    private lateinit var etGpsAltitude: TextInputEditText
+    private lateinit var cardGpsProcessingMethod: MaterialCardView
+    private lateinit var tvGpsMethodLabel: TextView
+    private lateinit var tvGpsMethodValue: TextView
+    private lateinit var swGpsSyncUtc: MaterialSwitch
+    private lateinit var tvGpsSyncUtcSubtitle: TextView
+    private lateinit var swGpsZeroSpeed: MaterialSwitch
+    private lateinit var tvGpsZeroSpeedSubtitle: TextView
     private var selectedWmLocMode: WatermarkLocationMode = WatermarkLocationMode.AUTO_VI
     private var selectedWmLocDetail: WatermarkLocationDetail = WatermarkLocationDetail.FULL
+    private var selectedGpsProcessingMethod: String = SpoofConfig.OPT_KEEP
+
+    // Tab 3: Extended EXIF & Anti-Check (4 Collapsible Cards)
+    private val extGroupExpanded = booleanArrayOf(true, false, true, false)
+
+    private lateinit var cardExtGroup1: MaterialCardView
+    private lateinit var headerExtGroup1: View
+    private lateinit var tvExtGroup1Title: TextView
+    private lateinit var tvExtGroup1Subtitle: TextView
+    private lateinit var tvExtGroup1Badge: TextView
+    private lateinit var ivExtGroup1Chevron: ImageView
+    private lateinit var bodyExtGroup1: LinearLayout
+    private lateinit var swExtAutoFlagshipLens: MaterialSwitch
+    private lateinit var tvExtAutoLensSubtitle: TextView
+    private lateinit var cardExtAutoLensPreview: MaterialCardView
+    private lateinit var tvExtAutoLensPreview: TextView
+    private lateinit var tilExtLensMake: TextInputLayout
+    private lateinit var etExtLensMake: TextInputEditText
+    private lateinit var tilExtLensModel: TextInputLayout
+    private lateinit var etExtLensModel: TextInputEditText
+    private lateinit var tilExtLensSpec: TextInputLayout
+    private lateinit var etExtLensSpec: TextInputEditText
+    private lateinit var tilExtLensSerial: TextInputLayout
+    private lateinit var etExtLensSerial: TextInputEditText
+    private lateinit var tilExtBodySerial: TextInputLayout
+    private lateinit var etExtBodySerial: TextInputEditText
+    private lateinit var tilExtSoftware: TextInputLayout
+    private lateinit var etExtSoftware: TextInputEditText
+
+    private lateinit var cardExtGroup2: MaterialCardView
+    private lateinit var headerExtGroup2: View
+    private lateinit var tvExtGroup2Title: TextView
+    private lateinit var tvExtGroup2Subtitle: TextView
+    private lateinit var tvExtGroup2Badge: TextView
+    private lateinit var ivExtGroup2Chevron: ImageView
+    private lateinit var bodyExtGroup2: LinearLayout
+    private lateinit var tilExtArtist: TextInputLayout
+    private lateinit var etExtArtist: TextInputEditText
+    private lateinit var tilExtCopyright: TextInputLayout
+    private lateinit var etExtCopyright: TextInputEditText
+    private lateinit var tilExtCameraOwner: TextInputLayout
+    private lateinit var etExtCameraOwner: TextInputEditText
+    private lateinit var tilExtImageDesc: TextInputLayout
+    private lateinit var etExtImageDesc: TextInputEditText
+    private lateinit var tilExtUserComment: TextInputLayout
+    private lateinit var etExtUserComment: TextInputEditText
+
+    private lateinit var cardExtGroup3: MaterialCardView
+    private lateinit var headerExtGroup3: View
+    private lateinit var tvExtGroup3Title: TextView
+    private lateinit var tvExtGroup3Subtitle: TextView
+    private lateinit var tvExtGroup3Badge: TextView
+    private lateinit var ivExtGroup3Chevron: ImageView
+    private lateinit var bodyExtGroup3: LinearLayout
+    private lateinit var swExtSyncAperture: MaterialSwitch
+    private lateinit var tvExtSyncApertureSub: TextView
+    private lateinit var swExtSyncShutter: MaterialSwitch
+    private lateinit var tvExtSyncShutterSub: TextView
+    private lateinit var swExtSyncFocal: MaterialSwitch
+    private lateinit var tvExtSyncFocalSub: TextView
+    private lateinit var swExtSyncBrightness: MaterialSwitch
+    private lateinit var tvExtSyncBrightnessSub: TextView
+    private lateinit var swExtSyncDatetime: MaterialSwitch
+    private lateinit var tvExtSyncDatetimeSub: TextView
+    private lateinit var divExtXiaomiCompat: MaterialDivider
+    private lateinit var swStripXiaomi: MaterialSwitch
+    private lateinit var tvStripXiaomiSubtitle: TextView
+
+    private lateinit var cardExtGroup4: MaterialCardView
+    private lateinit var headerExtGroup4: View
+    private lateinit var tvExtGroup4Title: TextView
+    private lateinit var tvExtGroup4Subtitle: TextView
+    private lateinit var tvExtGroup4Badge: TextView
+    private lateinit var ivExtGroup4Chevron: ImageView
+    private lateinit var bodyExtGroup4: LinearLayout
+    private lateinit var tilExtMaxAperture: TextInputLayout
+    private lateinit var etExtMaxAperture: TextInputEditText
+    private lateinit var tilExtExposureComp: TextInputLayout
+    private lateinit var etExtExposureComp: TextInputEditText
+    private lateinit var tilExtDigitalZoom: TextInputLayout
+    private lateinit var etExtDigitalZoom: TextInputEditText
+    private lateinit var layoutExtCaptureDropdowns: LinearLayout
+    private lateinit var btnResetTab3: MaterialButton
+    private val captureDropdownRows = linkedMapOf<String, CaptureDropdownRow>()
 
     // Tab 4: Settings
     private lateinit var cardSettingsAppearance: MaterialCardView
@@ -276,6 +416,7 @@ class MainActivity : AppCompatActivity() {
     private var lastSysBarBottom: Int = 0
     private var lastImeBottom: Int = 0
     private var isBindingUi: Boolean = false
+    private var isSplittingLatLng: Boolean = false
     private var loadedFromRemoteOnce: Boolean = false
     private var customBgBitmap: Bitmap? = null
     private var isImportingCustomBg: Boolean = false
@@ -297,16 +438,6 @@ class MainActivity : AppCompatActivity() {
     private var tvDlgRootDesc: TextView? = null
     private var cardDlgRoot: MaterialCardView? = null
     private var preflightAutoDismissed = false
-
-    private data class ExtendedRow(
-        val key: String,
-        val label: TextView,
-        val spinner: Spinner,
-        val til: TextInputLayout,
-        val editText: TextInputEditText
-    )
-
-    private val extendedRows = mutableMapOf<String, ExtendedRow>()
 
     private val requestNotifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -396,7 +527,7 @@ class MainActivity : AppCompatActivity() {
 
         bindViews()
         setupLiquidGlassNavBar()
-        buildExtendedRows()
+        buildCaptureDropdownRows()
         populateDeviceInfoCard()
         populateIntegrityAndAboutInfo()
         bindSettingsValues()
@@ -466,9 +597,10 @@ class MainActivity : AppCompatActivity() {
         outState.putString("state_focal_mode", selectedFocalCalcMode.key)
         outState.putString("state_wm_loc_mode", selectedWmLocMode.key)
         outState.putString("state_wm_loc_detail", selectedWmLocDetail.key)
-        extendedRows.forEach { (key, row) ->
-            outState.putInt("state_ext_mode_$key", row.spinner.selectedItemPosition)
-            outState.putString("state_ext_val_$key", row.editText.text?.toString().orEmpty())
+        outState.putString("state_gps_method", selectedGpsProcessingMethod)
+        outState.putBooleanArray("state_ext_expanded", extGroupExpanded)
+        captureDropdownRows.forEach { (key, row) ->
+            outState.putString("state_dd_$key", row.selectedValue)
         }
     }
 
@@ -476,11 +608,15 @@ class MainActivity : AppCompatActivity() {
         isBindingUi = true
         super.onRestoreInstanceState(savedInstanceState)
         isBindingUi = false
+        layoutDeviceSpoofFields.visibility = if (swDeviceSpoof.isChecked) View.VISIBLE else View.GONE
         layoutOpticalFields.visibility = if (swCustomOptical.isChecked) View.VISIBLE else View.GONE
         updateFocalModeUi()
         updateFocalPreview()
         updateWatermarkPreview()
         updateWatermarkLocationUi()
+        updateGpsMethodUi()
+        applyCollapsibleStates(animate = false)
+        updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
     }
 
@@ -500,19 +636,29 @@ class MainActivity : AppCompatActivity() {
                 chipWmLocationFull.isChecked = true
             }
         }
-        extendedRows.forEach { (key, row) ->
-            if (savedInstanceState.containsKey("state_ext_mode_$key")) {
-                val modePos = savedInstanceState.getInt("state_ext_mode_$key", 0)
-                val value = savedInstanceState.getString("state_ext_val_$key", "")
-                setExtRow(key, TagMode.fromInt(modePos), value)
+        savedInstanceState.getString("state_gps_method")?.let {
+            selectedGpsProcessingMethod = it.ifBlank { SpoofConfig.OPT_KEEP }
+        }
+        savedInstanceState.getBooleanArray("state_ext_expanded")?.let { savedArr ->
+            for (i in 0 until minOf(extGroupExpanded.size, savedArr.size)) {
+                extGroupExpanded[i] = savedArr[i]
             }
         }
+        captureDropdownRows.forEach { (key, _) ->
+            savedInstanceState.getString("state_dd_$key")?.let { savedVal ->
+                setCaptureDropdownValue(key, savedVal)
+            }
+        }
+        layoutDeviceSpoofFields.visibility = if (swDeviceSpoof.isChecked) View.VISIBLE else View.GONE
         layoutOpticalFields.visibility = if (swCustomOptical.isChecked) View.VISIBLE else View.GONE
         isBindingUi = false
         updateFocalModeUi()
         updateFocalPreview()
         updateWatermarkPreview()
         updateWatermarkLocationUi()
+        updateGpsMethodUi()
+        applyCollapsibleStates(animate = false)
+        updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
     }
 
@@ -591,6 +737,9 @@ class MainActivity : AppCompatActivity() {
         swEnabled = findViewById(R.id.swEnabled)
         tvMasterSubtitle = findViewById(R.id.tvMasterSubtitle)
         cardDeviceSpoof = findViewById(R.id.cardDeviceSpoof)
+        swDeviceSpoof = findViewById(R.id.swDeviceSpoof)
+        tvDeviceSpoofSubtitle = findViewById(R.id.tvDeviceSpoofSubtitle)
+        layoutDeviceSpoofFields = findViewById(R.id.layoutDeviceSpoofFields)
         btnChoosePreset = findViewById(R.id.btnChoosePreset)
         btnSavePreset = findViewById(R.id.btnSavePreset)
         tilMake = findViewById(R.id.tilMake)
@@ -622,10 +771,9 @@ class MainActivity : AppCompatActivity() {
         etExposure = findViewById(R.id.etExposure)
         etIso = findViewById(R.id.etIso)
 
-        // Tab 3: Privacy
-        cardExtendedExif = findViewById(R.id.cardExtendedExif)
-        layoutExtendedContainer = findViewById(R.id.layoutExtendedContainer)
-        cardPrivacyGallery = findViewById(R.id.cardPrivacyGallery)
+        // Tab 2: GPS Cluster
+        cardSpoofGps = findViewById(R.id.cardSpoofGps)
+        tvSpoofGpsTitle = findViewById(R.id.tvSpoofGpsTitle)
         swStripGps = findViewById(R.id.swStripGps)
         tvStripGpsSubtitle = findViewById(R.id.tvStripGpsSubtitle)
         layoutWatermarkLocation = findViewById(R.id.layoutWatermarkLocation)
@@ -639,8 +787,105 @@ class MainActivity : AppCompatActivity() {
         chipWmLocationShort = findViewById(R.id.chipWmLocationShort)
         tilCustomLocation = findViewById(R.id.tilCustomLocation)
         etCustomLocation = findViewById(R.id.etCustomLocation)
+        divGpsSpoof = findViewById(R.id.divGpsSpoof)
+        swGpsSpoofEnabled = findViewById(R.id.swGpsSpoofEnabled)
+        tvGpsSpoofSubtitle = findViewById(R.id.tvGpsSpoofSubtitle)
+        layoutGpsSpoofFields = findViewById(R.id.layoutGpsSpoofFields)
+        btnGpsQuickPick = findViewById(R.id.btnGpsQuickPick)
+        btnGpsPasteClipboard = findViewById(R.id.btnGpsPasteClipboard)
+        tilGpsLatitude = findViewById(R.id.tilGpsLatitude)
+        etGpsLatitude = findViewById(R.id.etGpsLatitude)
+        tilGpsLongitude = findViewById(R.id.tilGpsLongitude)
+        etGpsLongitude = findViewById(R.id.etGpsLongitude)
+        tilGpsAltitude = findViewById(R.id.tilGpsAltitude)
+        etGpsAltitude = findViewById(R.id.etGpsAltitude)
+        cardGpsProcessingMethod = findViewById(R.id.cardGpsProcessingMethod)
+        tvGpsMethodLabel = findViewById(R.id.tvGpsMethodLabel)
+        tvGpsMethodValue = findViewById(R.id.tvGpsMethodValue)
+        swGpsSyncUtc = findViewById(R.id.swGpsSyncUtc)
+        tvGpsSyncUtcSubtitle = findViewById(R.id.tvGpsSyncUtcSubtitle)
+        swGpsZeroSpeed = findViewById(R.id.swGpsZeroSpeed)
+        tvGpsZeroSpeedSubtitle = findViewById(R.id.tvGpsZeroSpeedSubtitle)
+
+        // Tab 3: Extended (4 Collapsible Groups)
+        cardExtGroup1 = findViewById(R.id.cardExtGroup1)
+        headerExtGroup1 = findViewById(R.id.headerExtGroup1)
+        tvExtGroup1Title = findViewById(R.id.tvExtGroup1Title)
+        tvExtGroup1Subtitle = findViewById(R.id.tvExtGroup1Subtitle)
+        tvExtGroup1Badge = findViewById(R.id.tvExtGroup1Badge)
+        ivExtGroup1Chevron = findViewById(R.id.ivExtGroup1Chevron)
+        bodyExtGroup1 = findViewById(R.id.bodyExtGroup1)
+        swExtAutoFlagshipLens = findViewById(R.id.swExtAutoFlagshipLens)
+        tvExtAutoLensSubtitle = findViewById(R.id.tvExtAutoLensSubtitle)
+        cardExtAutoLensPreview = findViewById(R.id.cardExtAutoLensPreview)
+        tvExtAutoLensPreview = findViewById(R.id.tvExtAutoLensPreview)
+        tilExtLensMake = findViewById(R.id.tilExtLensMake)
+        etExtLensMake = findViewById(R.id.etExtLensMake)
+        tilExtLensModel = findViewById(R.id.tilExtLensModel)
+        etExtLensModel = findViewById(R.id.etExtLensModel)
+        tilExtLensSpec = findViewById(R.id.tilExtLensSpec)
+        etExtLensSpec = findViewById(R.id.etExtLensSpec)
+        tilExtLensSerial = findViewById(R.id.tilExtLensSerial)
+        etExtLensSerial = findViewById(R.id.etExtLensSerial)
+        tilExtBodySerial = findViewById(R.id.tilExtBodySerial)
+        etExtBodySerial = findViewById(R.id.etExtBodySerial)
+        tilExtSoftware = findViewById(R.id.tilExtSoftware)
+        etExtSoftware = findViewById(R.id.etExtSoftware)
+
+        cardExtGroup2 = findViewById(R.id.cardExtGroup2)
+        headerExtGroup2 = findViewById(R.id.headerExtGroup2)
+        tvExtGroup2Title = findViewById(R.id.tvExtGroup2Title)
+        tvExtGroup2Subtitle = findViewById(R.id.tvExtGroup2Subtitle)
+        tvExtGroup2Badge = findViewById(R.id.tvExtGroup2Badge)
+        ivExtGroup2Chevron = findViewById(R.id.ivExtGroup2Chevron)
+        bodyExtGroup2 = findViewById(R.id.bodyExtGroup2)
+        tilExtArtist = findViewById(R.id.tilExtArtist)
+        etExtArtist = findViewById(R.id.etExtArtist)
+        tilExtCopyright = findViewById(R.id.tilExtCopyright)
+        etExtCopyright = findViewById(R.id.etExtCopyright)
+        tilExtCameraOwner = findViewById(R.id.tilExtCameraOwner)
+        etExtCameraOwner = findViewById(R.id.etExtCameraOwner)
+        tilExtImageDesc = findViewById(R.id.tilExtImageDesc)
+        etExtImageDesc = findViewById(R.id.etExtImageDesc)
+        tilExtUserComment = findViewById(R.id.tilExtUserComment)
+        etExtUserComment = findViewById(R.id.etExtUserComment)
+
+        cardExtGroup3 = findViewById(R.id.cardExtGroup3)
+        headerExtGroup3 = findViewById(R.id.headerExtGroup3)
+        tvExtGroup3Title = findViewById(R.id.tvExtGroup3Title)
+        tvExtGroup3Subtitle = findViewById(R.id.tvExtGroup3Subtitle)
+        tvExtGroup3Badge = findViewById(R.id.tvExtGroup3Badge)
+        ivExtGroup3Chevron = findViewById(R.id.ivExtGroup3Chevron)
+        bodyExtGroup3 = findViewById(R.id.bodyExtGroup3)
+        swExtSyncAperture = findViewById(R.id.swExtSyncAperture)
+        tvExtSyncApertureSub = findViewById(R.id.tvExtSyncApertureSub)
+        swExtSyncShutter = findViewById(R.id.swExtSyncShutter)
+        tvExtSyncShutterSub = findViewById(R.id.tvExtSyncShutterSub)
+        swExtSyncFocal = findViewById(R.id.swExtSyncFocal)
+        tvExtSyncFocalSub = findViewById(R.id.tvExtSyncFocalSub)
+        swExtSyncBrightness = findViewById(R.id.swExtSyncBrightness)
+        tvExtSyncBrightnessSub = findViewById(R.id.tvExtSyncBrightnessSub)
+        swExtSyncDatetime = findViewById(R.id.swExtSyncDatetime)
+        tvExtSyncDatetimeSub = findViewById(R.id.tvExtSyncDatetimeSub)
+        divExtXiaomiCompat = findViewById(R.id.divExtXiaomiCompat)
         swStripXiaomi = findViewById(R.id.swStripXiaomi)
         tvStripXiaomiSubtitle = findViewById(R.id.tvStripXiaomiSubtitle)
+
+        cardExtGroup4 = findViewById(R.id.cardExtGroup4)
+        headerExtGroup4 = findViewById(R.id.headerExtGroup4)
+        tvExtGroup4Title = findViewById(R.id.tvExtGroup4Title)
+        tvExtGroup4Subtitle = findViewById(R.id.tvExtGroup4Subtitle)
+        tvExtGroup4Badge = findViewById(R.id.tvExtGroup4Badge)
+        ivExtGroup4Chevron = findViewById(R.id.ivExtGroup4Chevron)
+        bodyExtGroup4 = findViewById(R.id.bodyExtGroup4)
+        tilExtMaxAperture = findViewById(R.id.tilExtMaxAperture)
+        etExtMaxAperture = findViewById(R.id.etExtMaxAperture)
+        tilExtExposureComp = findViewById(R.id.tilExtExposureComp)
+        etExtExposureComp = findViewById(R.id.etExtExposureComp)
+        tilExtDigitalZoom = findViewById(R.id.tilExtDigitalZoom)
+        etExtDigitalZoom = findViewById(R.id.etExtDigitalZoom)
+        layoutExtCaptureDropdowns = findViewById(R.id.layoutExtCaptureDropdowns)
+        btnResetTab3 = findViewById(R.id.btnResetTab3)
 
         // Tab 4: Settings
         cardSettingsAppearance = findViewById(R.id.cardSettingsAppearance)
@@ -700,6 +945,214 @@ class MainActivity : AppCompatActivity() {
         btnAboutLicense = findViewById(R.id.btnAboutLicense)
     }
 
+    private fun buildCaptureDropdownRows() {
+        val keepLabel = getString(R.string.tag_mode_keep)
+        val specs = listOf(
+            Triple(
+                SpoofConfig.KEY_EXT_EXPOSURE_PROGRAM,
+                R.string.ext_lbl_exposure_program,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("2", "Program AE (2)"),
+                    DropdownOption("3", "Aperture-priority (3)"),
+                    DropdownOption("4", "Shutter-priority (4)"),
+                    DropdownOption("1", "Manual (1)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_EXPOSURE_MODE,
+                R.string.ext_lbl_exposure_mode,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("0", "Auto (0)"),
+                    DropdownOption("1", "Manual (1)"),
+                    DropdownOption("2", "Auto bracket (2)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_METERING_MODE,
+                R.string.ext_lbl_metering_mode,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("2", "Center-weighted (2)"),
+                    DropdownOption("5", "Multi-segment (5)"),
+                    DropdownOption("3", "Spot (3)"),
+                    DropdownOption("1", "Average (1)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_WHITE_BALANCE,
+                R.string.ext_lbl_white_balance,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("0", "Auto (0)"),
+                    DropdownOption("1", "Manual (1)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_LIGHT_SOURCE,
+                R.string.ext_lbl_light_source,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("0", "Unknown (0)"),
+                    DropdownOption("1", "Daylight (1)"),
+                    DropdownOption("3", "Tungsten (3)"),
+                    DropdownOption("4", "Flash (4)"),
+                    DropdownOption("10", "Cloudy (10)"),
+                    DropdownOption("11", "Shade (11)"),
+                    DropdownOption("21", "D65 (21)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_FLASH,
+                R.string.ext_lbl_flash,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("16", "Off, Did not fire (16)"),
+                    DropdownOption("32", "No Flash (32)"),
+                    DropdownOption("1", "Fired (1)"),
+                    DropdownOption("24", "Auto, Did not fire (24)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_SCENE_CAPTURE_TYPE,
+                R.string.ext_lbl_scene_capture,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("0", "Standard (0)"),
+                    DropdownOption("1", "Landscape (1)"),
+                    DropdownOption("2", "Portrait (2)"),
+                    DropdownOption("3", "Night scene (3)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_CONTRAST,
+                R.string.ext_lbl_contrast,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("0", "Normal (0)"),
+                    DropdownOption("1", "Soft (1)"),
+                    DropdownOption("2", "Hard (2)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_SATURATION,
+                R.string.ext_lbl_saturation,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("0", "Normal (0)"),
+                    DropdownOption("1", "Low (1)"),
+                    DropdownOption("2", "High (2)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_SHARPNESS,
+                R.string.ext_lbl_sharpness,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, keepLabel),
+                    DropdownOption("0", "Normal (0)"),
+                    DropdownOption("1", "Soft (1)"),
+                    DropdownOption("2", "Hard (2)")
+                )
+            ),
+            Triple(
+                SpoofConfig.KEY_EXT_COLOR_SPACE,
+                R.string.ext_lbl_color_space,
+                listOf(
+                    DropdownOption(SpoofConfig.OPT_KEEP, getString(R.string.ext_color_space_keep_rec)),
+                    DropdownOption("1", "sRGB (1)"),
+                    DropdownOption("65535", "Uncalibrated (65535)")
+                )
+            )
+        )
+
+        layoutExtCaptureDropdowns.removeAllViews()
+        captureDropdownRows.clear()
+
+        specs.forEachIndexed { idx, (key, titleRes, options) ->
+            val card = MaterialCardView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) topMargin = dp(8)
+                }
+                radius = dp(12).toFloat()
+                cardElevation = 0f
+                strokeWidth = dp(1)
+                isClickable = true
+                isFocusable = true
+            }
+            val rowBox = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            val tvLabel = TextView(this).apply {
+                text = getString(titleRes)
+                textSize = 12.8f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8)
+                }
+            }
+            val tvVal = TextView(this).apply {
+                text = "${options.first().label} ▾"
+                textSize = 12.8f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.END
+            }
+            rowBox.addView(tvLabel)
+            rowBox.addView(tvVal)
+            card.addView(rowBox)
+            layoutExtCaptureDropdowns.addView(card)
+
+            val row = CaptureDropdownRow(
+                prefKey = key,
+                titleRes = titleRes,
+                card = card,
+                tvLabel = tvLabel,
+                tvValue = tvVal,
+                options = options
+            )
+            card.setOnClickListener {
+                showCaptureDropdownDialog(row)
+            }
+            captureDropdownRows[key] = row
+        }
+    }
+
+    private fun showCaptureDropdownDialog(row: CaptureDropdownRow) {
+        val labels = row.options.map { it.label }.toTypedArray()
+        val curIdx = row.options.indexOfFirst { it.value == row.selectedValue }.coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(row.titleRes)
+            .setSingleChoiceItems(labels, curIdx) { dlg, which ->
+                setCaptureDropdownValue(row.prefKey, row.options[which].value)
+                updateExtendedTabPreviewsAndBadges()
+                dlg.dismiss()
+            }
+            .setNegativeButton(R.string.action_close, null)
+            .show()
+    }
+
+    private fun setCaptureDropdownValue(prefKey: String, value: String) {
+        val row = captureDropdownRows[prefKey] ?: return
+        val matched = row.options.firstOrNull { it.value == value } ?: row.options.first()
+        row.selectedValue = matched.value
+        val displayLabel = if (prefKey == SpoofConfig.KEY_EXT_COLOR_SPACE && matched.value == SpoofConfig.OPT_KEEP) {
+            getString(R.string.tag_mode_keep)
+        } else {
+            matched.label
+        }
+        row.tvValue.text = "$displayLabel ▾"
+        row.tvValue.setTextColor(
+            if (matched.value == SpoofConfig.OPT_KEEP) palette.onSurfaceVariant else palette.primary
+        )
+    }
+
+    private fun readCaptureDropdownValue(prefKey: String): String =
+        captureDropdownRows[prefKey]?.selectedValue ?: SpoofConfig.OPT_KEEP
+
     private fun populateDeviceInfoCard() {
         tvInfoDevice.text = LogExporter.getDeviceDisplayName()
         tvInfoOs.text = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
@@ -735,7 +1188,7 @@ class MainActivity : AppCompatActivity() {
             listOf(
                 LiquidGlassNavBar.TabSpec(TAB_HOME, R.drawable.ic_nav_home, R.string.nav_home),
                 LiquidGlassNavBar.TabSpec(TAB_SPOOF, R.drawable.ic_nav_spoof, R.string.nav_spoof),
-                LiquidGlassNavBar.TabSpec(TAB_PRIVACY, R.drawable.ic_nav_privacy, R.string.nav_privacy),
+                LiquidGlassNavBar.TabSpec(TAB_PRIVACY, R.drawable.ic_tune, R.string.nav_privacy),
                 LiquidGlassNavBar.TabSpec(TAB_SETTINGS, R.drawable.ic_nav_settings, R.string.nav_settings)
             )
         ) { tabIdx ->
@@ -884,7 +1337,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Show Save FAB only on Tab 2 (Spoof) and Tab 3 (Privacy)
+        // Show Save FAB on Tab 2 (Spoof) and Tab 3 (Extended)
         val showFab = currentTab == TAB_SPOOF || currentTab == TAB_PRIVACY
         fabSave.visibility = if (showFab) View.VISIBLE else View.GONE
 
@@ -893,6 +1346,8 @@ class MainActivity : AppCompatActivity() {
         liquidGlassNavBar.refreshBackdropBlur()
         if (currentTab == TAB_HOME) {
             updateHomeSummary()
+        } else if (currentTab == TAB_PRIVACY) {
+            updateExtendedTabPreviewsAndBadges()
         }
     }
 
@@ -918,18 +1373,26 @@ class MainActivity : AppCompatActivity() {
 
         val surfaceCards = listOf(
             cardHomeStatus, cardHomeOptical, cardHomeGps, cardStatus, cardDeviceInfo,
-            cardMaster, cardDeviceSpoof, cardOptical,
-            cardExtendedExif, cardPrivacyGallery,
+            cardMaster, cardDeviceSpoof, cardOptical, cardSpoofGps,
+            cardExtGroup1, cardExtGroup2, cardExtGroup3, cardExtGroup4,
             cardSettingsAppearance, cardSettingsLiquidGlass, cardSettingsCustomBg,
             cardSettingsColorEngine, cardSettingsDiagnostics, cardHomeAbout
         )
 
+        val subPickerCards = buildList {
+            add(cardFocalCalcMode)
+            add(cardWmLocationMode)
+            add(cardGpsProcessingMethod)
+            add(cardExtAutoLensPreview)
+            captureDropdownRows.values.forEach { add(it.card) }
+        }
+
         if (customBgActive && liquidGlass) {
-            // Map glass opacity (10..95) smoothly to translucent card fill while preserving contrast
             val cardAlphaPct = (24f + (glassOpacity - 10f) * 70f / 85f).coerceIn(24f, 94f)
             val cardAlpha = (cardAlphaPct / 100f * 255f).toInt().coerceIn(56, 242)
             val subCardAlpha = (cardAlpha * 0.92f).toInt().coerceIn(52, 238)
             val cardBg = ColorUtils.setAlphaComponent(p.surfaceContainer, cardAlpha)
+            val subBg = ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha)
             val specularOutline = if (p.isDark) {
                 Color.argb(68, 255, 255, 255)
             } else {
@@ -942,12 +1405,11 @@ class MainActivity : AppCompatActivity() {
             cardHomeIntegrityWarning.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.statusInactiveBg, 224))
             cardHomeIntegrityWarning.strokeColor = ColorUtils.setAlphaComponent(p.statusInactiveFg, 140)
             cardHomeSummary.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.secondaryContainer, subCardAlpha))
-            cardWmPreview.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
-            cardFocalCalcMode.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
-            cardFocalCalcMode.strokeColor = specularOutline
-            cardWmLocationMode.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha))
-            cardWmLocationMode.strokeColor = specularOutline
-            // Translucent dark well keeps SHA-256 crisp on bright/dark custom backgrounds
+            cardWmPreview.setCardBackgroundColor(subBg)
+            subPickerCards.forEach { sub ->
+                sub.setCardBackgroundColor(subBg)
+                sub.strokeColor = specularOutline
+            }
             cardAboutSha256.setCardBackgroundColor(if (p.isDark) 0x38000000 else 0x14000000)
             cardAboutSha256.strokeColor = if (p.isDark) 0x33FFFFFF else 0x1F000000
             btnAboutLicense.backgroundTintList = ColorStateList.valueOf(
@@ -962,10 +1424,10 @@ class MainActivity : AppCompatActivity() {
             cardHomeIntegrityWarning.strokeColor = ColorUtils.setAlphaComponent(p.statusInactiveFg, 128)
             cardHomeSummary.setCardBackgroundColor(p.secondaryContainer)
             cardWmPreview.setCardBackgroundColor(p.surfaceContainerHigh)
-            cardFocalCalcMode.setCardBackgroundColor(p.surfaceContainerHigh)
-            cardFocalCalcMode.strokeColor = p.outlineVariant
-            cardWmLocationMode.setCardBackgroundColor(p.surfaceContainerHigh)
-            cardWmLocationMode.strokeColor = p.outlineVariant
+            subPickerCards.forEach { sub ->
+                sub.setCardBackgroundColor(p.surfaceContainerHigh)
+                sub.strokeColor = p.outlineVariant
+            }
             cardAboutSha256.setCardBackgroundColor(p.surfaceContainerHigh)
             cardAboutSha256.strokeColor = p.outlineVariant
             btnAboutLicense.backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
@@ -1000,7 +1462,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyThemePalette(p: ThemePalette) {
-        // System bar icon polarity
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = !p.isDark
             isAppearanceLightNavigationBars = !p.isDark
@@ -1013,22 +1474,26 @@ class MainActivity : AppCompatActivity() {
         tvHomeSummaryLine1.setTextColor(p.onSecondaryContainer)
 
         tvWatermarkPreview.setTextColor(p.onSurface)
+        tvExtAutoLensPreview.setTextColor(p.onSurface)
         tvFocalCalcModeLabel.setTextColor(p.onSurfaceVariant)
         tvFocalCalcModeValue.setTextColor(p.primary)
         tvFocalPreview.setTextColor(p.onSurfaceVariant)
         tvWmLocationModeLabel.setTextColor(p.onSurfaceVariant)
         tvWmLocationModeValue.setTextColor(p.primary)
         tvWmLocationDetailLabel.setTextColor(p.onSurfaceVariant)
+        tvGpsMethodLabel.setTextColor(p.onSurfaceVariant)
         styleFilterChip(chipWmLocationFull, p)
         styleFilterChip(chipWmLocationShort, p)
 
-        // Primary & secondary text labels
+        listOf(ivExtGroup1Chevron, ivExtGroup2Chevron, ivExtGroup3Chevron, ivExtGroup4Chevron).forEach { iv ->
+            iv.imageTintList = ColorStateList.valueOf(p.onSurfaceVariant)
+        }
+
         val primaryTexts = listOf(
             tvHomeStatusTitle, tvHomeOpticalTitle, tvHomeGpsTitle,
             tvStatusHeader, tvDeviceInfoHeader, tvInfoDevice, tvInfoOs, tvInfoCamera,
-            findViewById<TextView>(R.id.tvSpoofDeviceTitle),
-            findViewById<TextView>(R.id.tvExtendedTitle),
-            findViewById<TextView>(R.id.tvPrivacyGalleryTitle),
+            tvSpoofGpsTitle,
+            tvExtGroup1Title, tvExtGroup2Title, tvExtGroup3Title, tvExtGroup4Title,
             findViewById<TextView>(R.id.tvSettingsAppearanceTitle),
             findViewById<TextView>(R.id.tvSettingLanguageLabel),
             findViewById<TextView>(R.id.tvSettingThemeLabel),
@@ -1046,7 +1511,6 @@ class MainActivity : AppCompatActivity() {
         )
         primaryTexts.forEach { it.setTextColor(p.onSurface) }
 
-        // About card: high-contrast onSurface with alpha (readable on custom backgrounds)
         tvAboutVersion.setTextColor(ColorUtils.setAlphaComponent(p.onSurface, (0.78f * 255).toInt()))
         tvAboutFreeNotice.setTextColor(ColorUtils.setAlphaComponent(p.onSurface, (0.85f * 255).toInt()))
         tvAboutSha256Label.setTextColor(ColorUtils.setAlphaComponent(p.onSurface, (0.68f * 255).toInt()))
@@ -1060,9 +1524,12 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvInfoOsLabel),
             findViewById<TextView>(R.id.tvInfoCameraLabel),
             findViewById<TextView>(R.id.tvInfoModuleLabel),
-            tvMasterSubtitle, tvOpticalSubtitle, tvHideWtmExifSubtitle,
-            findViewById<TextView>(R.id.tvExtendedSubtitle),
-            tvStripGpsSubtitle, tvStripXiaomiSubtitle,
+            tvMasterSubtitle, tvDeviceSpoofSubtitle, tvOpticalSubtitle, tvHideWtmExifSubtitle,
+            tvStripGpsSubtitle, tvGpsSpoofSubtitle, tvGpsSyncUtcSubtitle, tvGpsZeroSpeedSubtitle,
+            tvExtGroup1Subtitle, tvExtGroup2Subtitle, tvExtGroup3Subtitle, tvExtGroup4Subtitle,
+            tvExtAutoLensSubtitle,
+            tvExtSyncApertureSub, tvExtSyncShutterSub, tvExtSyncFocalSub,
+            tvExtSyncBrightnessSub, tvExtSyncDatetimeSub, tvStripXiaomiSubtitle,
             tvFloatingNavSubtitle, tvLiquidGlassSubtitle,
             tvGlassBlurUnsupported, tvCustomBgSubtitle, tvBgBlurUnsupported,
             tvDynamicColorSubtitle,
@@ -1081,25 +1548,28 @@ class MainActivity : AppCompatActivity() {
 
         val dividers = listOf(
             R.id.divStatusRow, R.id.divInfo1, R.id.divInfo2, R.id.divInfo3,
-            R.id.divPrivacyRow, R.id.divSetApp1, R.id.divSetApp2,
+            R.id.divSetApp1, R.id.divSetApp2,
             R.id.divSetGlass1, R.id.divSetBg1,
             R.id.divSetColor1, R.id.divSetColor2
         )
         dividers.forEach { id -> findViewById<View>(id)?.setBackgroundColor(p.outlineVariant) }
         divOpticalHideWtm.dividerColor = p.outlineVariant
+        divGpsSpoof.dividerColor = p.outlineVariant
+        divExtXiaomiCompat.dividerColor = p.outlineVariant
 
-        // Switches
         val switches = listOf(
-            swEnabled, swCustomOptical, switchHideWtmExif, swStripGps, swStripXiaomi,
+            swEnabled, swDeviceSpoof, swCustomOptical, switchHideWtmExif,
+            swStripGps, swGpsSpoofEnabled, swGpsSyncUtc, swGpsZeroSpeed,
+            swExtAutoFlagshipLens,
+            swExtSyncAperture, swExtSyncShutter, swExtSyncFocal,
+            swExtSyncBrightness, swExtSyncDatetime, swStripXiaomi,
             swFloatingNav, swLiquidGlass, swDynamicColor
         )
         switches.forEach { sw -> styleSwitch(sw, p) }
 
-        // Sliders
         val sliders = listOf(sliderGlassOpacity, sliderGlassBlur, sliderBgBlur, sliderBgDim)
         sliders.forEach { sl -> styleSlider(sl, p) }
 
-        // TextInputLayouts
         val inputs = listOf(
             tilMake to etMake,
             tilModel to etModel,
@@ -1108,17 +1578,34 @@ class MainActivity : AppCompatActivity() {
             tilFNumber to etFNumber,
             tilExposure to etExposure,
             tilIso to etIso,
-            tilCustomLocation to etCustomLocation
+            tilCustomLocation to etCustomLocation,
+            tilGpsLatitude to etGpsLatitude,
+            tilGpsLongitude to etGpsLongitude,
+            tilGpsAltitude to etGpsAltitude,
+            tilExtLensMake to etExtLensMake,
+            tilExtLensModel to etExtLensModel,
+            tilExtLensSpec to etExtLensSpec,
+            tilExtLensSerial to etExtLensSerial,
+            tilExtBodySerial to etExtBodySerial,
+            tilExtSoftware to etExtSoftware,
+            tilExtArtist to etExtArtist,
+            tilExtCopyright to etExtCopyright,
+            tilExtCameraOwner to etExtCameraOwner,
+            tilExtImageDesc to etExtImageDesc,
+            tilExtUserComment to etExtUserComment,
+            tilExtMaxAperture to etExtMaxAperture,
+            tilExtExposureComp to etExtExposureComp,
+            tilExtDigitalZoom to etExtDigitalZoom
         )
         inputs.forEach { (til, et) -> styleTextInput(til, et, p) }
 
-        // Extended EXIF dynamic rows
-        extendedRows.values.forEach { row ->
-            row.label.setTextColor(p.onSurface)
-            styleTextInput(row.til, row.editText, p)
+        captureDropdownRows.values.forEach { row ->
+            row.tvLabel.setTextColor(p.onSurface)
+            row.tvValue.setTextColor(
+                if (row.selectedValue == SpoofConfig.OPT_KEEP) p.onSurfaceVariant else p.primary
+            )
         }
 
-        // Buttons & FAB
         ivHomeIntegrityWarning.imageTintList = ColorStateList.valueOf(p.statusInactiveFg)
         tvHomeIntegrityTitle.setTextColor(p.statusInactiveFg)
         tvHomeIntegrityBody.setTextColor(p.statusInactiveFg)
@@ -1127,6 +1614,9 @@ class MainActivity : AppCompatActivity() {
 
         styleTonalButton(btnChoosePreset, p)
         styleOutlinedButton(btnSavePreset, p)
+        styleTonalButton(btnGpsQuickPick, p)
+        styleOutlinedButton(btnGpsPasteClipboard, p)
+        styleOutlinedButton(btnResetTab3, p)
         styleTonalButton(btnPickCustomBg, p)
         styleOutlinedButton(btnRecropCustomBg, p)
         styleOutlinedButton(btnRemoveCustomBg, p)
@@ -1141,7 +1631,9 @@ class MainActivity : AppCompatActivity() {
         fabSave.iconTint = ColorStateList.valueOf(p.onPrimary)
 
         applySurfaceAndCardAppearance()
+        updateGpsMethodUi()
         updateServiceStatus(CamExifApp.xposedService)
+        updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
     }
 
@@ -1208,98 +1700,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildExtendedRows() {
-        val specs = listOf(
-            "Software" to getString(R.string.ext_hint_software),
-            "LensMake" to getString(R.string.ext_hint_lens_make),
-            "LensModel" to getString(R.string.ext_hint_lens_model),
-            "Artist" to getString(R.string.ext_hint_artist),
-            "Copyright" to getString(R.string.ext_hint_copyright),
-            "UserComment" to getString(R.string.ext_hint_user_comment)
-        )
-        val modes = listOf(
-            getString(R.string.tag_mode_keep),
-            getString(R.string.tag_mode_custom),
-            getString(R.string.tag_mode_remove)
-        )
-
-        layoutExtendedContainer.removeAllViews()
-        extendedRows.clear()
-
-        specs.forEach { (key, hint) ->
-            val container = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(6), 0, dp(6))
-            }
-            val header = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val label = TextView(this).apply {
-                text = key
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(palette.onSurface)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val spinner = Spinner(this).apply {
-                adapter = object : ArrayAdapter<String>(
-                    this@MainActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
-                    modes
-                ) {
-                    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                        val v = super.getView(position, convertView, parent)
-                        (v as? TextView)?.setTextColor(palette.onSurface)
-                        return v
-                    }
-
-                    override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
-                        val v = super.getDropDownView(position, convertView, parent)
-                        (v as? TextView)?.setTextColor(palette.onSurface)
-                        v.setBackgroundColor(palette.surfaceContainerHigh)
-                        return v
-                    }
-                }
-            }
-            header.addView(label)
-            header.addView(spinner)
-
-            val r = dp(10).toFloat()
-            val til = TextInputLayout(this).apply {
-                this.hint = hint
-                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-                setBoxCornerRadii(r, r, r, r)
-            }
-            val et = TextInputEditText(this).apply {
-                isSingleLine = true
-                setTextColor(palette.onSurface)
-            }
-            til.addView(et)
-
-            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    val custom = TagMode.fromInt(position) == TagMode.CUSTOM
-                    til.alpha = if (custom) 1f else 0.58f
-                    et.isEnabled = custom
-                }
-
-                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            }
-
-            container.addView(header)
-            container.addView(til)
-            layoutExtendedContainer.addView(container)
-
-            extendedRows[key] = ExtendedRow(key, label, spinner, til, et)
-        }
-    }
-
     private fun bindSettingsValues() {
         isBindingUi = true
         val uiPrefs = CamExifApp.getUiPrefs(this)
 
-        // Language
         val lang = uiPrefs.getString(CamExifApp.KEY_LANGUAGE, CamExifApp.LANG_VI) ?: CamExifApp.LANG_VI
         tvSettingLanguageValue.text = if (lang.equals(CamExifApp.LANG_EN, ignoreCase = true)) {
             getString(R.string.settings_language_en)
@@ -1307,7 +1711,6 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.settings_language_vi)
         }
 
-        // Theme Mode
         val themeMode = uiPrefs.getInt(CamExifApp.KEY_THEME_MODE, CamExifApp.THEME_SYSTEM)
         tvSettingThemeValue.text = when (themeMode) {
             CamExifApp.THEME_DARK -> getString(R.string.settings_theme_dark)
@@ -1315,10 +1718,8 @@ class MainActivity : AppCompatActivity() {
             else -> getString(R.string.settings_theme_system)
         }
 
-        // Floating Bottom Bar
         swFloatingNav.isChecked = uiPrefs.getBoolean(CamExifApp.KEY_FLOATING_NAV, true)
 
-        // Liquid Glass
         val liquidGlassOn = uiPrefs.getBoolean(CamExifApp.KEY_LIQUID_GLASS_ENABLED, true)
         val glassOpacity = getGlassOpacity()
         val glassBlurDp = getGlassBlurDp()
@@ -1329,7 +1730,6 @@ class MainActivity : AppCompatActivity() {
         tvGlassBlurValue.text = "${glassBlurDp}dp"
         updateLiquidGlassControlsEnabled(liquidGlassOn)
 
-        // Custom Background
         val bgBlurDp = getBgBlurDp()
         val bgDimAlpha = getBgDimAlpha()
         sliderBgBlur.value = bgBlurDp.toFloat()
@@ -1338,7 +1738,6 @@ class MainActivity : AppCompatActivity() {
         tvBgDimValue.text = "${bgDimAlpha}%"
         updateCustomBgControlsState(isCustomBgEnabled() && customBgFile().exists())
 
-        // Dynamic Color
         val supportsDynamic = ThemeColorEngine.supportsDynamicColor()
         swDynamicColor.isEnabled = supportsDynamic
         swDynamicColor.isChecked = supportsDynamic && uiPrefs.getBoolean(CamExifApp.KEY_DYNAMIC_COLOR, false)
@@ -1348,14 +1747,12 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.settings_dynamic_color_unsupported)
         }
 
-        // Color Spec
         val spec = ColorSpec.fromKey(uiPrefs.getString(CamExifApp.KEY_COLOR_SPEC, CamExifApp.COLOR_SPEC_2021))
         tvSettingColorSpecValue.text = when (spec) {
             ColorSpec.SPEC_2025 -> getString(R.string.settings_color_spec_2025)
             ColorSpec.SPEC_2021 -> getString(R.string.settings_color_spec_2021)
         }
 
-        // Palette Style
         val style = PaletteStyle.fromKey(uiPrefs.getString(CamExifApp.KEY_PALETTE_STYLE, CamExifApp.PALETTE_TONAL_SPOT))
         tvSettingPaletteStyleValue.text = when (style) {
             PaletteStyle.EXPRESSIVE -> getString(R.string.settings_palette_expressive)
@@ -1386,26 +1783,41 @@ class MainActivity : AppCompatActivity() {
             showPreflightCheckDialog(autoDismissWhenAllOk = false)
         }
 
-        // Tab 2: Spoof
-        val wmWatcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                updateWatermarkPreview()
+        // Tab 2: Spoof (Device & Optical)
+        swDeviceSpoof.setOnCheckedChangeListener { _, isChecked ->
+            layoutDeviceSpoofFields.visibility = if (isChecked) View.VISIBLE else View.GONE
+            if (!isBindingUi) {
+                updateExtendedTabPreviewsAndBadges()
                 updateHomeSummary()
             }
         }
-        etMake.addTextChangedListener(wmWatcher)
-        etModel.addTextChangedListener(wmWatcher)
-        etCustomWm.addTextChangedListener(wmWatcher)
 
-        etFocal35.addTextChangedListener(object : TextWatcher {
+        val deviceWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                updateFocalPreview()
+                if (isBindingUi) return
+                updateWatermarkPreview()
+                updateExtendedTabPreviewsAndBadges()
+                updateHomeSummary()
             }
-        })
+        }
+        etMake.addTextChangedListener(deviceWatcher)
+        etModel.addTextChangedListener(deviceWatcher)
+        etCustomWm.addTextChangedListener(deviceWatcher)
+
+        val opticalWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (isBindingUi) return
+                updateFocalPreview()
+                updateExtendedTabPreviewsAndBadges()
+                updateHomeSummary()
+            }
+        }
+        etFocal35.addTextChangedListener(opticalWatcher)
+        etFNumber.addTextChangedListener(opticalWatcher)
 
         cardFocalCalcMode.setOnClickListener {
             showFocalCalcModePicker()
@@ -1413,7 +1825,10 @@ class MainActivity : AppCompatActivity() {
 
         swCustomOptical.setOnCheckedChangeListener { _, isChecked ->
             layoutOpticalFields.visibility = if (isChecked) View.VISIBLE else View.GONE
-            if (!isBindingUi) updateHomeSummary()
+            if (!isBindingUi) {
+                updateExtendedTabPreviewsAndBadges()
+                updateHomeSummary()
+            }
         }
 
         switchHideWtmExif.setOnCheckedChangeListener { _, _ ->
@@ -1428,7 +1843,7 @@ class MainActivity : AppCompatActivity() {
             showSaveCustomPresetDialog()
         }
 
-        // Tab 3: Privacy
+        // Tab 2: GPS & Watermark Location Cluster
         swStripGps.setOnCheckedChangeListener { _, _ ->
             updateWatermarkLocationUi()
             if (!isBindingUi) updateHomeSummary()
@@ -1446,6 +1861,91 @@ class MainActivity : AppCompatActivity() {
                 WatermarkLocationDetail.FULL
             }
             updateHomeSummary()
+        }
+
+        swGpsSpoofEnabled.setOnCheckedChangeListener { _, _ ->
+            updateWatermarkLocationUi()
+            if (!isBindingUi) updateHomeSummary()
+        }
+
+        // Auto-split "lat, lng" when pasted directly into the Latitude field
+        etGpsLatitude.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (isBindingUi || isSplittingLatLng) return
+                val raw = s?.toString().orEmpty()
+                val pair = SpoofConfig.parseLatLngPair(raw)
+                if (pair != null) {
+                    isSplittingLatLng = true
+                    etGpsLatitude.setText(pair.first)
+                    etGpsLatitude.setSelection(pair.first.length)
+                    etGpsLongitude.setText(pair.second)
+                    isSplittingLatLng = false
+                }
+                updateHomeSummary()
+            }
+        })
+
+        etGpsLongitude.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (!isBindingUi && !isSplittingLatLng) updateHomeSummary()
+            }
+        })
+
+        btnGpsQuickPick.setOnClickListener {
+            showSampleGpsPlacePicker()
+        }
+
+        btnGpsPasteClipboard.setOnClickListener {
+            pasteGpsFromClipboard()
+        }
+
+        cardGpsProcessingMethod.setOnClickListener {
+            showGpsProcessingMethodPicker()
+        }
+
+        // Tab 3: Collapsible Headers & Watchers
+        headerExtGroup1.setOnClickListener { toggleCollapsibleGroup(0) }
+        headerExtGroup2.setOnClickListener { toggleCollapsibleGroup(1) }
+        headerExtGroup3.setOnClickListener { toggleCollapsibleGroup(2) }
+        headerExtGroup4.setOnClickListener { toggleCollapsibleGroup(3) }
+
+        val extBadgeWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (!isBindingUi) {
+                    updateExtendedTabPreviewsAndBadges()
+                }
+            }
+        }
+        listOf(
+            etExtLensMake, etExtLensModel, etExtLensSpec, etExtLensSerial, etExtBodySerial, etExtSoftware,
+            etExtArtist, etExtCopyright, etExtCameraOwner, etExtImageDesc, etExtUserComment,
+            etExtMaxAperture, etExtExposureComp, etExtDigitalZoom
+        ).forEach { it.addTextChangedListener(extBadgeWatcher) }
+
+        swExtAutoFlagshipLens.setOnCheckedChangeListener { _, _ ->
+            if (!isBindingUi) {
+                updateExtendedTabPreviewsAndBadges()
+                updateHomeSummary()
+            }
+        }
+
+        listOf(
+            swExtSyncAperture, swExtSyncShutter, swExtSyncFocal,
+            swExtSyncBrightness, swExtSyncDatetime, swStripXiaomi
+        ).forEach { sw ->
+            sw.setOnCheckedChangeListener { _, _ ->
+                if (!isBindingUi) updateExtendedTabPreviewsAndBadges()
+            }
+        }
+
+        btnResetTab3.setOnClickListener {
+            showResetTab3Dialog()
         }
 
         // Save FAB
@@ -1470,7 +1970,6 @@ class MainActivity : AppCompatActivity() {
             applyBottomBarStyle()
         }
 
-        // Liquid Glass live controls
         swLiquidGlass.setOnCheckedChangeListener { _, isChecked ->
             if (isBindingUi) return@setOnCheckedChangeListener
             CamExifApp.getUiPrefs(this).edit()
@@ -1500,7 +1999,6 @@ class MainActivity : AppCompatActivity() {
             applyBottomBarStyle()
         }
 
-        // Custom Background Image controls
         btnPickCustomBg.setOnClickListener {
             launchCustomBackgroundPicker()
         }
@@ -1575,6 +2073,281 @@ class MainActivity : AppCompatActivity() {
             openExternalUrl("${BuildConfig.OFFICIAL_REPO_URL}/blob/main/LICENSE")
         }
     }
+
+    // ==================== Collapsible Groups & Extended Tab Live Preview ====================
+
+    private fun toggleCollapsibleGroup(groupIdx: Int) {
+        if (groupIdx !in extGroupExpanded.indices) return
+        extGroupExpanded[groupIdx] = !extGroupExpanded[groupIdx]
+        applySingleCollapsibleState(groupIdx, animate = true)
+        liquidGlassNavBar.post { liquidGlassNavBar.refreshBackdropBlur() }
+    }
+
+    private fun applyCollapsibleStates(animate: Boolean) {
+        for (i in extGroupExpanded.indices) {
+            applySingleCollapsibleState(i, animate)
+        }
+    }
+
+    private fun applySingleCollapsibleState(groupIdx: Int, animate: Boolean) {
+        val (body, chevron) = when (groupIdx) {
+            0 -> bodyExtGroup1 to ivExtGroup1Chevron
+            1 -> bodyExtGroup2 to ivExtGroup2Chevron
+            2 -> bodyExtGroup3 to ivExtGroup3Chevron
+            else -> bodyExtGroup4 to ivExtGroup4Chevron
+        }
+        val expanded = extGroupExpanded[groupIdx]
+        body.visibility = if (expanded) View.VISIBLE else View.GONE
+        val targetRot = if (expanded) 180f else 0f
+        if (animate) {
+            chevron.animate().rotation(targetRot).setDuration(180).start()
+        } else {
+            chevron.rotation = targetRot
+        }
+    }
+
+    private fun styleMiniBadge(tv: TextView, active: Boolean) {
+        if (active) {
+            tv.setTextColor(palette.statusActiveFg)
+            tv.background = pillDrawable(palette.statusActiveBg, dp(999))
+        } else {
+            tv.setTextColor(palette.onSurfaceVariant)
+            tv.background = pillDrawable(palette.surfaceContainerHigh, dp(999))
+        }
+    }
+
+    private fun updateExtendedTabPreviewsAndBadges() {
+        val make = etMake.text?.toString().orEmpty().trim()
+        val model = etModel.text?.toString().orEmpty().trim()
+        val manualLensMake = etExtLensMake.text?.toString().orEmpty().trim()
+        val manualLensModel = etExtLensModel.text?.toString().orEmpty().trim()
+
+        // Live Auto-Lens status preview in Group 1
+        val deviceSpoofOn = swDeviceSpoof.isChecked
+        val body = if (deviceSpoofOn) LensCatalogRepository.resolveCameraBody(make, model) else null
+        tvExtAutoLensPreview.text = when {
+            manualLensMake.isNotEmpty() || manualLensModel.isNotEmpty() -> {
+                getString(R.string.ext_auto_lens_status_manual)
+            }
+            !swExtAutoFlagshipLens.isChecked -> {
+                getString(R.string.ext_auto_lens_status_off)
+            }
+            !deviceSpoofOn -> {
+                getString(R.string.ext_auto_lens_status_device_off)
+            }
+            body == null -> {
+                getString(R.string.ext_auto_lens_status_phone)
+            }
+            body.mount == CameraMount.FIXED_LENS && body.fixedLens != null -> {
+                val fl = body.fixedLens
+                val focalStr = if (fl.isPrime) {
+                    FocalLengthCalculator.formatFocalMm(fl.minFocal)
+                } else {
+                    "${FocalLengthCalculator.formatFocalMm(fl.minFocal)}–${FocalLengthCalculator.formatFocalMm(fl.maxFocal)}"
+                }
+                getString(
+                    R.string.ext_auto_lens_status_fixed,
+                    body.sensorFormat.displayLabel,
+                    fl.lensModel,
+                    focalStr
+                )
+            }
+            else -> {
+                val forcedFocal35 = if (swCustomOptical.isChecked) {
+                    etFocal35.text?.toString().orEmpty().trim().toIntOrNull()?.takeIf { it > 0 }
+                } else null
+                val forcedAp = if (swCustomOptical.isChecked) {
+                    ExifAntiCheckEngine.parsePositiveAperture(etFNumber.text?.toString().orEmpty())
+                } else null
+
+                if (forcedFocal35 != null) {
+                    val sample = LensCatalogRepository.resolveFlagshipLens(
+                        make = make,
+                        model = model,
+                        targetFocal35 = forcedFocal35,
+                        targetFNumber = forcedAp ?: 1.7,
+                        clampFNumberWhenSlower = true
+                    )
+                    if (sample != null) {
+                        getString(
+                            R.string.ext_auto_lens_status_camera_forced,
+                            body.mount.displayLabel,
+                            body.sensorFormat.displayLabel,
+                            forcedFocal35,
+                            sample.lens.lensModel,
+                            FocalLengthCalculator.formatFocalMm(sample.physicalFocalMm)
+                        )
+                    } else {
+                        getString(R.string.ext_auto_lens_status_phone)
+                    }
+                } else {
+                    val sample50 = LensCatalogRepository.resolveFlagshipLens(
+                        make = make,
+                        model = model,
+                        targetFocal35 = 50,
+                        targetFNumber = 1.7,
+                        clampFNumberWhenSlower = true
+                    )
+                    getString(
+                        R.string.ext_auto_lens_status_camera_auto,
+                        body.mount.displayLabel,
+                        body.sensorFormat.displayLabel,
+                        sample50?.lens?.lensModel ?: "Flagship"
+                    )
+                }
+            }
+        }
+
+        // Group 1 badge
+        val g1CustomCount = listOf(
+            etExtLensMake, etExtLensModel, etExtLensSpec,
+            etExtLensSerial, etExtBodySerial, etExtSoftware
+        ).count { !it.text.isNullOrBlank() }
+        when {
+            g1CustomCount > 0 -> {
+                tvExtGroup1Badge.text = getString(R.string.ext_badge_custom_count, g1CustomCount)
+                styleMiniBadge(tvExtGroup1Badge, active = true)
+            }
+            swExtAutoFlagshipLens.isChecked -> {
+                tvExtGroup1Badge.text = getString(R.string.ext_badge_auto)
+                styleMiniBadge(tvExtGroup1Badge, active = body != null)
+            }
+            else -> {
+                tvExtGroup1Badge.text = getString(R.string.ext_badge_default)
+                styleMiniBadge(tvExtGroup1Badge, active = false)
+            }
+        }
+
+        // Group 2 badge
+        val g2CustomCount = listOf(
+            etExtArtist, etExtCopyright, etExtCameraOwner, etExtImageDesc, etExtUserComment
+        ).count { !it.text.isNullOrBlank() }
+        if (g2CustomCount > 0) {
+            tvExtGroup2Badge.text = getString(R.string.ext_badge_custom_count, g2CustomCount)
+            styleMiniBadge(tvExtGroup2Badge, active = true)
+        } else {
+            tvExtGroup2Badge.text = getString(R.string.ext_badge_default)
+            styleMiniBadge(tvExtGroup2Badge, active = false)
+        }
+
+        // Group 3 badge
+        val g3ActiveCount = listOf(
+            swExtSyncAperture, swExtSyncShutter, swExtSyncFocal,
+            swExtSyncBrightness, swExtSyncDatetime
+        ).count { it.isChecked }
+        tvExtGroup3Badge.text = getString(R.string.ext_badge_sync_count, g3ActiveCount)
+        styleMiniBadge(tvExtGroup3Badge, active = g3ActiveCount > 0)
+
+        // Group 4 badge
+        val g4TextCount = listOf(etExtMaxAperture, etExtExposureComp, etExtDigitalZoom)
+            .count { !it.text.isNullOrBlank() }
+        val g4DropdownCount = captureDropdownRows.values.count { it.selectedValue != SpoofConfig.OPT_KEEP }
+        val g4Total = g4TextCount + g4DropdownCount
+        if (g4Total > 0) {
+            tvExtGroup4Badge.text = getString(R.string.ext_badge_custom_count, g4Total)
+            styleMiniBadge(tvExtGroup4Badge, active = true)
+        } else {
+            tvExtGroup4Badge.text = getString(R.string.ext_badge_default)
+            styleMiniBadge(tvExtGroup4Badge, active = false)
+        }
+    }
+
+    private fun showResetTab3Dialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.ext_reset_confirm_title)
+            .setMessage(R.string.ext_reset_confirm_msg)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_reset) { _, _ ->
+                applyTab3DefaultsToUi()
+                Toast.makeText(this, R.string.ext_reset_done_toast, Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun applyTab3DefaultsToUi() {
+        isBindingUi = true
+        val def = buildConfigFromUi().withTab3Defaults()
+        bindTab3FieldsFromConfig(def)
+        isBindingUi = false
+        updateExtendedTabPreviewsAndBadges()
+        updateHomeSummary()
+    }
+
+    // ==================== GPS Quick Helpers ====================
+
+    private fun showSampleGpsPlacePicker() {
+        val isEn = (CamExifApp.getUiPrefs(this).getString(CamExifApp.KEY_LANGUAGE, CamExifApp.LANG_VI)
+            ?: CamExifApp.LANG_VI).equals(CamExifApp.LANG_EN, ignoreCase = true)
+        val labels = sampleGpsPlaces.map { p ->
+            val title = if (isEn) p.nameEn else p.nameVi
+            "$title (${p.lat}, ${p.lng})"
+        }.toTypedArray()
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.gps_quick_place_dialog_title)
+            .setItems(labels) { _, which ->
+                val place = sampleGpsPlaces[which]
+                isSplittingLatLng = true
+                etGpsLatitude.setText(place.lat)
+                etGpsLongitude.setText(place.lng)
+                etGpsAltitude.setText(place.alt)
+                isSplittingLatLng = false
+                updateHomeSummary()
+            }
+            .setNegativeButton(R.string.action_close, null)
+            .show()
+    }
+
+    private fun pasteGpsFromClipboard() {
+        val cm = getSystemService(ClipboardManager::class.java)
+        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty().trim()
+        val pair = SpoofConfig.parseLatLngPair(clipText)
+        if (pair != null) {
+            isSplittingLatLng = true
+            etGpsLatitude.setText(pair.first)
+            etGpsLongitude.setText(pair.second)
+            isSplittingLatLng = false
+            updateHomeSummary()
+            Toast.makeText(
+                this,
+                getString(R.string.gps_paste_success_toast, pair.first, pair.second),
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            Toast.makeText(this, R.string.gps_paste_invalid_toast, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun gpsMethodDisplayLabel(method: String): String = when (method) {
+        "network" -> "network"
+        "gps" -> "gps"
+        "fused" -> "fused"
+        else -> getString(R.string.tag_mode_keep)
+    }
+
+    private fun updateGpsMethodUi() {
+        tvGpsMethodValue.text = "${gpsMethodDisplayLabel(selectedGpsProcessingMethod)} ▾"
+        tvGpsMethodValue.setTextColor(
+            if (selectedGpsProcessingMethod == SpoofConfig.OPT_KEEP) palette.onSurfaceVariant else palette.primary
+        )
+    }
+
+    private fun showGpsProcessingMethodPicker() {
+        val values = arrayOf(SpoofConfig.OPT_KEEP, "network", "gps", "fused")
+        val labels = values.map { gpsMethodDisplayLabel(it) }.toTypedArray()
+        val curIdx = values.indexOf(selectedGpsProcessingMethod).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.gps_method_label)
+            .setSingleChoiceItems(labels, curIdx) { dlg, which ->
+                selectedGpsProcessingMethod = values[which]
+                updateGpsMethodUi()
+                dlg.dismiss()
+            }
+            .setNegativeButton(R.string.action_close, null)
+            .show()
+    }
+
+    // ==================== Integrity & External Links ====================
 
     private fun updateIntegrityBadgeStyle(p: ThemePalette) {
         when (integrityReport.status) {
@@ -1773,7 +2546,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun decodeAndSaveSourceBackground(uri: Uri): File? {
-        // 1. Read EXIF orientation so portrait photos never rotate sideways
         val orientation = contentResolver.openInputStream(uri)?.use { stream ->
             runCatching {
                 ExifInterface(stream).getAttributeInt(
@@ -1783,7 +2555,6 @@ class MainActivity : AppCompatActivity() {
             }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
         } ?: ExifInterface.ORIENTATION_NORMAL
 
-        // 2. Measure image dimensions
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOpts)
@@ -1798,7 +2569,6 @@ class MainActivity : AppCompatActivity() {
             sampleSize *= 2
         }
 
-        // 3. Decode downsampled ARGB_8888 bitmap (avoids OOM on 50MP/200MP photos)
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -1807,7 +2577,6 @@ class MainActivity : AppCompatActivity() {
             BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: return null
 
-        // 4. Apply EXIF orientation + cap longest edge at 2400px
         val matrix = Matrix()
         when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
@@ -1839,7 +2608,6 @@ class MainActivity : AppCompatActivity() {
             decoded
         }
 
-        // 5. Persist normalized source image to a pending file until user taps Apply in the crop dialog
         val pendingFile = customBgPendingSourceFile()
         val tmpFile = File(filesDir, "custom_bg_source.tmp")
         try {
@@ -2428,11 +3196,52 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== Config Load / Save / Camera Restart ====================
 
+    private fun bindTab3FieldsFromConfig(cfg: SpoofConfig) {
+        swExtAutoFlagshipLens.isChecked = cfg.extAutoFlagshipLens
+        etExtLensMake.setText(cfg.extLensMake)
+        etExtLensModel.setText(cfg.extLensModel)
+        etExtLensSpec.setText(cfg.extLensSpec)
+        etExtLensSerial.setText(cfg.extLensSerial)
+        etExtBodySerial.setText(cfg.extBodySerial)
+        etExtSoftware.setText(cfg.extSoftware)
+
+        etExtArtist.setText(cfg.extArtist)
+        etExtCopyright.setText(cfg.extCopyright)
+        etExtCameraOwner.setText(cfg.extCameraOwner)
+        etExtImageDesc.setText(cfg.extImageDescription)
+        etExtUserComment.setText(cfg.extUserComment)
+
+        swExtSyncAperture.isChecked = cfg.extSyncAperture
+        swExtSyncShutter.isChecked = cfg.extSyncShutter
+        swExtSyncFocal.isChecked = cfg.extSyncFocal
+        swExtSyncBrightness.isChecked = cfg.extSyncBrightness
+        swExtSyncDatetime.isChecked = cfg.extSyncDatetimeSubsec
+        swStripXiaomi.isChecked = cfg.stripXiaomiTags
+
+        etExtMaxAperture.setText(cfg.extMaxAperture)
+        etExtExposureComp.setText(cfg.extExposureComp)
+        etExtDigitalZoom.setText(cfg.extDigitalZoom)
+
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_EXPOSURE_PROGRAM, cfg.extExposureProgram)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_EXPOSURE_MODE, cfg.extExposureMode)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_METERING_MODE, cfg.extMeteringMode)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_WHITE_BALANCE, cfg.extWhiteBalance)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_LIGHT_SOURCE, cfg.extLightSource)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_FLASH, cfg.extFlash)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_SCENE_CAPTURE_TYPE, cfg.extSceneCaptureType)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_CONTRAST, cfg.extContrast)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_SATURATION, cfg.extSaturation)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_SHARPNESS, cfg.extSharpness)
+        setCaptureDropdownValue(SpoofConfig.KEY_EXT_COLOR_SPACE, cfg.extColorSpace)
+    }
+
     private fun loadConfigIntoUi() {
         isBindingUi = true
         val prefs = (application as CamExifApp).getActivePrefs()
         val cfg = SpoofConfig.fromPrefs(prefs)
         swEnabled.isChecked = cfg.enabled
+        swDeviceSpoof.isChecked = cfg.deviceSpoofEnabled
+        layoutDeviceSpoofFields.visibility = if (cfg.deviceSpoofEnabled) View.VISIBLE else View.GONE
         etMake.setText(cfg.make)
         etModel.setText(cfg.model)
         etCustomWm.setText(cfg.customWatermarkText)
@@ -2447,7 +3256,7 @@ class MainActivity : AppCompatActivity() {
         val clampedIso = SpoofConfig.parseClampedIso(cfg.iso)?.toString() ?: cfg.iso
         etIso.setText(clampedIso)
 
-        swStripXiaomi.isChecked = cfg.stripXiaomiTags
+        // Tab 2 GPS Cluster
         swStripGps.isChecked = cfg.stripGps
         selectedWmLocMode = cfg.resolvedWatermarkLocationMode()
         selectedWmLocDetail = cfg.resolvedWatermarkLocationDetail()
@@ -2457,13 +3266,16 @@ class MainActivity : AppCompatActivity() {
             chipWmLocationFull.isChecked = true
         }
         etCustomLocation.setText(cfg.customLocationText)
+        swGpsSpoofEnabled.isChecked = cfg.gpsSpoofEnabled
+        etGpsLatitude.setText(cfg.gpsLatitude)
+        etGpsLongitude.setText(cfg.gpsLongitude)
+        etGpsAltitude.setText(cfg.gpsAltitude)
+        selectedGpsProcessingMethod = cfg.gpsProcessingMethod
+        swGpsSyncUtc.isChecked = cfg.gpsSyncUtcTime
+        swGpsZeroSpeed.isChecked = cfg.gpsZeroSpeed
 
-        setExtRow("Software", cfg.softwareMode, cfg.softwareValue)
-        setExtRow("LensMake", cfg.lensMakeMode, cfg.lensMakeValue)
-        setExtRow("LensModel", cfg.lensModelMode, cfg.lensModelValue)
-        setExtRow("Artist", cfg.artistMode, cfg.artistValue)
-        setExtRow("Copyright", cfg.copyrightMode, cfg.copyrightValue)
-        setExtRow("UserComment", cfg.userCommentMode, cfg.userCommentValue)
+        // Tab 3 Extended
+        bindTab3FieldsFromConfig(cfg)
 
         isBindingUi = false
 
@@ -2471,37 +3283,22 @@ class MainActivity : AppCompatActivity() {
         updateFocalPreview()
         updateWatermarkPreview()
         updateWatermarkLocationUi()
+        updateGpsMethodUi()
+        applyCollapsibleStates(animate = false)
+        updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
     }
 
-    private fun setExtRow(key: String, mode: TagMode, value: String) {
-        val row = extendedRows[key] ?: return
-        row.spinner.setSelection(mode.value)
-        row.editText.setText(value)
-        val custom = mode == TagMode.CUSTOM
-        row.til.alpha = if (custom) 1f else 0.58f
-        row.editText.isEnabled = custom
-    }
-
-    private fun readExtRow(key: String): Pair<TagMode, String> {
-        val row = extendedRows[key] ?: return TagMode.KEEP to ""
-        return TagMode.fromInt(row.spinner.selectedItemPosition) to row.editText.text?.toString().orEmpty()
-    }
-
     private fun buildConfigFromUi(): SpoofConfig {
-        val (swMode, swVal) = readExtRow("Software")
-        val (lmkMode, lmkVal) = readExtRow("LensMake")
-        val (lmdMode, lmdVal) = readExtRow("LensModel")
-        val (artMode, artVal) = readExtRow("Artist")
-        val (cprMode, cprVal) = readExtRow("Copyright")
-        val (cmtMode, cmtVal) = readExtRow("UserComment")
-
         return SpoofConfig(
             enabled = swEnabled.isChecked,
+            deviceSpoofEnabled = swDeviceSpoof.isChecked,
             make = etMake.text?.toString().orEmpty().trim(),
             model = etModel.text?.toString().orEmpty().trim(),
             customWatermarkText = etCustomWm.text?.toString().orEmpty().trim(),
             stripXiaomiTags = swStripXiaomi.isChecked,
+
+            // Tab 2 GPS
             stripGps = swStripGps.isChecked,
             watermarkLocationMode = selectedWmLocMode.key,
             watermarkLocationDetail = if (chipWmLocationShort.isChecked) {
@@ -2510,6 +3307,15 @@ class MainActivity : AppCompatActivity() {
                 WatermarkLocationDetail.FULL.key
             },
             customLocationText = etCustomLocation.text?.toString().orEmpty().trim(),
+            gpsSpoofEnabled = swGpsSpoofEnabled.isChecked,
+            gpsLatitude = etGpsLatitude.text?.toString().orEmpty().trim(),
+            gpsLongitude = etGpsLongitude.text?.toString().orEmpty().trim(),
+            gpsAltitude = etGpsAltitude.text?.toString().orEmpty().trim(),
+            gpsProcessingMethod = selectedGpsProcessingMethod,
+            gpsSyncUtcTime = swGpsSyncUtc.isChecked,
+            gpsZeroSpeed = swGpsZeroSpeed.isChecked,
+
+            // Tab 2 Optical
             customOpticalEnabled = swCustomOptical.isChecked,
             hideWatermarkExif = switchHideWtmExif.isChecked,
             focalLength35mm = etFocal35.text?.toString().orEmpty().trim(),
@@ -2520,18 +3326,45 @@ class MainActivity : AppCompatActivity() {
                 val rawIso = etIso.text?.toString().orEmpty().trim()
                 SpoofConfig.parseClampedIso(rawIso)?.toString() ?: rawIso
             },
-            softwareMode = swMode,
-            softwareValue = swVal,
-            lensMakeMode = lmkMode,
-            lensMakeValue = lmkVal,
-            lensModelMode = lmdMode,
-            lensModelValue = lmdVal,
-            artistMode = artMode,
-            artistValue = artVal,
-            copyrightMode = cprMode,
-            copyrightValue = cprVal,
-            userCommentMode = cmtMode,
-            userCommentValue = cmtVal
+
+            // Tab 3 Group 1: Lens & Body
+            extAutoFlagshipLens = swExtAutoFlagshipLens.isChecked,
+            extLensMake = etExtLensMake.text?.toString().orEmpty().trim(),
+            extLensModel = etExtLensModel.text?.toString().orEmpty().trim(),
+            extLensSpec = etExtLensSpec.text?.toString().orEmpty().trim(),
+            extLensSerial = etExtLensSerial.text?.toString().orEmpty().trim(),
+            extBodySerial = etExtBodySerial.text?.toString().orEmpty().trim(),
+            extSoftware = etExtSoftware.text?.toString().orEmpty().trim(),
+
+            // Tab 3 Group 2: Author & Copyright
+            extArtist = etExtArtist.text?.toString().orEmpty().trim(),
+            extCopyright = etExtCopyright.text?.toString().orEmpty().trim(),
+            extCameraOwner = etExtCameraOwner.text?.toString().orEmpty().trim(),
+            extImageDescription = etExtImageDesc.text?.toString().orEmpty().trim(),
+            extUserComment = etExtUserComment.text?.toString().orEmpty().trim(),
+
+            // Tab 3 Group 3: Auto-Sync Anti-Check
+            extSyncAperture = swExtSyncAperture.isChecked,
+            extSyncShutter = swExtSyncShutter.isChecked,
+            extSyncFocal = swExtSyncFocal.isChecked,
+            extSyncBrightness = swExtSyncBrightness.isChecked,
+            extSyncDatetimeSubsec = swExtSyncDatetime.isChecked,
+
+            // Tab 3 Group 4: Secondary Capture & Lighting
+            extMaxAperture = etExtMaxAperture.text?.toString().orEmpty().trim(),
+            extExposureProgram = readCaptureDropdownValue(SpoofConfig.KEY_EXT_EXPOSURE_PROGRAM),
+            extExposureMode = readCaptureDropdownValue(SpoofConfig.KEY_EXT_EXPOSURE_MODE),
+            extMeteringMode = readCaptureDropdownValue(SpoofConfig.KEY_EXT_METERING_MODE),
+            extExposureComp = etExtExposureComp.text?.toString().orEmpty().trim(),
+            extWhiteBalance = readCaptureDropdownValue(SpoofConfig.KEY_EXT_WHITE_BALANCE),
+            extLightSource = readCaptureDropdownValue(SpoofConfig.KEY_EXT_LIGHT_SOURCE),
+            extFlash = readCaptureDropdownValue(SpoofConfig.KEY_EXT_FLASH),
+            extSceneCaptureType = readCaptureDropdownValue(SpoofConfig.KEY_EXT_SCENE_CAPTURE_TYPE),
+            extContrast = readCaptureDropdownValue(SpoofConfig.KEY_EXT_CONTRAST),
+            extSaturation = readCaptureDropdownValue(SpoofConfig.KEY_EXT_SATURATION),
+            extSharpness = readCaptureDropdownValue(SpoofConfig.KEY_EXT_SHARPNESS),
+            extDigitalZoom = etExtDigitalZoom.text?.toString().orEmpty().trim(),
+            extColorSpace = readCaptureDropdownValue(SpoofConfig.KEY_EXT_COLOR_SPACE)
         )
     }
 
@@ -2550,6 +3383,7 @@ class MainActivity : AppCompatActivity() {
             etIso.setText(cfg.iso)
         }
         persistConfig(cfg)
+        updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
         Toast.makeText(this, R.string.toast_saved_restarting, Toast.LENGTH_SHORT).show()
         restartCameraWithRoot()
@@ -2606,12 +3440,16 @@ class MainActivity : AppCompatActivity() {
         val cfg = buildConfigFromUi()
         val wmName = cfg.resolveWatermarkDeviceName().ifEmpty { cfg.model.ifEmpty { "Default" } }
 
-        // 1. CamExifSpoofer Master Status card (display only)
+        // 1. CamExifSpoofer Master Status card
         if (cfg.enabled) {
             tvHomeMasterBadge.text = getString(R.string.home_status_badge_on)
             tvHomeMasterBadge.setTextColor(palette.statusActiveFg)
             tvHomeMasterBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
-            tvHomeSummaryLine1.text = getString(R.string.home_summary_active, wmName)
+            tvHomeSummaryLine1.text = if (cfg.deviceSpoofEnabled) {
+                getString(R.string.home_summary_active, wmName)
+            } else {
+                getString(R.string.home_summary_active_device_off)
+            }
         } else {
             tvHomeMasterBadge.text = getString(R.string.home_status_badge_off)
             tvHomeMasterBadge.setTextColor(palette.statusInactiveFg)
@@ -2619,7 +3457,17 @@ class MainActivity : AppCompatActivity() {
             tvHomeSummaryLine1.text = getString(R.string.home_summary_inactive)
         }
 
-        // 2. Separate Optical Status card
+        // 2. Optical & Auto-Lens Status card
+        val cameraBody = if (cfg.deviceSpoofEnabled) {
+            LensCatalogRepository.resolveCameraBody(cfg.make, cfg.model)
+        } else {
+            null
+        }
+        val autoLensActive = cfg.extAutoFlagshipLens &&
+            cfg.extLensMake.isBlank() &&
+            cfg.extLensModel.isBlank() &&
+            cameraBody != null
+
         if (cfg.customOpticalEnabled) {
             tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_on)
             tvHomeOpticalBadge.setTextColor(palette.statusActiveFg)
@@ -2630,12 +3478,34 @@ class MainActivity : AppCompatActivity() {
                 cfg.fNumber.takeIf { it.isNotEmpty() }?.let { add("f/$it") }
                 cfg.exposureTime.takeIf { it.isNotEmpty() }?.let { add(it) }
                 cfg.iso.takeIf { it.isNotEmpty() }?.let { add("ISO $it") }
+                if (autoLensActive && cameraBody != null) {
+                    add(cameraBody.mount.displayLabel)
+                }
             }
             val baseDetail = if (parts.isNotEmpty()) {
                 parts.joinToString("  •  ")
             } else {
                 getString(R.string.home_optical_detail_on_empty)
             }
+            tvHomeOpticalDetail.text = if (cfg.hideWatermarkExif) {
+                "$baseDetail  •  ${getString(R.string.home_optical_wtm_hidden_suffix)}"
+            } else {
+                baseDetail
+            }
+        } else if (autoLensActive && cameraBody != null) {
+            tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_auto_lens)
+            tvHomeOpticalBadge.setTextColor(palette.statusActiveFg)
+            tvHomeOpticalBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+            val mountName = if (cameraBody.mount == CameraMount.FIXED_LENS) {
+                cameraBody.fixedLens?.lensModel ?: cameraBody.mount.displayLabel
+            } else {
+                cameraBody.mount.displayLabel
+            }
+            val baseDetail = getString(
+                R.string.home_optical_detail_auto_lens,
+                mountName,
+                cameraBody.sensorFormat.displayLabel
+            )
             tvHomeOpticalDetail.text = if (cfg.hideWatermarkExif) {
                 "$baseDetail  •  ${getString(R.string.home_optical_wtm_hidden_suffix)}"
             } else {
@@ -2654,19 +3524,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 3. Separate GPS Status card
-        if (cfg.stripGps) {
-            tvHomeGpsBadge.text = getString(R.string.home_gps_badge_strip)
-            tvHomeGpsBadge.setTextColor(palette.statusActiveFg)
-            tvHomeGpsBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
-            tvHomeGpsDetail.text = getString(R.string.home_gps_detail_strip)
-        } else {
-            tvHomeGpsBadge.text = getString(R.string.home_gps_badge_keep)
-            tvHomeGpsBadge.setTextColor(palette.onSecondaryContainer)
-            tvHomeGpsBadge.background = pillDrawable(palette.secondaryContainer, dp(999))
-            tvHomeGpsDetail.text = getString(
-                R.string.home_gps_detail_keep_mode,
-                wmLocationModeLabel(cfg.resolvedWatermarkLocationMode())
-            )
+        when {
+            cfg.stripGps -> {
+                tvHomeGpsBadge.text = getString(R.string.home_gps_badge_strip)
+                tvHomeGpsBadge.setTextColor(palette.statusActiveFg)
+                tvHomeGpsBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+                tvHomeGpsDetail.text = getString(R.string.home_gps_detail_strip)
+            }
+            cfg.gpsSpoofEnabled && cfg.hasValidSpoofGps() -> {
+                tvHomeGpsBadge.text = getString(R.string.home_gps_badge_spoof)
+                tvHomeGpsBadge.setTextColor(palette.statusActiveFg)
+                tvHomeGpsBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+                tvHomeGpsDetail.text = getString(
+                    R.string.home_gps_detail_spoof_mode,
+                    wmLocationModeLabel(cfg.resolvedWatermarkLocationMode())
+                )
+            }
+            cfg.gpsSpoofEnabled -> {
+                tvHomeGpsBadge.text = getString(R.string.home_gps_badge_spoof)
+                tvHomeGpsBadge.setTextColor(palette.onSecondaryContainer)
+                tvHomeGpsBadge.background = pillDrawable(palette.secondaryContainer, dp(999))
+                tvHomeGpsDetail.text = getString(R.string.home_gps_detail_spoof_pending)
+            }
+            else -> {
+                tvHomeGpsBadge.text = getString(R.string.home_gps_badge_keep)
+                tvHomeGpsBadge.setTextColor(palette.onSecondaryContainer)
+                tvHomeGpsBadge.background = pillDrawable(palette.secondaryContainer, dp(999))
+                tvHomeGpsDetail.text = getString(
+                    R.string.home_gps_detail_keep_mode,
+                    wmLocationModeLabel(cfg.resolvedWatermarkLocationMode())
+                )
+            }
         }
     }
 
@@ -2695,12 +3583,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateWatermarkLocationUi() {
-        layoutWatermarkLocation.visibility = if (swStripGps.isChecked) View.GONE else View.VISIBLE
+        val strip = swStripGps.isChecked
+        layoutWatermarkLocation.visibility = if (strip) View.GONE else View.VISIBLE
         tvWmLocationModeValue.text = "${wmLocationModeLabel(selectedWmLocMode)} ▾"
         val isAuto = selectedWmLocMode == WatermarkLocationMode.AUTO_VI ||
             selectedWmLocMode == WatermarkLocationMode.AUTO_EN
         layoutWmLocationDetail.visibility = if (isAuto) View.VISIBLE else View.GONE
         tilCustomLocation.visibility = if (selectedWmLocMode == WatermarkLocationMode.CUSTOM) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        layoutGpsSpoofFields.visibility = if (!strip && swGpsSpoofEnabled.isChecked) {
             View.VISIBLE
         } else {
             View.GONE
@@ -2720,6 +3614,8 @@ class MainActivity : AppCompatActivity() {
         FocalCalcMode.AUTO_PHONE -> getString(R.string.focal_mode_auto_phone)
         FocalCalcMode.FULL_FRAME -> getString(R.string.focal_mode_full_frame)
         FocalCalcMode.APSC -> getString(R.string.focal_mode_apsc)
+        FocalCalcMode.APSC_16 -> getString(R.string.focal_mode_apsc_16)
+        FocalCalcMode.MFT -> getString(R.string.focal_mode_mft)
         FocalCalcMode.MEDIUM_FORMAT -> getString(R.string.focal_mode_medium_format)
         FocalCalcMode.KEEP_NATIVE -> getString(R.string.focal_mode_keep_native)
     }
@@ -2775,10 +3671,13 @@ class MainActivity : AppCompatActivity() {
             currentModel = curModel,
             currentWatermark = curWm,
             onSelectPreset = { chosen ->
+                isBindingUi = true
                 etMake.setText(chosen.make)
                 etModel.setText(chosen.model)
                 etCustomWm.setText(chosen.watermarkText)
+                isBindingUi = false
                 updateWatermarkPreview()
+                updateExtendedTabPreviewsAndBadges()
                 updateHomeSummary()
             },
             onDeleteCustomRequested = { customs, onDeleted ->

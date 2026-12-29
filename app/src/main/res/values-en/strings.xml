@@ -6,7 +6,7 @@
     <!-- Bottom Navigation Tabs -->
     <string name="nav_home">Home</string>
     <string name="nav_spoof">Spoof</string>
-    <string name="nav_privacy">Privacy</string>
+    <string name="nav_privacy">Extended</string>
     <string name="nav_settings">Settings</string>
 
     <!-- Common Actions -->
@@ -20,6 +20,7 @@
     <string name="action_share">Share</string>
     <string name="action_recheck">Re-check</string>
     <string name="action_enter_app">Continue</string>
+    <string name="action_reset">Reset</string>
 
     <!-- Tab 1: Home -->
     <string name="home_master_title">CamExifSpoofer Status</string>
@@ -27,23 +28,29 @@
     <string name="home_status_badge_on">Active</string>
     <string name="home_status_badge_off">Disabled</string>
     <string name="home_summary_active">Active • %1$s</string>
+    <string name="home_summary_active_device_off">Active • Keeping native brand &amp; device name</string>
     <string name="home_summary_inactive">Disabled • Keeping native EXIF &amp; watermark</string>
 
-    <string name="home_optical_title">Optical</string>
+    <string name="home_optical_title">Optics &amp; Lens</string>
     <string name="home_optical_badge_on">Custom</string>
+    <string name="home_optical_badge_auto_lens">Auto Flagship Lens</string>
     <string name="home_optical_badge_off">Default</string>
     <string name="home_optical_badge_wtm_hidden">Hidden on frame</string>
     <string name="home_optical_detail_on_empty">Overriding camera EXIF &amp; watermark optics</string>
     <string name="home_optical_detail_off">Keeping native camera optical parameters</string>
+    <string name="home_optical_detail_auto_lens">Auto-matching %1$s flagship lens (%2$s)</string>
     <string name="home_optical_detail_wtm_hidden">Keeping native EXIF • Specs hidden on watermark frame</string>
     <string name="home_optical_wtm_hidden_suffix">Hidden on watermark</string>
 
-    <string name="home_gps_title">GPS</string>
+    <string name="home_gps_title">GPS &amp; Location</string>
     <string name="home_gps_badge_strip">Location stripped</string>
+    <string name="home_gps_badge_spoof">Custom GPS</string>
     <string name="home_gps_badge_keep">Location enabled</string>
     <string name="home_gps_detail_strip">Removes location metadata from EXIF and watermark</string>
     <string name="home_gps_detail_keep">Preserves native GPS coordinates when taking photos</string>
     <string name="home_gps_detail_keep_mode">Keep native GPS • Watermark location: %1$s</string>
+    <string name="home_gps_detail_spoof_mode">Custom coordinates • Watermark location: %1$s</string>
+    <string name="home_gps_detail_spoof_pending">Custom GPS enabled (waiting for valid Latitude / Longitude)</string>
 
     <string name="home_system_status_title">System Status (Root &amp; LSPosed)</string>
     <string name="home_lsposed_label">LSPosed API 102</string>
@@ -77,7 +84,9 @@
 
     <!-- Tab 2: Spoof -->
     <string name="spoof_master_title">Enable CamExifSpoofer</string>
+    <string name="spoof_master_subtitle">Master switch to enable or disable all EXIF &amp; Watermark hooks.</string>
     <string name="spoof_device_card_title">Device (EXIF &amp; Watermark)</string>
+    <string name="spoof_device_subtitle">OFF = keep native brand, model, and logo. ON = spoof Make, Model, and device name on the Watermark frame.</string>
     <string name="spoof_btn_choose_preset">Choose Preset</string>
     <string name="spoof_btn_save_preset">Save Preset</string>
     <string name="spoof_hint_make">Make / Manufacturer (EXIF only, e.g. Apple Inc.)</string>
@@ -98,12 +107,45 @@
     <string name="focal_mode_auto_phone">Auto (Smartphone)</string>
     <string name="focal_mode_full_frame">Full-Frame (1.0x)</string>
     <string name="focal_mode_apsc">APS-C (1.5x)</string>
+    <string name="focal_mode_apsc_16">APS-C Canon (1.6x)</string>
+    <string name="focal_mode_mft">Micro Four Thirds (2.0x)</string>
     <string name="focal_mode_medium_format">Medium Format (0.79x)</string>
     <string name="focal_mode_keep_native">Keep native lens</string>
     <string name="focal_preview_empty_keep">Expected EXIF: Keep native lens (no 35mm focal entered)</string>
     <string name="focal_preview_empty_auto">Expected EXIF: Unchanged (enter 35mm focal to auto-calculate)</string>
     <string name="focal_preview_keep_with_35">Expected EXIF: Keep native lens (Equivalent focal length %1$dmm)</string>
     <string name="focal_preview_computed">Expected EXIF: %1$s (Equivalent focal length %2$dmm)</string>
+
+    <!-- Tab 2: GPS & Watermark Location Card -->
+    <string name="spoof_gps_card_title">GPS &amp; Watermark Location</string>
+    <string name="privacy_strip_gps_title">Strip GPS Coordinates (EXIF + Watermark)</string>
+    <string name="privacy_strip_gps_subtitle">Highest priority: removes all GPS* EXIF tags and hides location on the watermark frame.</string>
+    <string name="privacy_wm_loc_mode_title">Watermark Location Source</string>
+    <string name="privacy_wm_loc_default_rom">ROM Default (Chinese on CN ROM)</string>
+    <string name="privacy_wm_loc_auto_vi">Auto - Vietnamese (GMS + Fallback)</string>
+    <string name="privacy_wm_loc_auto_en">Auto - English (GMS + Fallback)</string>
+    <string name="privacy_wm_loc_dms_coords">Coordinates (20°57\'54\"N 105°45\'24\"E)</string>
+    <string name="privacy_wm_loc_custom">Custom Location Text</string>
+    <string name="privacy_wm_loc_detail_label">Address Detail</string>
+    <string name="privacy_wm_loc_detail_full">Full (District, City)</string>
+    <string name="privacy_wm_loc_detail_short">Short (City)</string>
+    <string name="privacy_wm_loc_custom_hint">e.g. Hanoi, Vietnam or San Francisco</string>
+
+    <string name="gps_spoof_switch_title">Override Custom GPS Coordinates</string>
+    <string name="gps_spoof_switch_subtitle">OFF = use real GPS. ON = write custom coordinates to EXIF &amp; reverse-geocode onto the Watermark.</string>
+    <string name="gps_btn_quick_place">Preset Places</string>
+    <string name="gps_btn_paste_latlng">Paste Lat, Lng</string>
+    <string name="gps_quick_place_dialog_title">Select Sample Coordinates</string>
+    <string name="gps_paste_success_toast">Parsed coordinates: %1$s, %2$s</string>
+    <string name="gps_paste_invalid_toast">Clipboard does not contain a valid coordinate pair (e.g. 21.0285, 105.8542)</string>
+    <string name="gps_hint_latitude">Latitude (-90..90, e.g. 21.0285)</string>
+    <string name="gps_hint_longitude">Longitude (-180..180, e.g. 105.8542)</string>
+    <string name="gps_hint_altitude">Altitude (m, optional)</string>
+    <string name="gps_method_label">Processing Method</string>
+    <string name="gps_sync_utc_title">Sync GPS Time to UTC</string>
+    <string name="gps_sync_utc_subtitle">Computes GPSDateStamp &amp; GPSTimeStamp from DateTimeOriginal minus timezone offset.</string>
+    <string name="gps_zero_speed_title">Force GPSSpeed = 0 km/h</string>
+    <string name="gps_zero_speed_subtitle">Writes GPSSpeed = 0, GPSSpeedRef = K for stationary custom locations.</string>
 
     <!-- Preset Dialogs -->
     <string name="preset_picker_title">Choose Device Category</string>
@@ -119,36 +161,81 @@
     <string name="preset_save_hint">Preset Display Name (e.g. My Leica Q3)</string>
     <string name="preset_saved_toast">Saved preset \'%1$s\'</string>
 
-    <!-- Tab 3: Privacy & Extended EXIF -->
-    <string name="privacy_extended_title">Extended EXIF Tags</string>
-    <string name="privacy_extended_subtitle">Customize or strip individual extended EXIF tags when saving photos.</string>
+    <!-- Tab 3: Extended EXIF & Anti-Check (4 Collapsible Groups) -->
     <string name="tag_mode_keep">Keep</string>
-    <string name="tag_mode_custom">Custom</string>
-    <string name="tag_mode_remove">Remove</string>
-    <string name="ext_hint_software">Software (e.g. iOS 20.0)</string>
-    <string name="ext_hint_lens_make">LensMake (e.g. Leica)</string>
-    <string name="ext_hint_lens_model">LensModel (e.g. APO-Summicron-M 50 f/2)</string>
-    <string name="ext_hint_artist">Artist (Author name)</string>
-    <string name="ext_hint_copyright">Copyright</string>
-    <string name="ext_hint_user_comment">UserComment (Note)</string>
+    <string name="ext_badge_auto">Auto</string>
+    <string name="ext_badge_default">Default</string>
+    <string name="ext_badge_custom_count">%1$d custom</string>
+    <string name="ext_badge_sync_count">%1$d/5 active</string>
 
-    <string name="privacy_gallery_title">Privacy &amp; Gallery Compatibility</string>
-    <string name="privacy_strip_gps_title">Strip GPS Coordinates (EXIF + Watermark)</string>
-    <string name="privacy_strip_gps_subtitle">Removes location metadata from photos and prevents coordinates from printing on watermarks.</string>
+    <!-- Group 1: Lens & Body -->
+    <string name="ext_g1_title">Lens &amp; Camera Body</string>
+    <string name="ext_g1_subtitle">Auto-match flagship lens by mount &amp; sensor crop, or enter manually</string>
+    <string name="ext_auto_lens_switch">Auto-Match Flagship Lens by Preset</string>
+    <string name="ext_auto_lens_subtitle">When spoofing a Camera with blank LensMake/LensModel: picks the highest-tier native flagship lens matching mount, sensor, focal length &amp; aperture.</string>
+    <string name="ext_auto_lens_status_manual">Manual LensMake / LensModel inputs below take priority.</string>
+    <string name="ext_auto_lens_status_off">Auto Flagship Lens is OFF (blank fields keep native EXIF).</string>
+    <string name="ext_auto_lens_status_device_off">Device spoofing is OFF in Spoof tab • Keeping native device lens.</string>
+    <string name="ext_auto_lens_status_phone">Current device is a Smartphone • Dedicated camera lenses will not be injected.</string>
+    <string name="ext_auto_lens_status_fixed">Fixed-lens camera (%1$s) • Locked to: %2$s (%3$s)</string>
+    <string name="ext_auto_lens_status_camera_auto">Mount %1$s • %2$s • Auto-matches flagship lens per shot focal &amp; aperture (e.g. 50mm → %3$s).</string>
+    <string name="ext_auto_lens_status_camera_forced">Mount %1$s • %2$s • At %3$dmm → %4$s (%5$s).</string>
+    <string name="ext_hint_lens_make">LensMake (blank = Auto Flagship / Keep)</string>
+    <string name="ext_hint_lens_model">LensModel (highest priority when entered)</string>
+    <string name="ext_hint_lens_spec">LensSpecification (4 numbers: minF maxF minA maxA, e.g. 50 50 1.4 1.4)</string>
+    <string name="ext_hint_lens_serial">LensSerialNumber (optional)</string>
+    <string name="ext_hint_body_serial">BodySerialNumber (optional)</string>
+    <string name="ext_hint_software">Software / Firmware (blank = keep default)</string>
 
-    <!-- Watermark Location Replacement -->
-    <string name="privacy_wm_loc_mode_title">Watermark Location Source</string>
-    <string name="privacy_wm_loc_default_rom">ROM Default (Chinese on CN ROM)</string>
-    <string name="privacy_wm_loc_auto_vi">Auto - Vietnamese (GMS + Fallback)</string>
-    <string name="privacy_wm_loc_auto_en">Auto - English (GMS + Fallback)</string>
-    <string name="privacy_wm_loc_dms_coords">Coordinates (20°57\'54\"N 105°45\'24\"E)</string>
-    <string name="privacy_wm_loc_custom">Custom Location Text</string>
-    <string name="privacy_wm_loc_detail_label">Address Detail</string>
-    <string name="privacy_wm_loc_detail_full">Full (District, City)</string>
-    <string name="privacy_wm_loc_detail_short">Short (City)</string>
-    <string name="privacy_wm_loc_custom_hint">e.g. Hanoi, Vietnam or San Francisco</string>
-    <string name="privacy_strip_xiaomi_title">Strip Xiaomi Metadata (stripXiaomiTags)</string>
-    <string name="privacy_strip_xiaomi_subtitle">Keep OFF to preserve UltraHDR GainMap, Leica filter/watermark tags, and HyperOS Gallery editing (micamedit).</string>
+    <!-- Group 2: Author, Copyright & Description -->
+    <string name="ext_g2_title">Author, Copyright &amp; Notes</string>
+    <string name="ext_g2_subtitle">Write ownership tags into IFD0 &amp; ExifIFD (blank = pass-through)</string>
+    <string name="ext_hint_artist">Artist (Photographer name)</string>
+    <string name="ext_hint_copyright">Copyright (e.g. © 2026 Vuong. All rights reserved.)</string>
+    <string name="ext_hint_camera_owner">CameraOwnerName (EXIF 0xA430)</string>
+    <string name="ext_hint_image_desc">ImageDescription (IFD0 caption)</string>
+    <string name="ext_hint_user_comment">UserComment (ExifIFD note)</string>
+
+    <!-- Group 3: Physical Anti-Check Auto-Sync & Gallery Compatibility -->
+    <string name="ext_g3_title">Physical Anti-Check Sync</string>
+    <string name="ext_g3_subtitle">Keep APEX math, sensor crop ratios, timestamps, and Gallery editing consistent</string>
+    <string name="ext_sync_aperture_title">Sync Aperture (APEX)</string>
+    <string name="ext_sync_aperture_sub">Computes ApertureValue = 2·log₂(N) and keeps MaxApertureValue ≤ FNumber within lens limits.</string>
+    <string name="ext_sync_shutter_title">Sync Shutter Speed (APEX)</string>
+    <string name="ext_sync_shutter_sub">Computes ShutterSpeedValue = −log₂(ExposureTime).</string>
+    <string name="ext_sync_focal_title">Sync Physical &amp; 35mm Focal Length</string>
+    <string name="ext_sync_focal_sub">Scales FocalLength by preset sensor crop (MF 0.79x, FF 1.0x, APS-C 1.5x/1.6x, MFT 2.0x) or phone optics.</string>
+    <string name="ext_sync_brightness_title">Sync BrightnessValue</string>
+    <string name="ext_sync_brightness_sub">Computes Bv = Av + Tv − log₂(ISO / 3.125) instead of MIVI\'s default 0.</string>
+    <string name="ext_sync_datetime_title">Sync Timestamps, SubSec &amp; Timezone</string>
+    <string name="ext_sync_datetime_sub">Keeps ModifyDate, DateTimeOriginal, CreateDate, SubSecTime*, and OffsetTime* 100% consistent.</string>
+    <string name="privacy_strip_xiaomi_title">Strip Xiaomi Metadata (XiaomiModel / MakerNote)</string>
+    <string name="privacy_strip_xiaomi_subtitle">Keep OFF: syncs XiaomiProduct (XiaomiModel) to watermark text by default to preserve UltraHDR GainMap, Leica profiles, and HyperOS Gallery editing (micamedit).</string>
+
+    <!-- Group 4: Secondary Capture & Lighting Parameters -->
+    <string name="ext_g4_title">Capture &amp; Lighting Extras</string>
+    <string name="ext_g4_subtitle">Defaults to sensor pass-through; writes standard EXIF tags without touching GainMap/HDR</string>
+    <string name="ext_hint_max_aperture">MaxAperture (f/, e.g. 1.4)</string>
+    <string name="ext_hint_exposure_comp">Exposure Bias EV (e.g. -0.7, +0.3)</string>
+    <string name="ext_hint_digital_zoom">Digital Zoom (e.g. 1.0)</string>
+
+    <string name="ext_lbl_exposure_program">ExposureProgram</string>
+    <string name="ext_lbl_exposure_mode">ExposureMode</string>
+    <string name="ext_lbl_metering_mode">MeteringMode</string>
+    <string name="ext_lbl_white_balance">WhiteBalance</string>
+    <string name="ext_lbl_light_source">LightSource</string>
+    <string name="ext_lbl_flash">Flash</string>
+    <string name="ext_lbl_scene_capture">SceneCaptureType</string>
+    <string name="ext_lbl_contrast">Contrast</string>
+    <string name="ext_lbl_saturation">Saturation</string>
+    <string name="ext_lbl_sharpness">Sharpness</string>
+    <string name="ext_lbl_color_space">ColorSpace</string>
+    <string name="ext_color_space_keep_rec">Keep (Recommended for DCI-P3 / UltraHDR)</string>
+
+    <string name="ext_btn_reset_tab3">Reset Extended Tab Defaults</string>
+    <string name="ext_reset_confirm_title">Reset Extended Tab?</string>
+    <string name="ext_reset_confirm_msg">Restore all Lens, Author, Physical Anti-Check, and Capture Extra settings in Tab 3 to safe defaults (Device, Optical &amp; GPS settings in Tab 2 remain untouched).</string>
+    <string name="ext_reset_done_toast">Extended Tab restored to defaults</string>
 
     <!-- Tab 4: Settings -->
     <string name="settings_appearance_title">Appearance &amp; Language</string>

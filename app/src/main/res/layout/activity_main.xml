@@ -896,7 +896,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="@string/home_master_subtitle"
+                            android:text="@string/spoof_master_subtitle"
                             android:textColor="@color/md_theme_text_secondary"
                             android:textSize="12.5sp" />
                     </LinearLayout>
@@ -920,19 +920,35 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <TextView
-                            android:id="@+id/tvSpoofDeviceTitle"
-                            android:layout_width="wrap_content"
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/swDeviceSpoof"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:checked="true"
                             android:text="@string/spoof_device_card_title"
                             android:textColor="@color/md_theme_text_primary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
+                        <TextView
+                            android:id="@+id/tvDeviceSpoofSubtitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/spoof_device_subtitle"
+                            android:textColor="@color/md_theme_text_secondary"
+                            android:textSize="12.5sp" />
+
                         <LinearLayout
+                            android:id="@+id/layoutDeviceSpoofFields"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
+                            android:orientation="vertical">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
                             android:orientation="horizontal">
 
                             <com.google.android.material.button.MaterialButton
@@ -1030,6 +1046,7 @@
                                 android:textSize="13.5sp"
                                 android:textStyle="bold" />
                         </com.google.android.material.card.MaterialCardView>
+                        </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -1255,32 +1272,13 @@
                             android:textSize="12.5sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
-            </LinearLayout>
-        </androidx.core.widget.NestedScrollView>
 
-        <!-- ==================== TAB 3: PRIVACY & EXTENDED EXIF ==================== -->
-        <androidx.core.widget.NestedScrollView
-            android:id="@+id/tabPrivacy"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:paddingStart="16dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="16dp"
-            android:paddingBottom="176dp"
-            android:visibility="gone">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <!-- 1. Extended EXIF Tags Card -->
+                <!-- GPS & Watermark Location Cluster Card (Moved from Tab 3 + Custom GPS Spoof) -->
                 <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/cardExtendedExif"
+                    android:id="@+id/cardSpoofGps"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="12dp"
+                    android:layout_marginTop="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
                     app:cardCornerRadius="20dp"
                     app:cardElevation="0dp"
@@ -1294,54 +1292,10 @@
                         android:padding="16dp">
 
                         <TextView
-                            android:id="@+id/tvExtendedTitle"
+                            android:id="@+id/tvSpoofGpsTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/privacy_extended_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvExtendedSubtitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
-                            android:layout_marginBottom="8dp"
-                            android:text="@string/privacy_extended_subtitle"
-                            android:textColor="@color/md_theme_text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <LinearLayout
-                            android:id="@+id/layoutExtendedContainer"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <!-- 2. Privacy & Gallery Compatibility Card -->
-                <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/cardPrivacyGallery"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
-                    app:cardElevation="0dp"
-                    app:strokeColor="@color/md_theme_card_stroke"
-                    app:strokeWidth="1dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <TextView
-                            android:id="@+id/tvPrivacyGalleryTitle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/privacy_gallery_title"
+                            android:text="@string/spoof_gps_card_title"
                             android:textColor="@color/md_theme_text_primary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
@@ -1354,7 +1308,8 @@
                             android:checked="false"
                             android:text="@string/privacy_strip_gps_title"
                             android:textColor="@color/md_theme_text_primary"
-                            android:textSize="14sp" />
+                            android:textSize="14.5sp"
+                            android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/tvStripGpsSubtitle"
@@ -1365,6 +1320,7 @@
                             android:textColor="@color/md_theme_text_secondary"
                             android:textSize="12.5sp" />
 
+                        <!-- Active GPS & Watermark Location Cluster (Visible when stripGps == false) -->
                         <LinearLayout
                             android:id="@+id/layoutWatermarkLocation"
                             android:layout_width="match_parent"
@@ -1457,16 +1413,14 @@
 
                             <com.google.android.material.textfield.TextInputLayout
                                 android:id="@+id/tilCustomLocation"
-                                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="8dp"
                                 android:hint="@string/privacy_wm_loc_custom_hint"
                                 android:visibility="gone"
-                                app:boxCornerRadiusBottomEnd="12dp"
-                                app:boxCornerRadiusBottomStart="12dp"
-                                app:boxCornerRadiusTopEnd="12dp"
-                                app:boxCornerRadiusTopStart="12dp">
+                                app:boxStrokeColor="@color/md_theme_outline"
+                                app:hintTextColor="@color/md_theme_primary">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etCustomLocation"
@@ -1475,35 +1429,1016 @@
                                     android:singleLine="true"
                                     android:textColor="@color/md_theme_text_primary" />
                             </com.google.android.material.textfield.TextInputLayout>
+
+                            <com.google.android.material.divider.MaterialDivider
+                                android:id="@+id/divGpsSpoof"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="14dp"
+                                android:layout_marginBottom="10dp"
+                                app:dividerColor="@color/md_theme_card_stroke"
+                                app:dividerThickness="1dp" />
+
+                            <!-- Custom GPS Coordinate Spoofing Switch & Fields -->
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swGpsSpoofEnabled"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:checked="false"
+                                android:text="@string/gps_spoof_switch_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvGpsSpoofSubtitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/gps_spoof_switch_subtitle"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12.5sp" />
+
+                            <LinearLayout
+                                android:id="@+id/layoutGpsSpoofFields"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:orientation="vertical"
+                                android:visibility="gone">
+
+                                <!-- Quick Pick & Paste Coordinate Buttons -->
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="horizontal">
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnGpsQuickPick"
+                                        style="@style/Widget.Material3.Button.TonalButton"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginEnd="6dp"
+                                        android:layout_weight="1"
+                                        android:text="@string/gps_btn_quick_place"
+                                        android:textColor="@color/md_theme_onPrimaryContainer"
+                                        android:textSize="12.5sp"
+                                        app:backgroundTint="@color/md_theme_primaryContainer" />
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnGpsPasteClipboard"
+                                        style="@style/Widget.Material3.Button.OutlinedButton"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="6dp"
+                                        android:layout_weight="1"
+                                        android:text="@string/gps_btn_paste_latlng"
+                                        android:textColor="@color/md_theme_primary"
+                                        android:textSize="12.5sp"
+                                        app:strokeColor="@color/md_theme_primary" />
+                                </LinearLayout>
+
+                                <!-- Latitude & Longitude Inputs -->
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:orientation="horizontal">
+
+                                    <com.google.android.material.textfield.TextInputLayout
+                                        android:id="@+id/tilGpsLatitude"
+                                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginEnd="6dp"
+                                        android:layout_weight="1"
+                                        android:hint="@string/gps_hint_latitude"
+                                        app:boxStrokeColor="@color/md_theme_outline"
+                                        app:hintTextColor="@color/md_theme_primary">
+
+                                        <com.google.android.material.textfield.TextInputEditText
+                                            android:id="@+id/etGpsLatitude"
+                                            android:layout_width="match_parent"
+                                            android:layout_height="wrap_content"
+                                            android:inputType="text"
+                                            android:singleLine="true"
+                                            android:textColor="@color/md_theme_text_primary" />
+                                    </com.google.android.material.textfield.TextInputLayout>
+
+                                    <com.google.android.material.textfield.TextInputLayout
+                                        android:id="@+id/tilGpsLongitude"
+                                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="6dp"
+                                        android:layout_weight="1"
+                                        android:hint="@string/gps_hint_longitude"
+                                        app:boxStrokeColor="@color/md_theme_outline"
+                                        app:hintTextColor="@color/md_theme_primary">
+
+                                        <com.google.android.material.textfield.TextInputEditText
+                                            android:id="@+id/etGpsLongitude"
+                                            android:layout_width="match_parent"
+                                            android:layout_height="wrap_content"
+                                            android:inputType="numberDecimal|numberSigned"
+                                            android:singleLine="true"
+                                            android:textColor="@color/md_theme_text_primary" />
+                                    </com.google.android.material.textfield.TextInputLayout>
+                                </LinearLayout>
+
+                                <!-- Altitude & GPS Processing Method -->
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <com.google.android.material.textfield.TextInputLayout
+                                        android:id="@+id/tilGpsAltitude"
+                                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginEnd="6dp"
+                                        android:layout_weight="0.46"
+                                        android:hint="@string/gps_hint_altitude"
+                                        app:boxStrokeColor="@color/md_theme_outline"
+                                        app:hintTextColor="@color/md_theme_primary">
+
+                                        <com.google.android.material.textfield.TextInputEditText
+                                            android:id="@+id/etGpsAltitude"
+                                            android:layout_width="match_parent"
+                                            android:layout_height="wrap_content"
+                                            android:inputType="numberDecimal|numberSigned"
+                                            android:singleLine="true"
+                                            android:textColor="@color/md_theme_text_primary" />
+                                    </com.google.android.material.textfield.TextInputLayout>
+
+                                    <com.google.android.material.card.MaterialCardView
+                                        android:id="@+id/cardGpsProcessingMethod"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="6dp"
+                                        android:layout_marginTop="2dp"
+                                        android:layout_weight="0.54"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        app:cardBackgroundColor="@color/md_theme_preview_bg"
+                                        app:cardCornerRadius="12dp"
+                                        app:cardElevation="0dp"
+                                        app:strokeColor="@color/md_theme_card_stroke"
+                                        app:strokeWidth="1dp">
+
+                                        <LinearLayout
+                                            android:layout_width="match_parent"
+                                            android:layout_height="wrap_content"
+                                            android:orientation="vertical"
+                                            android:paddingStart="10dp"
+                                            android:paddingTop="8dp"
+                                            android:paddingEnd="10dp"
+                                            android:paddingBottom="8dp">
+
+                                            <TextView
+                                                android:id="@+id/tvGpsMethodLabel"
+                                                android:layout_width="match_parent"
+                                                android:layout_height="wrap_content"
+                                                android:ellipsize="end"
+                                                android:maxLines="1"
+                                                android:text="@string/gps_method_label"
+                                                android:textColor="@color/md_theme_text_secondary"
+                                                android:textSize="11.5sp" />
+
+                                            <TextView
+                                                android:id="@+id/tvGpsMethodValue"
+                                                android:layout_width="match_parent"
+                                                android:layout_height="wrap_content"
+                                                android:layout_marginTop="2dp"
+                                                android:ellipsize="end"
+                                                android:maxLines="1"
+                                                android:text="@string/tag_mode_keep"
+                                                android:textColor="@color/md_theme_primary"
+                                                android:textSize="13sp"
+                                                android:textStyle="bold" />
+                                        </LinearLayout>
+                                    </com.google.android.material.card.MaterialCardView>
+                                </LinearLayout>
+
+                                <com.google.android.material.materialswitch.MaterialSwitch
+                                    android:id="@+id/swGpsSyncUtc"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:checked="true"
+                                    android:text="@string/gps_sync_utc_title"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="14sp" />
+
+                                <TextView
+                                    android:id="@+id/tvGpsSyncUtcSubtitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="@string/gps_sync_utc_subtitle"
+                                    android:textColor="@color/md_theme_text_secondary"
+                                    android:textSize="12sp" />
+
+                                <com.google.android.material.materialswitch.MaterialSwitch
+                                    android:id="@+id/swGpsZeroSpeed"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:checked="true"
+                                    android:text="@string/gps_zero_speed_title"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="14sp" />
+
+                                <TextView
+                                    android:id="@+id/tvGpsZeroSpeedSubtitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="@string/gps_zero_speed_subtitle"
+                                    android:textColor="@color/md_theme_text_secondary"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
                         </LinearLayout>
-
-                        <View
-                            android:id="@+id/divPrivacyRow"
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:layout_marginTop="12dp"
-                            android:layout_marginBottom="10dp"
-                            android:background="@color/md_theme_card_stroke" />
-
-                        <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/swStripXiaomi"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:checked="false"
-                            android:text="@string/privacy_strip_xiaomi_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="14sp" />
-
-                        <TextView
-                            android:id="@+id/tvStripXiaomiSubtitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="@string/privacy_strip_xiaomi_subtitle"
-                            android:textColor="@color/md_theme_text_secondary"
-                            android:textSize="12.5sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
+            </LinearLayout>
+        </androidx.core.widget.NestedScrollView>
+
+        <!-- ==================== TAB 3: EXTENDED EXIF & ANTI-CHECK ==================== -->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/tabPrivacy"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="176dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <!-- GROUP 1: Lens & Camera Body (Collapsible, Open by Default) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardExtGroup1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/md_theme_card"
+                    app:cardCornerRadius="20dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/md_theme_card_stroke"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:id="@+id/headerExtGroup1"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:id="@+id/tvExtGroup1Title"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/ext_g1_title"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvExtGroup1Subtitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="@string/ext_g1_subtitle"
+                                    android:textColor="@color/md_theme_text_secondary"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvExtGroup1Badge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:paddingStart="9dp"
+                                android:paddingTop="3dp"
+                                android:paddingEnd="9dp"
+                                android:paddingBottom="3dp"
+                                android:text="@string/ext_badge_auto"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivExtGroup1Chevron"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
+                                android:contentDescription="@null"
+                                android:rotation="180"
+                                android:src="@drawable/ic_expand_more" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/bodyExtGroup1"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical"
+                            android:visibility="visible">
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swExtAutoFlagshipLens"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:checked="true"
+                                android:text="@string/ext_auto_lens_switch"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvExtAutoLensSubtitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/ext_auto_lens_subtitle"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12sp" />
+
+                            <com.google.android.material.card.MaterialCardView
+                                android:id="@+id/cardExtAutoLensPreview"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                app:cardBackgroundColor="@color/md_theme_preview_bg"
+                                app:cardCornerRadius="12dp"
+                                app:cardElevation="0dp"
+                                app:strokeColor="@color/md_theme_card_stroke"
+                                app:strokeWidth="1dp">
+
+                                <TextView
+                                    android:id="@+id/tvExtAutoLensPreview"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:padding="11dp"
+                                    android:text="@string/ext_auto_lens_status_phone"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="12.5sp"
+                                    android:textStyle="bold" />
+                            </com.google.android.material.card.MaterialCardView>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtLensMake"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="12dp"
+                                android:hint="@string/ext_hint_lens_make">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtLensMake"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtLensModel"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:hint="@string/ext_hint_lens_model">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtLensModel"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtLensSpec"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:hint="@string/ext_hint_lens_spec">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtLensSpec"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:orientation="horizontal">
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/tilExtLensSerial"
+                                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:hint="@string/ext_hint_lens_serial">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/etExtLensSerial"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:singleLine="true" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/tilExtBodySerial"
+                                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:layout_weight="1"
+                                    android:hint="@string/ext_hint_body_serial">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/etExtBodySerial"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:singleLine="true" />
+                                </com.google.android.material.textfield.TextInputLayout>
+                            </LinearLayout>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtSoftware"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:hint="@string/ext_hint_software">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtSoftware"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- GROUP 2: Author, Copyright & Description (Collapsible, Collapsed by Default) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardExtGroup2"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/md_theme_card"
+                    app:cardCornerRadius="20dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/md_theme_card_stroke"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:id="@+id/headerExtGroup2"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:id="@+id/tvExtGroup2Title"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/ext_g2_title"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvExtGroup2Subtitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="@string/ext_g2_subtitle"
+                                    android:textColor="@color/md_theme_text_secondary"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvExtGroup2Badge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:paddingStart="9dp"
+                                android:paddingTop="3dp"
+                                android:paddingEnd="9dp"
+                                android:paddingBottom="3dp"
+                                android:text="@string/ext_badge_default"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivExtGroup2Chevron"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_expand_more" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/bodyExtGroup2"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtArtist"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:hint="@string/ext_hint_artist">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtArtist"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtCopyright"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:hint="@string/ext_hint_copyright">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtCopyright"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtCameraOwner"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:hint="@string/ext_hint_camera_owner">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtCameraOwner"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtImageDesc"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:hint="@string/ext_hint_image_desc">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtImageDesc"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtUserComment"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:hint="@string/ext_hint_user_comment">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtUserComment"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- GROUP 3: Physical Anti-Check Auto-Sync & Gallery Compatibility (Open by Default) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardExtGroup3"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/md_theme_card"
+                    app:cardCornerRadius="20dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/md_theme_card_stroke"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:id="@+id/headerExtGroup3"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:id="@+id/tvExtGroup3Title"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/ext_g3_title"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvExtGroup3Subtitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="@string/ext_g3_subtitle"
+                                    android:textColor="@color/md_theme_text_secondary"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvExtGroup3Badge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:paddingStart="9dp"
+                                android:paddingTop="3dp"
+                                android:paddingEnd="9dp"
+                                android:paddingBottom="3dp"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivExtGroup3Chevron"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
+                                android:contentDescription="@null"
+                                android:rotation="180"
+                                android:src="@drawable/ic_expand_more" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/bodyExtGroup3"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical"
+                            android:visibility="visible">
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swExtSyncAperture"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:checked="true"
+                                android:text="@string/ext_sync_aperture_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:id="@+id/tvExtSyncApertureSub"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/ext_sync_aperture_sub"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12sp" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swExtSyncShutter"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="true"
+                                android:text="@string/ext_sync_shutter_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:id="@+id/tvExtSyncShutterSub"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/ext_sync_shutter_sub"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12sp" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swExtSyncFocal"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="true"
+                                android:text="@string/ext_sync_focal_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:id="@+id/tvExtSyncFocalSub"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/ext_sync_focal_sub"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12sp" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swExtSyncBrightness"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="false"
+                                android:text="@string/ext_sync_brightness_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:id="@+id/tvExtSyncBrightnessSub"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/ext_sync_brightness_sub"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12sp" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swExtSyncDatetime"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="true"
+                                android:text="@string/ext_sync_datetime_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:id="@+id/tvExtSyncDatetimeSub"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/ext_sync_datetime_sub"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12sp" />
+
+                            <com.google.android.material.divider.MaterialDivider
+                                android:id="@+id/divExtXiaomiCompat"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="12dp"
+                                android:layout_marginBottom="10dp"
+                                app:dividerColor="@color/md_theme_card_stroke"
+                                app:dividerThickness="1dp" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swStripXiaomi"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:checked="false"
+                                android:text="@string/privacy_strip_xiaomi_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:id="@+id/tvStripXiaomiSubtitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/privacy_strip_xiaomi_subtitle"
+                                android:textColor="@color/md_theme_text_secondary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- GROUP 4: Secondary Capture & Lighting Tags (Collapsible, Collapsed by Default) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardExtGroup4"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/md_theme_card"
+                    app:cardCornerRadius="20dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/md_theme_card_stroke"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:id="@+id/headerExtGroup4"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:id="@+id/tvExtGroup4Title"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/ext_g4_title"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvExtGroup4Subtitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="@string/ext_g4_subtitle"
+                                    android:textColor="@color/md_theme_text_secondary"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvExtGroup4Badge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:paddingStart="9dp"
+                                android:paddingTop="3dp"
+                                android:paddingEnd="9dp"
+                                android:paddingBottom="3dp"
+                                android:text="@string/ext_badge_default"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivExtGroup4Chevron"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_expand_more" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/bodyExtGroup4"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <!-- Numeric Overrides: MaxAperture, EV, DigitalZoom -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal">
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/tilExtMaxAperture"
+                                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="5dp"
+                                    android:layout_weight="1"
+                                    android:hint="@string/ext_hint_max_aperture">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/etExtMaxAperture"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:inputType="numberDecimal"
+                                        android:singleLine="true" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/tilExtExposureComp"
+                                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="5dp"
+                                    android:layout_weight="1"
+                                    android:hint="@string/ext_hint_exposure_comp">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/etExtExposureComp"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:inputType="numberDecimal|numberSigned"
+                                        android:singleLine="true" />
+                                </com.google.android.material.textfield.TextInputLayout>
+                            </LinearLayout>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                android:id="@+id/tilExtDigitalZoom"
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:hint="@string/ext_hint_digital_zoom">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etExtDigitalZoom"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:inputType="numberDecimal"
+                                    android:singleLine="true" />
+                            </com.google.android.material.textfield.TextInputLayout>
+
+                            <!-- 11 Material 3 Picker Rows populated programmatically -->
+                            <LinearLayout
+                                android:id="@+id/layoutExtCaptureDropdowns"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:orientation="vertical" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- Reset Extended Tab Defaults Button -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnResetTab3"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:text="@string/ext_btn_reset_tab3"
+                    android:textColor="@color/md_theme_primary"
+                    app:strokeColor="@color/md_theme_primary" />
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
 
