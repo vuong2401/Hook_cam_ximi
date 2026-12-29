@@ -23,12 +23,12 @@
     <string name="action_reset">Đặt lại</string>
 
     <!-- Tab 1: Home -->
-    <string name="home_master_title">Trạng thái giả lập CamExifSpoofer</string>
-    <string name="home_master_subtitle">Đồng bộ EXIF và khung Watermark cho MiuiCamera</string>
+    <string name="home_master_title">Phông bạt</string>
+    <string name="home_master_subtitle">Phông bạt tên wtm và exif</string>
     <string name="home_status_badge_on">Đang bật</string>
     <string name="home_status_badge_off">Đã tắt</string>
-    <string name="home_summary_active">Đang bật • %1$s</string>
-    <string name="home_summary_active_device_off">Đang bật • Giữ nguyên hãng &amp; tên máy gốc</string>
+    <string name="home_summary_active">%1$s</string>
+    <string name="home_summary_active_device_off">Giữ nguyên hãng &amp; tên máy gốc</string>
     <string name="home_summary_inactive">Đã tắt • Giữ nguyên EXIF &amp; Watermark gốc</string>
 
     <string name="home_optical_title">Quang học &amp; Ống kính</string>
@@ -60,7 +60,7 @@
     <string name="home_root_checking">Đang kiểm tra…</string>
     <string name="home_root_granted">Đã cấp</string>
     <string name="home_root_denied">Chưa cấp</string>
-    <string name="home_status_tap_hint">Chạm thẻ này để chạy lại kiểm tra LSPosed &amp; Root.</string>
+    <string name="home_status_tap_hint">Chạm vùng này để chạy lại kiểm tra LSPosed &amp; Root.</string>
 
     <string name="home_device_info_title">Thông tin thiết bị &amp; Phiên bản</string>
     <string name="home_info_device">Tên máy</string>
@@ -82,8 +82,8 @@
     <string name="preflight_root_fail_title">! Quyền Root (su): Chưa cấp (tùy chọn)</string>
     <string name="preflight_root_fail_desc">Module vẫn hook bình thường, nhưng bạn sẽ cần tự đóng mở lại Camera sau khi đổi cấu hình.</string>
 
-    <!-- Tab 2: Spoof -->
-    <string name="spoof_master_title">Bật giả lập CamExifSpoofer</string>
+    <!-- Tab 1 Master Switch (moved from Spoof) -->
+    <string name="spoof_master_title">CamExifSpoofer</string>
     <string name="spoof_master_subtitle">Công tắc tổng tắt hoặc bật toàn bộ chức năng can thiệp EXIF &amp; Watermark.</string>
     <string name="spoof_device_card_title">Thiết bị (EXIF &amp; Watermark)</string>
     <string name="spoof_device_subtitle">Tắt = giữ nguyên hãng, tên máy và logo gốc. Bật = giả lập Make, Model và tên thiết bị trên khung Watermark.</string>

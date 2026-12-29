@@ -23,12 +23,12 @@
     <string name="action_reset">Reset</string>
 
     <!-- Tab 1: Home -->
-    <string name="home_master_title">CamExifSpoofer Status</string>
-    <string name="home_master_subtitle">Sync spoofed EXIF and watermark across MiuiCamera</string>
+    <string name="home_master_title">Fake Spoof Device</string>
+    <string name="home_master_subtitle">Spoof watermark &amp; EXIF device name</string>
     <string name="home_status_badge_on">Active</string>
     <string name="home_status_badge_off">Disabled</string>
-    <string name="home_summary_active">Active • %1$s</string>
-    <string name="home_summary_active_device_off">Active • Keeping native brand &amp; device name</string>
+    <string name="home_summary_active">%1$s</string>
+    <string name="home_summary_active_device_off">Keeping native brand &amp; device name</string>
     <string name="home_summary_inactive">Disabled • Keeping native EXIF &amp; watermark</string>
 
     <string name="home_optical_title">Optics &amp; Lens</string>
@@ -60,7 +60,7 @@
     <string name="home_root_checking">Checking…</string>
     <string name="home_root_granted">Granted</string>
     <string name="home_root_denied">Not granted</string>
-    <string name="home_status_tap_hint">Tap this card to re-run LSPosed &amp; Root pre-flight check.</string>
+    <string name="home_status_tap_hint">Tap this section to re-run LSPosed &amp; Root pre-flight check.</string>
 
     <string name="home_device_info_title">Device &amp; Version Info</string>
     <string name="home_info_device">Device</string>
@@ -82,8 +82,8 @@
     <string name="preflight_root_fail_title">! Root Access (su): Not granted (optional)</string>
     <string name="preflight_root_fail_desc">Hooks still work, but you must manually restart Camera after changing settings.</string>
 
-    <!-- Tab 2: Spoof -->
-    <string name="spoof_master_title">Enable CamExifSpoofer</string>
+    <!-- Tab 1 Master Switch (moved from Spoof) -->
+    <string name="spoof_master_title">CamExifSpoofer</string>
     <string name="spoof_master_subtitle">Master switch to enable or disable all EXIF &amp; Watermark hooks.</string>
     <string name="spoof_device_card_title">Device (EXIF &amp; Watermark)</string>
     <string name="spoof_device_subtitle">OFF = keep native brand, model, and logo. ON = spoof Make, Model, and device name on the Watermark frame.</string>

@@ -25,6 +25,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -157,18 +158,47 @@ class MainActivity : AppCompatActivity() {
         R.string.nav_settings
     )
 
-    // Tab 1: Home (Status Display Only)
+    // Tab 1: Home (Master Switch + Unified Device/Hardware/System Overview + Status Cards)
     private lateinit var cardHomeIntegrityWarning: MaterialCardView
     private lateinit var ivHomeIntegrityWarning: ImageView
     private lateinit var tvHomeIntegrityTitle: TextView
     private lateinit var tvHomeIntegrityBody: TextView
     private lateinit var btnHomeIntegrityGithub: MaterialButton
 
+    private lateinit var cardMaster: MaterialCardView
+    private lateinit var swEnabled: MaterialSwitch
+    private lateinit var tvMasterSubtitle: TextView
+
+    private lateinit var cardHomeOverview: MaterialCardView
+    private lateinit var tvDeviceInfoHeader: TextView
+    private lateinit var tvInfoDevice: TextView
+    private lateinit var tvInfoOs: TextView
+    private lateinit var tvInfoCamera: TextView
+    private lateinit var tvInfoModule: TextView
+
+    private lateinit var tvExtHwTitle: TextView
+    private lateinit var tvExtHwBadge: TextView
+    private lateinit var tvExtHwSubtitle: TextView
+    private lateinit var cardExtHwBands: MaterialCardView
+    private lateinit var tvExtHwSummary: TextView
+    private lateinit var btnRescanHardware: MaterialButton
+    private var scannedHardwareProfile: DeviceCameraProfile? = null
+    private var isScanningHardware: Boolean = false
+
+    private lateinit var cardStatus: View
+    private lateinit var tvStatusHeader: TextView
+    private lateinit var tvLsposedLabel: TextView
+    private lateinit var tvLsposedStatus: TextView
+    private lateinit var tvRootLabel: TextView
+    private lateinit var tvRootStatus: TextView
+    private lateinit var tvStatusHint: TextView
+
     private lateinit var cardHomeStatus: MaterialCardView
     private lateinit var tvHomeStatusTitle: TextView
     private lateinit var tvHomeMasterBadge: TextView
     private lateinit var tvHomeStatusSubtitle: TextView
     private lateinit var cardHomeSummary: MaterialCardView
+    private lateinit var ivHomeDeviceIcon: ImageView
     private lateinit var tvHomeSummaryLine1: TextView
 
     private lateinit var cardHomeOptical: MaterialCardView
@@ -181,25 +211,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvHomeGpsBadge: TextView
     private lateinit var tvHomeGpsDetail: TextView
 
-    private lateinit var cardStatus: MaterialCardView
-    private lateinit var tvStatusHeader: TextView
-    private lateinit var tvLsposedLabel: TextView
-    private lateinit var tvLsposedStatus: TextView
-    private lateinit var tvRootLabel: TextView
-    private lateinit var tvRootStatus: TextView
-    private lateinit var tvStatusHint: TextView
-
-    private lateinit var cardDeviceInfo: MaterialCardView
-    private lateinit var tvDeviceInfoHeader: TextView
-    private lateinit var tvInfoDevice: TextView
-    private lateinit var tvInfoOs: TextView
-    private lateinit var tvInfoCamera: TextView
-    private lateinit var tvInfoModule: TextView
-
     // Tab 2: Spoof (Device + Optical + GPS Cluster)
-    private lateinit var cardMaster: MaterialCardView
-    private lateinit var swEnabled: MaterialSwitch
-    private lateinit var tvMasterSubtitle: TextView
     private lateinit var cardDeviceSpoof: MaterialCardView
     private lateinit var swDeviceSpoof: MaterialSwitch
     private lateinit var tvDeviceSpoofSubtitle: TextView
@@ -275,18 +287,8 @@ class MainActivity : AppCompatActivity() {
     private var selectedWmLocDetail: WatermarkLocationDetail = WatermarkLocationDetail.FULL
     private var selectedGpsProcessingMethod: String = SpoofConfig.OPT_KEEP
 
-    // Tab 3: Extended EXIF & Anti-Check (Hardware Scanner + 4 Collapsible Cards)
+    // Tab 3: Extended EXIF & Anti-Check (4 Collapsible Cards)
     private val extGroupExpanded = booleanArrayOf(true, false, true, false)
-
-    private lateinit var cardExtHardware: MaterialCardView
-    private lateinit var tvExtHwTitle: TextView
-    private lateinit var tvExtHwBadge: TextView
-    private lateinit var tvExtHwSubtitle: TextView
-    private lateinit var cardExtHwBands: MaterialCardView
-    private lateinit var tvExtHwSummary: TextView
-    private lateinit var btnRescanHardware: MaterialButton
-    private var scannedHardwareProfile: DeviceCameraProfile? = null
-    private var isScanningHardware: Boolean = false
 
     private lateinit var cardExtGroup1: MaterialCardView
     private lateinit var headerExtGroup1: View
@@ -743,11 +745,38 @@ class MainActivity : AppCompatActivity() {
         tvHomeIntegrityBody = findViewById(R.id.tvHomeIntegrityBody)
         btnHomeIntegrityGithub = findViewById(R.id.btnHomeIntegrityGithub)
 
+        cardMaster = findViewById(R.id.cardMaster)
+        swEnabled = findViewById(R.id.swEnabled)
+        tvMasterSubtitle = findViewById(R.id.tvMasterSubtitle)
+
+        cardHomeOverview = findViewById(R.id.cardHomeOverview)
+        tvDeviceInfoHeader = findViewById(R.id.tvDeviceInfoHeader)
+        tvInfoDevice = findViewById(R.id.tvInfoDevice)
+        tvInfoOs = findViewById(R.id.tvInfoOs)
+        tvInfoCamera = findViewById(R.id.tvInfoCamera)
+        tvInfoModule = findViewById(R.id.tvInfoModule)
+
+        tvExtHwTitle = findViewById(R.id.tvExtHwTitle)
+        tvExtHwBadge = findViewById(R.id.tvExtHwBadge)
+        tvExtHwSubtitle = findViewById(R.id.tvExtHwSubtitle)
+        cardExtHwBands = findViewById(R.id.cardExtHwBands)
+        tvExtHwSummary = findViewById(R.id.tvExtHwSummary)
+        btnRescanHardware = findViewById(R.id.btnRescanHardware)
+
+        cardStatus = findViewById(R.id.cardStatus)
+        tvStatusHeader = findViewById(R.id.tvStatusHeader)
+        tvLsposedLabel = findViewById(R.id.tvLsposedLabel)
+        tvLsposedStatus = findViewById(R.id.tvLsposedStatus)
+        tvRootLabel = findViewById(R.id.tvRootLabel)
+        tvRootStatus = findViewById(R.id.tvRootStatus)
+        tvStatusHint = findViewById(R.id.tvStatusHint)
+
         cardHomeStatus = findViewById(R.id.cardHomeStatus)
         tvHomeStatusTitle = findViewById(R.id.tvHomeStatusTitle)
         tvHomeMasterBadge = findViewById(R.id.tvHomeMasterBadge)
         tvHomeStatusSubtitle = findViewById(R.id.tvHomeStatusSubtitle)
         cardHomeSummary = findViewById(R.id.cardHomeSummary)
+        ivHomeDeviceIcon = findViewById(R.id.ivHomeDeviceIcon)
         tvHomeSummaryLine1 = findViewById(R.id.tvHomeSummaryLine1)
 
         cardHomeOptical = findViewById(R.id.cardHomeOptical)
@@ -760,25 +789,7 @@ class MainActivity : AppCompatActivity() {
         tvHomeGpsBadge = findViewById(R.id.tvHomeGpsBadge)
         tvHomeGpsDetail = findViewById(R.id.tvHomeGpsDetail)
 
-        cardStatus = findViewById(R.id.cardStatus)
-        tvStatusHeader = findViewById(R.id.tvStatusHeader)
-        tvLsposedLabel = findViewById(R.id.tvLsposedLabel)
-        tvLsposedStatus = findViewById(R.id.tvLsposedStatus)
-        tvRootLabel = findViewById(R.id.tvRootLabel)
-        tvRootStatus = findViewById(R.id.tvRootStatus)
-        tvStatusHint = findViewById(R.id.tvStatusHint)
-
-        cardDeviceInfo = findViewById(R.id.cardDeviceInfo)
-        tvDeviceInfoHeader = findViewById(R.id.tvDeviceInfoHeader)
-        tvInfoDevice = findViewById(R.id.tvInfoDevice)
-        tvInfoOs = findViewById(R.id.tvInfoOs)
-        tvInfoCamera = findViewById(R.id.tvInfoCamera)
-        tvInfoModule = findViewById(R.id.tvInfoModule)
-
         // Tab 2: Spoof
-        cardMaster = findViewById(R.id.cardMaster)
-        swEnabled = findViewById(R.id.swEnabled)
-        tvMasterSubtitle = findViewById(R.id.tvMasterSubtitle)
         cardDeviceSpoof = findViewById(R.id.cardDeviceSpoof)
         swDeviceSpoof = findViewById(R.id.swDeviceSpoof)
         tvDeviceSpoofSubtitle = findViewById(R.id.tvDeviceSpoofSubtitle)
@@ -850,15 +861,7 @@ class MainActivity : AppCompatActivity() {
         swGpsZeroSpeed = findViewById(R.id.swGpsZeroSpeed)
         tvGpsZeroSpeedSubtitle = findViewById(R.id.tvGpsZeroSpeedSubtitle)
 
-        // Tab 3: Extended (Hardware Scanner + 4 Collapsible Groups)
-        cardExtHardware = findViewById(R.id.cardExtHardware)
-        tvExtHwTitle = findViewById(R.id.tvExtHwTitle)
-        tvExtHwBadge = findViewById(R.id.tvExtHwBadge)
-        tvExtHwSubtitle = findViewById(R.id.tvExtHwSubtitle)
-        cardExtHwBands = findViewById(R.id.cardExtHwBands)
-        tvExtHwSummary = findViewById(R.id.tvExtHwSummary)
-        btnRescanHardware = findViewById(R.id.btnRescanHardware)
-
+        // Tab 3: Extended (4 Collapsible Groups)
         cardExtGroup1 = findViewById(R.id.cardExtGroup1)
         headerExtGroup1 = findViewById(R.id.headerExtGroup1)
         tvExtGroup1Title = findViewById(R.id.tvExtGroup1Title)
@@ -1435,9 +1438,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val surfaceCards = listOf(
-            cardHomeStatus, cardHomeOptical, cardHomeGps, cardStatus, cardDeviceInfo,
-            cardMaster, cardDeviceSpoof, cardOptical, cardSpoofGps,
-            cardExtHardware, cardExtGroup1, cardExtGroup2, cardExtGroup3, cardExtGroup4, cardExtRawNote,
+            cardMaster, cardHomeOverview, cardHomeStatus, cardHomeOptical, cardHomeGps,
+            cardDeviceSpoof, cardOptical, cardSpoofGps,
+            cardExtGroup1, cardExtGroup2, cardExtGroup3, cardExtGroup4, cardExtRawNote,
             cardSettingsAppearance, cardSettingsLiquidGlass, cardSettingsCustomBg,
             cardSettingsColorEngine, cardSettingsDiagnostics, cardHomeAbout
         )
@@ -1469,7 +1472,6 @@ class MainActivity : AppCompatActivity() {
             }
             cardHomeIntegrityWarning.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.statusInactiveBg, 224))
             cardHomeIntegrityWarning.strokeColor = ColorUtils.setAlphaComponent(p.statusInactiveFg, 140)
-            cardHomeSummary.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.secondaryContainer, subCardAlpha))
             cardWmPreview.setCardBackgroundColor(subBg)
             subPickerCards.forEach { sub ->
                 sub.setCardBackgroundColor(subBg)
@@ -1487,7 +1489,6 @@ class MainActivity : AppCompatActivity() {
             }
             cardHomeIntegrityWarning.setCardBackgroundColor(p.statusInactiveBg)
             cardHomeIntegrityWarning.strokeColor = ColorUtils.setAlphaComponent(p.statusInactiveFg, 128)
-            cardHomeSummary.setCardBackgroundColor(p.secondaryContainer)
             cardWmPreview.setCardBackgroundColor(p.surfaceContainerHigh)
             subPickerCards.forEach { sub ->
                 sub.setCardBackgroundColor(p.surfaceContainerHigh)
@@ -1497,6 +1498,11 @@ class MainActivity : AppCompatActivity() {
             cardAboutSha256.strokeColor = p.outlineVariant
             btnAboutLicense.backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
         }
+
+        val currentCfg = buildConfigFromUi()
+        val isCamBody = currentCfg.deviceSpoofEnabled &&
+            LensCatalogRepository.resolveCameraBody(currentCfg.make, currentCfg.model) != null
+        applyHomeSummaryAppearance(currentCfg, isCamBody)
 
         liquidGlassNavBar.applyStyle(
             themePalette = p,
@@ -1535,8 +1541,6 @@ class MainActivity : AppCompatActivity() {
         tvAppBarTitle.setTextColor(p.onSurface)
         tvAppBarBadge.setTextColor(p.onSecondaryContainer)
         tvAppBarBadge.background = pillDrawable(p.secondaryContainer, dp(999))
-
-        tvHomeSummaryLine1.setTextColor(p.onSecondaryContainer)
 
         tvWatermarkPreview.setTextColor(p.onSurface)
         tvExtHwSummary.setTextColor(p.onSurface)
@@ -1620,6 +1624,7 @@ class MainActivity : AppCompatActivity() {
 
         val dividers = listOf(
             R.id.divStatusRow, R.id.divInfo1, R.id.divInfo2, R.id.divInfo3,
+            R.id.divOverview1, R.id.divOverview2,
             R.id.divSetApp1, R.id.divSetApp2,
             R.id.divSetGlass1, R.id.divSetBg1,
             R.id.divSetColor1, R.id.divSetColor2
@@ -3728,11 +3733,72 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== Previews, Focal Mode & Presets ====================
 
+    private fun applyHomeSummaryAppearance(cfg: SpoofConfig, isDedicatedCamera: Boolean) {
+        val customBgGlass = hasActiveCustomBackground() && isLiquidGlassEnabled()
+        val subCardAlpha = if (customBgGlass) {
+            val cardAlphaPct = (24f + (getGlassOpacity() - 10f) * 70f / 85f).coerceIn(24f, 94f)
+            val cardAlpha = (cardAlphaPct / 100f * 255f).toInt().coerceIn(56, 242)
+            (cardAlpha * 0.92f).toInt().coerceIn(52, 238)
+        } else {
+            255
+        }
+
+        if (cfg.enabled && cfg.deviceSpoofEnabled) {
+            val bg = if (customBgGlass) {
+                ColorUtils.setAlphaComponent(palette.primaryContainer, subCardAlpha)
+            } else {
+                palette.primaryContainer
+            }
+            cardHomeSummary.setCardBackgroundColor(bg)
+            cardHomeSummary.strokeWidth = dp(1)
+            cardHomeSummary.strokeColor = ColorUtils.setAlphaComponent(palette.primary, 115)
+            ivHomeDeviceIcon.visibility = View.VISIBLE
+            ivHomeDeviceIcon.setImageResource(
+                if (isDedicatedCamera) R.drawable.ic_photo_camera else R.drawable.ic_smartphone
+            )
+            ivHomeDeviceIcon.imageTintList = ColorStateList.valueOf(palette.primary)
+            tvHomeSummaryLine1.setTextColor(palette.onPrimaryContainer)
+            tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
+            tvHomeSummaryLine1.letterSpacing = 0.01f
+        } else if (cfg.enabled) {
+            val bg = if (customBgGlass) {
+                ColorUtils.setAlphaComponent(palette.secondaryContainer, subCardAlpha)
+            } else {
+                palette.secondaryContainer
+            }
+            cardHomeSummary.setCardBackgroundColor(bg)
+            cardHomeSummary.strokeWidth = 0
+            ivHomeDeviceIcon.visibility = View.GONE
+            tvHomeSummaryLine1.setTextColor(palette.onSecondaryContainer)
+            tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            tvHomeSummaryLine1.letterSpacing = 0f
+        } else {
+            val bg = if (customBgGlass) {
+                ColorUtils.setAlphaComponent(palette.surfaceContainerHigh, subCardAlpha)
+            } else {
+                palette.surfaceContainerHigh
+            }
+            cardHomeSummary.setCardBackgroundColor(bg)
+            cardHomeSummary.strokeWidth = 0
+            ivHomeDeviceIcon.visibility = View.GONE
+            tvHomeSummaryLine1.setTextColor(palette.onSurfaceVariant)
+            tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            tvHomeSummaryLine1.letterSpacing = 0f
+        }
+    }
+
     private fun updateHomeSummary() {
         val cfg = buildConfigFromUi()
-        val wmName = cfg.resolveWatermarkDeviceName().ifEmpty { cfg.model.ifEmpty { "Default" } }
+        val wmName = cfg.resolveWatermarkDeviceName().ifEmpty {
+            cfg.model.ifEmpty { getString(R.string.home_optical_badge_off) }
+        }
+        val cameraBody = if (cfg.deviceSpoofEnabled) {
+            LensCatalogRepository.resolveCameraBody(cfg.make, cfg.model)
+        } else {
+            null
+        }
 
-        // 1. CamExifSpoofer Master Status card
+        // 1. Fake Spoof Device (Phông bạt) card
         if (cfg.enabled) {
             tvHomeMasterBadge.text = getString(R.string.home_status_badge_on)
             tvHomeMasterBadge.setTextColor(palette.statusActiveFg)
@@ -3748,13 +3814,9 @@ class MainActivity : AppCompatActivity() {
             tvHomeMasterBadge.background = pillDrawable(palette.statusInactiveBg, dp(999))
             tvHomeSummaryLine1.text = getString(R.string.home_summary_inactive)
         }
+        applyHomeSummaryAppearance(cfg, cameraBody != null)
 
         // 2. Optical & Auto-Lens Status card
-        val cameraBody = if (cfg.deviceSpoofEnabled) {
-            LensCatalogRepository.resolveCameraBody(cfg.make, cfg.model)
-        } else {
-            null
-        }
         val autoLensActive = cfg.extAutoFlagshipLens &&
             cfg.extLensMake.isBlank() &&
             cfg.extLensModel.isBlank() &&
