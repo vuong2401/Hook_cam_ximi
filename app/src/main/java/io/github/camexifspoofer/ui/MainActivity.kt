@@ -1160,14 +1160,14 @@ class MainActivity : AppCompatActivity() {
             }
             val tvLabel = TextView(this).apply {
                 text = getString(titleRes)
-                textSize = 12.8f
+                textSize = 13f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = dp(8)
                 }
             }
             val tvVal = TextView(this).apply {
                 text = "${options.first().label} ▾"
-                textSize = 12.8f
+                textSize = 13f
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.END
             }
@@ -1477,6 +1477,7 @@ class MainActivity : AppCompatActivity() {
             cardHomeIntegrityWarning.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.statusInactiveBg, 224))
             cardHomeIntegrityWarning.strokeColor = ColorUtils.setAlphaComponent(p.statusInactiveFg, 140)
             cardWmPreview.setCardBackgroundColor(subBg)
+            cardWmPreview.strokeColor = specularOutline
             subPickerCards.forEach { sub ->
                 sub.setCardBackgroundColor(subBg)
                 sub.strokeColor = specularOutline
@@ -1494,6 +1495,7 @@ class MainActivity : AppCompatActivity() {
             cardHomeIntegrityWarning.setCardBackgroundColor(p.statusInactiveBg)
             cardHomeIntegrityWarning.strokeColor = ColorUtils.setAlphaComponent(p.statusInactiveFg, 128)
             cardWmPreview.setCardBackgroundColor(p.surfaceContainerHigh)
+            cardWmPreview.strokeColor = p.outlineVariant
             subPickerCards.forEach { sub ->
                 sub.setCardBackgroundColor(p.surfaceContainerHigh)
                 sub.strokeColor = p.outlineVariant
@@ -1502,6 +1504,8 @@ class MainActivity : AppCompatActivity() {
             cardAboutSha256.strokeColor = p.outlineVariant
             btnAboutLicense.backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
         }
+
+        styleSectionIcons(p, customBgActive && liquidGlass)
 
         val currentCfg = buildConfigFromUi()
         val isCamBody = currentCfg.deviceSpoofEnabled &&
@@ -1563,6 +1567,22 @@ class MainActivity : AppCompatActivity() {
 
         listOf(ivExtGroup1Chevron, ivExtGroup2Chevron, ivExtGroup3Chevron, ivExtGroup4Chevron).forEach { iv ->
             iv.imageTintList = ColorStateList.valueOf(p.onSurfaceVariant)
+        }
+
+        val trailingChevronIds = listOf(
+            R.id.ivHomeStatusChevron,
+            R.id.ivHomeOpticalChevron,
+            R.id.ivHomeGpsChevron,
+            R.id.ivSettingLanguageChevron,
+            R.id.ivSettingThemeChevron,
+            R.id.ivSettingColorSpecChevron,
+            R.id.ivSettingPaletteStyleChevron
+        )
+        trailingChevronIds.forEach { id ->
+            findViewById<ImageView>(id)?.apply {
+                imageTintList = ColorStateList.valueOf(p.onSurfaceVariant)
+                alpha = 0.72f
+            }
         }
 
         val primaryTexts = listOf(
@@ -1785,6 +1805,67 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun styleSectionIcons(p: ThemePalette, translucentGlass: Boolean) {
+        val primaryAccentIconIds = listOf(
+            R.id.ivMasterIcon,
+            R.id.ivHomeStatusIcon,
+            R.id.ivDeviceSpoofIcon
+        )
+        val tonalSectionIconIds = listOf(
+            R.id.ivDeviceInfoIcon,
+            R.id.ivExtHwIcon,
+            R.id.ivStatusIcon,
+            R.id.ivHomeOpticalIcon,
+            R.id.ivHomeGpsIcon,
+            R.id.ivOpticalIcon,
+            R.id.ivSpoofGpsIcon,
+            R.id.ivExtGroup1Icon,
+            R.id.ivExtGroup2Icon,
+            R.id.ivExtGroup3Icon,
+            R.id.ivExtGroup4Icon,
+            R.id.ivExtRawNoteIcon,
+            R.id.ivSettingsAppearanceIcon,
+            R.id.ivSettingsLiquidGlassIcon,
+            R.id.ivSettingsCustomBgIcon,
+            R.id.ivSettingsColorIcon,
+            R.id.ivSettingsDiagnosticsIcon
+        )
+
+        val badgeRadius = dp(11)
+        val primaryBg = if (translucentGlass) {
+            ColorUtils.setAlphaComponent(p.primaryContainer, 210)
+        } else {
+            p.primaryContainer
+        }
+        val tonalBg = if (translucentGlass) {
+            ColorUtils.setAlphaComponent(p.secondaryContainer, 195)
+        } else {
+            ColorUtils.blendARGB(p.surfaceContainerHigh, p.primaryContainer, if (p.isDark) 0.28f else 0.36f)
+        }
+
+        primaryAccentIconIds.forEach { id ->
+            findViewById<ImageView>(id)?.apply {
+                background = pillDrawable(primaryBg, badgeRadius)
+                imageTintList = ColorStateList.valueOf(p.primary)
+            }
+        }
+        tonalSectionIconIds.forEach { id ->
+            findViewById<ImageView>(id)?.apply {
+                background = pillDrawable(tonalBg, badgeRadius)
+                imageTintList = ColorStateList.valueOf(p.primary)
+            }
+        }
+    }
+
+    private fun navigateToSpoofCard(targetCard: View) {
+        selectTab(TAB_SPOOF, animate = true)
+        val spoofScroll = tabPages.getOrNull(TAB_SPOOF) ?: return
+        spoofScroll.post {
+            val offsetY = (targetCard.top - dp(8)).coerceAtLeast(0)
+            spoofScroll.smoothScrollTo(0, offsetY)
+        }
+    }
+
     private fun bindSettingsValues() {
         isBindingUi = true
         val uiPrefs = CamExifApp.getUiPrefs(this)
@@ -1866,6 +1947,19 @@ class MainActivity : AppCompatActivity() {
 
         cardStatus.setOnClickListener {
             showPreflightCheckDialog(autoDismissWhenAllOk = false)
+        }
+
+        cardHomeStatus.setOnClickListener {
+            navigateToSpoofCard(cardDeviceSpoof)
+        }
+        cardHomeSummary.setOnClickListener {
+            navigateToSpoofCard(cardDeviceSpoof)
+        }
+        cardHomeOptical.setOnClickListener {
+            navigateToSpoofCard(cardOptical)
+        }
+        cardHomeGps.setOnClickListener {
+            navigateToSpoofCard(cardSpoofGps)
         }
 
         // Tab 2: Spoof (Device & Optical)

@@ -187,15 +187,32 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/swEnabled"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:checked="true"
-                            android:text="@string/spoof_master_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivMasterIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_nav_spoof" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swEnabled"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="@string/spoof_master_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tvMasterSubtitle"
@@ -227,14 +244,31 @@
                         android:padding="16dp">
 
                         <!-- Section 2A: Device & Version Info -->
-                        <TextView
-                            android:id="@+id/tvDeviceInfoHeader"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/home_device_info_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivDeviceInfoIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_info" />
+
+                            <TextView
+                                android:id="@+id/tvDeviceInfoHeader"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/home_device_info_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <!-- Row: Device -->
                         <LinearLayout
@@ -352,7 +386,7 @@
                                 android:id="@+id/tvInfoModuleLabel"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_weight="0.48"
+                                android:layout_weight="0.42"
                                 android:paddingEnd="8dp"
                                 android:text="@string/home_info_module"
                                 android:textColor="@color/md_theme_text_secondary"
@@ -362,7 +396,7 @@
                                 android:id="@+id/tvInfoModule"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_weight="0.52"
+                                android:layout_weight="0.58"
                                 android:gravity="end"
                                 android:textColor="@color/md_theme_primary"
                                 android:textSize="13sp"
@@ -383,6 +417,15 @@
                             android:layout_height="wrap_content"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivExtHwIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_photo_camera" />
 
                             <TextView
                                 android:id="@+id/tvExtHwTitle"
@@ -469,14 +512,31 @@
                             android:paddingTop="4dp"
                             android:paddingBottom="2dp">
 
-                            <TextView
-                                android:id="@+id/tvStatusHeader"
+                            <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="@string/home_system_status_title"
-                                android:textColor="@color/md_theme_text_primary"
-                                android:textSize="15sp"
-                                android:textStyle="bold" />
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:id="@+id/ivStatusIcon"
+                                    android:layout_width="34dp"
+                                    android:layout_height="34dp"
+                                    android:layout_marginEnd="12dp"
+                                    android:contentDescription="@null"
+                                    android:padding="7dp"
+                                    android:src="@drawable/ic_nav_privacy" />
+
+                                <TextView
+                                    android:id="@+id/tvStatusHeader"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="@string/home_system_status_title"
+                                    android:textColor="@color/md_theme_text_primary"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
 
                             <!-- LSPosed Row -->
                             <LinearLayout
@@ -493,7 +553,7 @@
                                     android:layout_weight="1"
                                     android:text="@string/home_lsposed_label"
                                     android:textColor="@color/md_theme_text_secondary"
-                                    android:textSize="13.5sp" />
+                                    android:textSize="13sp" />
 
                                 <TextView
                                     android:id="@+id/tvLsposedStatus"
@@ -530,7 +590,7 @@
                                     android:layout_weight="1"
                                     android:text="@string/home_root_label"
                                     android:textColor="@color/md_theme_text_secondary"
-                                    android:textSize="13.5sp" />
+                                    android:textSize="13sp" />
 
                                 <TextView
                                     android:id="@+id/tvRootStatus"
@@ -560,6 +620,8 @@
                 <!-- 3. Fake Spoof Device (Phông bạt) Status Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardHomeStatus"
+                    android:clickable="true"
+                    android:focusable="true"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
@@ -581,6 +643,15 @@
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
+                            <ImageView
+                                android:id="@+id/ivHomeStatusIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_smartphone" />
+
                             <TextView
                                 android:id="@+id/tvHomeStatusTitle"
                                 android:layout_width="0dp"
@@ -589,7 +660,7 @@
                                 android:paddingEnd="8dp"
                                 android:text="@string/home_master_title"
                                 android:textColor="@color/md_theme_text_primary"
-                                android:textSize="15.5sp"
+                                android:textSize="15sp"
                                 android:textStyle="bold" />
 
                             <TextView
@@ -603,6 +674,14 @@
                                 android:text="@string/home_status_badge_on"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivHomeStatusChevron"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginStart="6dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_chevron_right" />
                         </LinearLayout>
 
                         <TextView
@@ -689,6 +768,8 @@
                 <!-- 4. Separate Optical Status Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardHomeOptical"
+                    android:clickable="true"
+                    android:focusable="true"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
@@ -709,6 +790,15 @@
                             android:layout_height="wrap_content"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivHomeOpticalIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_lens" />
 
                             <TextView
                                 android:id="@+id/tvHomeOpticalTitle"
@@ -732,6 +822,14 @@
                                 android:text="@string/home_optical_badge_off"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivHomeOpticalChevron"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginStart="6dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_chevron_right" />
                         </LinearLayout>
 
                         <TextView
@@ -748,6 +846,8 @@
                 <!-- 5. Separate GPS Status Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardHomeGps"
+                    android:clickable="true"
+                    android:focusable="true"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
@@ -768,6 +868,15 @@
                             android:layout_height="wrap_content"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivHomeGpsIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_location" />
 
                             <TextView
                                 android:id="@+id/tvHomeGpsTitle"
@@ -791,6 +900,14 @@
                                 android:text="@string/home_gps_badge_keep"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivHomeGpsChevron"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginStart="6dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_chevron_right" />
                         </LinearLayout>
 
                         <TextView
@@ -1039,15 +1156,32 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/swDeviceSpoof"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:checked="true"
-                            android:text="@string/spoof_device_card_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivDeviceSpoofIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_smartphone" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swDeviceSpoof"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="@string/spoof_device_card_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tvDeviceSpoofSubtitle"
@@ -1153,7 +1287,8 @@
                             app:cardBackgroundColor="@color/md_theme_preview_bg"
                             app:cardCornerRadius="12dp"
                             app:cardElevation="0dp"
-                            app:strokeWidth="0dp">
+                            app:strokeColor="@color/md_theme_card_stroke"
+                            app:strokeWidth="1dp">
 
                             <TextView
                                 android:id="@+id/tvWatermarkPreview"
@@ -1186,15 +1321,32 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/swCustomOptical"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:checked="false"
-                            android:text="@string/spoof_optical_switch"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivOpticalIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_lens" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swCustomOptical"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="false"
+                                android:text="@string/spoof_optical_switch"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tvOpticalSubtitle"
@@ -1410,14 +1562,31 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <TextView
-                            android:id="@+id/tvSpoofGpsTitle"
-                            android:layout_width="wrap_content"
+                        <LinearLayout
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/spoof_gps_card_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivSpoofGpsIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_location" />
+
+                            <TextView
+                                android:id="@+id/tvSpoofGpsTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/spoof_gps_card_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/swStripGps"
@@ -1831,6 +2000,15 @@
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
+                            <ImageView
+                                android:id="@+id/ivExtGroup1Icon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_lens" />
+
                             <LinearLayout
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
@@ -2119,6 +2297,15 @@
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
+                            <ImageView
+                                android:id="@+id/ivExtGroup2Icon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_person" />
+
                             <LinearLayout
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
@@ -2278,6 +2465,15 @@
                             android:focusable="true"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivExtGroup3Icon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_nav_privacy" />
 
                             <LinearLayout
                                 android:layout_width="0dp"
@@ -2524,6 +2720,15 @@
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
+                            <ImageView
+                                android:id="@+id/ivExtGroup4Icon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_exposure" />
+
                             <LinearLayout
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
@@ -2665,14 +2870,31 @@
                         android:orientation="vertical"
                         android:padding="14dp">
 
-                        <TextView
-                            android:id="@+id/tvExtRawNoteTitle"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/ext_raw_note_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="13.5sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivExtRawNoteIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_info" />
+
+                            <TextView
+                                android:id="@+id/tvExtRawNoteTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/ext_raw_note_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="13.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tvExtRawNoteBody"
@@ -2733,14 +2955,31 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <TextView
-                            android:id="@+id/tvSettingsAppearanceTitle"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/settings_appearance_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivSettingsAppearanceIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_tune" />
+
+                            <TextView
+                                android:id="@+id/tvSettingsAppearanceTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/settings_appearance_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <!-- Language Row -->
                         <LinearLayout
@@ -2753,8 +2992,8 @@
                             android:focusable="true"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
-                            android:paddingTop="10dp"
-                            android:paddingBottom="10dp">
+                            android:paddingTop="12dp"
+                            android:paddingBottom="12dp">
 
                             <TextView
                                 android:id="@+id/tvSettingLanguageLabel"
@@ -2773,6 +3012,14 @@
                                 android:textColor="@color/md_theme_primary"
                                 android:textSize="13.5sp"
                                 android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivSettingLanguageChevron"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginStart="6dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_chevron_right" />
                         </LinearLayout>
 
                         <View
@@ -2811,6 +3058,14 @@
                                 android:textColor="@color/md_theme_primary"
                                 android:textSize="13.5sp"
                                 android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivSettingThemeChevron"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginStart="6dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_chevron_right" />
                         </LinearLayout>
 
                         <View
@@ -2859,14 +3114,31 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <TextView
-                            android:id="@+id/tvSettingsLiquidGlassTitle"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/settings_liquid_glass_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivSettingsLiquidGlassIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_water_drop" />
+
+                            <TextView
+                                android:id="@+id/tvSettingsLiquidGlassTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/settings_liquid_glass_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/swLiquidGlass"
@@ -3005,14 +3277,31 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <TextView
-                            android:id="@+id/tvSettingsCustomBgTitle"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/settings_custom_bg_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivSettingsCustomBgIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_image" />
+
+                            <TextView
+                                android:id="@+id/tvSettingsCustomBgTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/settings_custom_bg_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tvCustomBgSubtitle"
@@ -3191,14 +3480,31 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <TextView
-                            android:id="@+id/tvSettingsColorTitle"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/settings_color_engine_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivSettingsColorIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_palette" />
+
+                            <TextView
+                                android:id="@+id/tvSettingsColorTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/settings_color_engine_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/swDynamicColor"
@@ -3257,6 +3563,14 @@
                                 android:textColor="@color/md_theme_primary"
                                 android:textSize="13sp"
                                 android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivSettingColorSpecChevron"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginStart="6dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_chevron_right" />
                         </LinearLayout>
 
                         <View
@@ -3276,7 +3590,7 @@
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
                             android:paddingTop="12dp"
-                            android:paddingBottom="6dp">
+                            android:paddingBottom="10dp">
 
                             <TextView
                                 android:id="@+id/tvSettingPaletteStyleLabel"
@@ -3296,6 +3610,14 @@
                                 android:textColor="@color/md_theme_primary"
                                 android:textSize="13sp"
                                 android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivSettingPaletteStyleChevron"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginStart="6dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_chevron_right" />
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -3318,14 +3640,31 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <TextView
-                            android:id="@+id/tvSettingsDiagnosticsTitle"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/settings_diagnostics_title"
-                            android:textColor="@color/md_theme_text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivSettingsDiagnosticsIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="12dp"
+                                android:contentDescription="@null"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_bug" />
+
+                            <TextView
+                                android:id="@+id/tvSettingsDiagnosticsTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/settings_diagnostics_title"
+                                android:textColor="@color/md_theme_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tvDiagnosticsSubtitle"

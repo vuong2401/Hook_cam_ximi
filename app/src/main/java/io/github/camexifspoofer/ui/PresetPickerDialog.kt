@@ -505,19 +505,27 @@ object PresetPickerDialog {
         }
         content.addView(texts)
 
-        val indicator = when {
-            spec.selected -> "✓"
-            spec.showChevron -> "›"
-            else -> ""
-        }
-        if (indicator.isNotEmpty()) {
-            content.addView(TextView(context).apply {
-                text = indicator
-                textSize = if (spec.selected) 18f else 22f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(if (spec.selected) palette.primary else palette.onSurfaceVariant)
-                setPadding(dp(12), 0, 0, 0)
-            })
+        when {
+            spec.selected -> {
+                content.addView(TextView(context).apply {
+                    text = "✓"
+                    textSize = 17f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(palette.primary)
+                    setPadding(dp(12), 0, 0, 0)
+                })
+            }
+            spec.showChevron -> {
+                content.addView(ImageView(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+                        marginStart = dp(10)
+                    }
+                    setImageResource(R.drawable.ic_chevron_right)
+                    imageTintList = ColorStateList.valueOf(palette.onSurfaceVariant)
+                    alpha = 0.78f
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+            }
         }
         outer.addView(content)
 
