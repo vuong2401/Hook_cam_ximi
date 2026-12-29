@@ -3864,9 +3864,7 @@
         app:iconTint="@color/md_theme_onPrimary"
         android:outlineProvider="none"
         app:cornerRadius="10dp"
-        app:elevation="0dp"
-        app:hoveredFocusedTranslationZ="0dp"
-        app:pressedTranslationZ="0dp" />
+        app:elevation="0dp" />
 
     <!-- Interactive Draggable Liquid Glass / Docked Bottom Navigation Bar -->
     <io.github.camexifspoofer.ui.LiquidGlassNavBar

@@ -1735,9 +1735,7 @@ class MainActivity : AppCompatActivity() {
         fabSave.setTextColor(p.onPrimary)
         fabSave.iconTint = ColorStateList.valueOf(p.onPrimary)
         fabSave.elevation = 0f
-        fabSave.compatElevation = 0f
-        fabSave.hoveredFocusedTranslationZ = 0f
-        fabSave.pressedTranslationZ = 0f
+        fabSave.translationZ = 0f
         fabSave.stateListAnimator = null
 
         applySurfaceAndCardAppearance()
