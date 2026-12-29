@@ -32,27 +32,34 @@ object FocalLengthCalculator {
 
     /**
      * Computes physical focal length (mm) from 35mm-equivalent focal length using
-     * Xiaomi 18 Pro Max calibrated sensor crop bands or standard sensor factors.
+     * scanned native device hardware camera profile (or calibrated fallback bands / sensor crop factors).
      */
     fun computePhysicalFocalMm(
         focal35mm: Int,
         mode: FocalCalcMode,
         origPhysicalMm: Double? = null,
-        origFocal35mm: Int? = null
+        origFocal35mm: Int? = null,
+        profile: DeviceCameraProfile? = null
     ): Double? {
         if (focal35mm <= 0) return null
         val raw = when (mode) {
             FocalCalcMode.KEEP_NATIVE -> return null
             FocalCalcMode.AUTO_PHONE -> {
-                if (origPhysicalMm != null && origPhysicalMm > 0.0 &&
-                    origFocal35mm != null && origFocal35mm > 0
-                ) {
-                    focal35mm * (origPhysicalMm / origFocal35mm.toDouble())
-                } else {
-                    when {
-                        focal35mm < 20 -> focal35mm / ULTRA_WIDE_DIVISOR
-                        focal35mm <= 69 -> focal35mm / MAIN_WIDE_DIVISOR
-                        else -> focal35mm / TELE_DIVISOR
+                val scannedBand = profile?.findBandForFocal35(focal35mm.toDouble())
+                when {
+                    scannedBand != null && scannedBand.nativeCropFactor > 0.0 -> {
+                        focal35mm / scannedBand.nativeCropFactor
+                    }
+                    origPhysicalMm != null && origPhysicalMm > 0.0 &&
+                        origFocal35mm != null && origFocal35mm > 0 -> {
+                        focal35mm * (origPhysicalMm / origFocal35mm.toDouble())
+                    }
+                    else -> {
+                        when {
+                            focal35mm < 20 -> focal35mm / ULTRA_WIDE_DIVISOR
+                            focal35mm <= 69 -> focal35mm / MAIN_WIDE_DIVISOR
+                            else -> focal35mm / TELE_DIVISOR
+                        }
                     }
                 }
             }

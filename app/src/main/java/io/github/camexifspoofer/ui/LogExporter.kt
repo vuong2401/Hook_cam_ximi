@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import io.github.camexifspoofer.BuildConfig
 import io.github.camexifspoofer.CamExifApp
+import io.github.camexifspoofer.model.HardwareCameraProfiler
 import io.github.camexifspoofer.model.SpoofConfig
 import java.io.File
 import java.io.RandomAccessFile
@@ -160,7 +161,12 @@ object LogExporter {
             appendLine("customOptical=${config.customOpticalEnabled}, hideWtmExif=${config.hideWatermarkExif}, focal35=${config.focalLength35mm}, focalMode=${config.focalCalcMode.key}, fNumber=${config.fNumber}, exposure=${config.exposureTime}, iso=${config.iso}")
             appendLine("stripGps=${config.stripGps}, gpsSpoof=${config.gpsSpoofEnabled}, hasSpoofCoords=${config.hasValidSpoofGps()}, gpsMethod=${config.gpsProcessingMethod}, gpsUtcSync=${config.gpsSyncUtcTime}, gpsZeroSpeed=${config.gpsZeroSpeed}")
             appendLine("locationMode=${config.watermarkLocationMode}, locationDetail=${config.watermarkLocationDetail}, hasCustomLoc=${config.customLocationText.isNotBlank()}")
-            appendLine("autoFlagshipLens=${config.extAutoFlagshipLens}, stripXiaomiTags=${config.stripXiaomiTags}, sync=(ap=${config.extSyncAperture},sh=${config.extSyncShutter},fc=${config.extSyncFocal},bv=${config.extSyncBrightness},dt=${config.extSyncDatetimeSubsec})")
+            appendLine("autoFlagshipLens=${config.extAutoFlagshipLens}, applyFront=${config.extApplyFrontCamera}, wmFocalMode=${config.extWatermarkFocalMode}, stripXiaomiTags=${config.stripXiaomiTags}, sync=(ap=${config.extSyncAperture},sh=${config.extSyncShutter},fc=${config.extSyncFocal},dz=${config.extSyncDigitalZoomReset},rei=${config.extSyncSensitivity},bv=${config.extSyncBrightness},dt=${config.extSyncDatetimeSubsec})")
+            val hwProfile = HardwareCameraProfiler.getRuntimeProfile()
+            val hwSummary = hwProfile?.rearBands?.joinToString("; ") { b ->
+                "${b.role}(id=${b.cameraId},${b.formatFocal35Label()},${b.formatApertureLabel()},crop=${b.nativeCropFactor}x)"
+            } ?: "not-scanned"
+            appendLine("hwProfile=(src=${hwProfile?.source ?: "none"},rear=[$hwSummary],frontIds=${hwProfile?.frontCameraIds ?: emptyList<String>()})")
             appendLine("extLens=(make=${config.extLensMake.isNotBlank()},model=${config.extLensModel.isNotBlank()},spec=${config.extLensSpec.isNotBlank()},lSer=${config.extLensSerial.isNotBlank()},bSer=${config.extBodySerial.isNotBlank()},sw=${config.extSoftware.isNotBlank()})")
             appendLine("extMeta=(artist=${config.extArtist.isNotBlank()},cpr=${config.extCopyright.isNotBlank()},owner=${config.extCameraOwner.isNotBlank()},desc=${config.extImageDescription.isNotBlank()},cmt=${config.extUserComment.isNotBlank()})")
             appendLine("extCapture=(maxAp=${config.extMaxAperture},prog=${config.extExposureProgram},mode=${config.extExposureMode},meter=${config.extMeteringMode},ev=${config.extExposureComp},wb=${config.extWhiteBalance},ls=${config.extLightSource},flash=${config.extFlash},scene=${config.extSceneCaptureType},cs=${config.extColorSpace})")

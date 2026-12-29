@@ -12,6 +12,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -19,7 +21,9 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import io.github.camexifspoofer.CamExifApp
-import io.github.camexifspoofer.model.LensCatalogRepository
+import io.github.camexifspoofer.model.DeviceCameraProfile
+import io.github.camexifspoofer.model.HardwareCameraProfiler
+import io.github.camexifspoofer.model.OpticsResolver
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.camexifspoofer.model.WatermarkLocationDetail
 import io.github.camexifspoofer.model.WatermarkLocationMode
@@ -153,6 +157,7 @@ class CamExifModule : XposedModule() {
     }
 
     private val installed = AtomicBoolean(false)
+    private val hwProfileScanStarted = AtomicBoolean(false)
     private val hookedMethodKeys = ConcurrentHashMap.newKeySet<String>()
     private val classFieldCache = ConcurrentHashMap<Class<*>, ClassFieldMeta>()
     private val wmTextSetterCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
@@ -162,6 +167,8 @@ class CamExifModule : XposedModule() {
         invalidateConfigCache()
     }
     private val lastKnownLocation = AtomicReference<Location?>(null)
+    @Volatile
+    private var lastObservedCameraFacing: Int? = null
     @Volatile
     private var cachedConfig: CachedConfig? = null
     @Volatile
@@ -278,6 +285,8 @@ class CamExifModule : XposedModule() {
             .onFailure { Log.w(TAG, "installWatermarkLocationHooks failed", it) }
         runCatching { installLocationLifecycleAndPassiveHooks(param.classLoader) }
             .onFailure { Log.w(TAG, "installLocationLifecycleAndPassiveHooks failed", it) }
+        runCatching { installCameraHardwareAndFacingHooks() }
+            .onFailure { Log.w(TAG, "installCameraHardwareAndFacingHooks failed", it) }
 
         Thread({
             runCatching {
@@ -343,6 +352,77 @@ class CamExifModule : XposedModule() {
         cachedLocReplacement = null
         sanitizedStampMap.clear()
         logoDisabledRoots.clear()
+        OpticsResolver.clearCache()
+    }
+
+    private fun getHardwareProfile(ctxCandidate: Any? = null): DeviceCameraProfile? {
+        HardwareCameraProfiler.getRuntimeProfile()?.takeIf { it.isValidForCurrentDevice() }?.let { return it }
+        val prefs = remotePrefsRef.get()
+        HardwareCameraProfiler.loadCachedProfile(prefs)?.takeIf { it.isValidForCurrentDevice() }?.let { return it }
+        val ctx = resolveAppContext(ctxCandidate)
+        if (ctx != null) {
+            ensureInProcessHardwareProfileAsync(ctx)
+        }
+        return HardwareCameraProfiler.getRuntimeProfile()
+    }
+
+    private fun ensureInProcessHardwareProfileAsync(ctx: Context?) {
+        if (ctx == null) return
+        if (!hwProfileScanStarted.compareAndSet(false, true)) return
+        Thread({
+            runCatching {
+                val scanned = HardwareCameraProfiler.scanViaCamera2(
+                    ctx,
+                    HardwareCameraProfiler.SOURCE_IN_PROCESS
+                )
+                if (scanned.rearBands.isNotEmpty()) {
+                    Log.i(
+                        TAG,
+                        "HardwareCameraProfiler in-process scan: ${scanned.rearBands.size} rear band(s), " +
+                            "${scanned.frontCameraIds.size} front id(s)"
+                    )
+                }
+            }.onFailure {
+                Log.w(TAG, "In-process HardwareCameraProfiler scan skipped", it)
+            }
+        }, "CamExifHwScan").start()
+    }
+
+    private fun installCameraHardwareAndFacingHooks() {
+        val cmCls = CameraManager::class.java
+        cmCls.declaredMethods
+            .filter { m ->
+                m.name == "openCamera" &&
+                    !Modifier.isAbstract(m.modifiers) &&
+                    !Modifier.isNative(m.modifiers) &&
+                    m.parameterTypes.firstOrNull() == String::class.java
+            }
+            .forEach { m ->
+                tryHook(m) { chain ->
+                    val cameraId = chain.args.getOrNull(0) as? String
+                    val cm = chain.thisObject as? CameraManager
+                    if (!cameraId.isNullOrBlank()) {
+                        var facing: Int? = null
+                        if (cm != null) {
+                            runCatching {
+                                val chars = cm.getCameraCharacteristics(cameraId)
+                                facing = HardwareCameraProfiler.recordObservedCamera(cameraId, chars)
+                                    ?: chars.get(CameraCharacteristics.LENS_FACING)
+                            }
+                        }
+                        if (facing == null) {
+                            val profile = HardwareCameraProfiler.getRuntimeProfile()
+                            if (profile != null && profile.frontCameraIds.contains(cameraId)) {
+                                facing = CameraCharacteristics.LENS_FACING_FRONT
+                            }
+                        }
+                        if (facing != null) {
+                            lastObservedCameraFacing = facing
+                        }
+                    }
+                    chain.proceed()
+                }
+            }
     }
 
     private fun readConfig(): SpoofConfig {
@@ -1221,44 +1301,42 @@ class CamExifModule : XposedModule() {
                 val newArgs = chain.args.toTypedArray()
                 var modified = false
                 if (newArgs.size >= 5) {
+                    val rawFocal = (newArgs[0] as? Int)?.takeIf { it > 0 }
+                    val rawAp = (newArgs[4] as? Float)?.takeIf { it > 0f && it.isFinite() }?.toDouble()
                     val forcedFocal = if (cfg.customOpticalEnabled) {
                         cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }
                     } else null
                     val forcedAperture = if (cfg.customOpticalEnabled) {
-                        ExifAntiCheckEngine.parsePositiveAperture(cfg.fNumber)?.toFloat()
+                        ExifAntiCheckEngine.parsePositiveAperture(cfg.fNumber)
                     } else null
 
                     if (cfg.customOpticalEnabled) {
-                        forcedFocal?.let { newArgs[0] = it; modified = true }
                         SpoofConfig.parseClampedIso(cfg.iso)?.let { newArgs[1] = it; modified = true }
                         cfg.exposureTime.trim().takeIf { it.isNotEmpty() }?.let { raw ->
                             formatSpeedForWatermark(raw).takeIf { it.isNotEmpty() }?.let { newArgs[3] = it; modified = true }
                         }
-                        forcedAperture?.let { newArgs[4] = it; modified = true }
                     }
 
-                    if (cfg.deviceSpoofEnabled && cfg.extAutoFlagshipLens && cfg.extLensMake.isBlank() && cfg.extLensModel.isBlank()) {
-                        val curFocal = (newArgs[0] as? Int)?.takeIf { it > 0 }
-                        val curAp = (newArgs[4] as? Float)?.takeIf { it > 0f && it.isFinite() }?.toDouble()
-                        if (curFocal != null) {
-                            val matched = LensCatalogRepository.resolveFlagshipLens(
-                                make = cfg.make,
-                                model = cfg.model,
-                                targetFocal35 = curFocal,
-                                targetFNumber = curAp,
-                                clampFNumberWhenSlower = (forcedAperture == null && cfg.extSyncAperture)
-                            )
-                            if (matched != null) {
-                                if (forcedFocal == null && cfg.extSyncFocal && matched.focal35mm != curFocal) {
-                                    newArgs[0] = matched.focal35mm
-                                    modified = true
-                                }
-                                val clamped = matched.clampedFNumber
-                                if (forcedAperture == null && cfg.extSyncAperture && clamped != null && curAp != null && abs(clamped - curAp) > 1e-3) {
-                                    newArgs[4] = clamped.toFloat()
-                                    modified = true
-                                }
-                            }
+                    val resolved = OpticsResolver.resolve(
+                        cfg = cfg,
+                        profile = getHardwareProfile(),
+                        isFrontCamera = (lastObservedCameraFacing == CameraCharacteristics.LENS_FACING_FRONT),
+                        liveFocal35 = rawFocal,
+                        livePhysicalFocalMm = null,
+                        liveFNumber = rawAp,
+                        userForcedFocal35 = forcedFocal,
+                        userForcedFNumber = forcedAperture
+                    )
+                    resolved.watermarkFocalMm?.let { wmFocal ->
+                        if (rawFocal == null || wmFocal != rawFocal) {
+                            newArgs[0] = wmFocal
+                            modified = true
+                        }
+                    }
+                    resolved.finalFNumber?.let { finalAp ->
+                        if (rawAp == null || abs(finalAp - rawAp) > 1e-3) {
+                            newArgs[4] = finalAp.toFloat()
+                            modified = true
                         }
                     }
                 }
@@ -1285,44 +1363,42 @@ class CamExifModule : XposedModule() {
                 val newArgs = chain.args.toTypedArray()
                 var modified = false
                 if (newArgs.size >= 4) {
+                    val rawFocal = (newArgs[0] as? Int)?.takeIf { it > 0 }
+                    val rawAp = (newArgs[2] as? Float)?.takeIf { it > 0f && it.isFinite() }?.toDouble()
                     val forcedFocal = if (cfg.customOpticalEnabled) {
                         cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }
                     } else null
                     val forcedAperture = if (cfg.customOpticalEnabled) {
-                        ExifAntiCheckEngine.parsePositiveAperture(cfg.fNumber)?.toFloat()
+                        ExifAntiCheckEngine.parsePositiveAperture(cfg.fNumber)
                     } else null
 
                     if (cfg.customOpticalEnabled) {
-                        forcedFocal?.let { newArgs[0] = it; modified = true }
                         cfg.exposureTime.trim().takeIf { it.isNotEmpty() }?.let { raw ->
                             formatSpeedForWatermark(raw).takeIf { it.isNotEmpty() }?.let { newArgs[1] = it; modified = true }
                         }
-                        forcedAperture?.let { newArgs[2] = it; modified = true }
                         SpoofConfig.parseClampedIso(cfg.iso)?.let { newArgs[3] = it; modified = true }
                     }
 
-                    if (cfg.deviceSpoofEnabled && cfg.extAutoFlagshipLens && cfg.extLensMake.isBlank() && cfg.extLensModel.isBlank()) {
-                        val curFocal = (newArgs[0] as? Int)?.takeIf { it > 0 }
-                        val curAp = (newArgs[2] as? Float)?.takeIf { it > 0f && it.isFinite() }?.toDouble()
-                        if (curFocal != null) {
-                            val matched = LensCatalogRepository.resolveFlagshipLens(
-                                make = cfg.make,
-                                model = cfg.model,
-                                targetFocal35 = curFocal,
-                                targetFNumber = curAp,
-                                clampFNumberWhenSlower = (forcedAperture == null && cfg.extSyncAperture)
-                            )
-                            if (matched != null) {
-                                if (forcedFocal == null && cfg.extSyncFocal && matched.focal35mm != curFocal) {
-                                    newArgs[0] = matched.focal35mm
-                                    modified = true
-                                }
-                                val clamped = matched.clampedFNumber
-                                if (forcedAperture == null && cfg.extSyncAperture && clamped != null && curAp != null && abs(clamped - curAp) > 1e-3) {
-                                    newArgs[2] = clamped.toFloat()
-                                    modified = true
-                                }
-                            }
+                    val resolved = OpticsResolver.resolve(
+                        cfg = cfg,
+                        profile = getHardwareProfile(),
+                        isFrontCamera = (lastObservedCameraFacing == CameraCharacteristics.LENS_FACING_FRONT),
+                        liveFocal35 = rawFocal,
+                        livePhysicalFocalMm = null,
+                        liveFNumber = rawAp,
+                        userForcedFocal35 = forcedFocal,
+                        userForcedFNumber = forcedAperture
+                    )
+                    resolved.watermarkFocalMm?.let { wmFocal ->
+                        if (rawFocal == null || wmFocal != rawFocal) {
+                            newArgs[0] = wmFocal
+                            modified = true
+                        }
+                    }
+                    resolved.finalFNumber?.let { finalAp ->
+                        if (rawAp == null || abs(finalAp - rawAp) > 1e-3) {
+                            newArgs[2] = finalAp.toFloat()
+                            modified = true
                         }
                     }
                 }
@@ -1735,6 +1811,7 @@ class CamExifModule : XposedModule() {
                     if (cameraCls.isInstance(chain.thisObject)) {
                         val ctx = resolveAppContext(chain.thisObject)
                         LocationResolver.initDiskCacheAsync(ctx)
+                        ensureInProcessHardwareProfileAsync(ctx)
                         val cfg = readConfig()
                         if (cfg.enabled && !cfg.stripGps) {
                             val mode = effectiveWatermarkLocationMode(cfg)
@@ -4100,7 +4177,9 @@ class CamExifModule : XposedModule() {
             setAttr = setAttr,
             removeAttr = removeAttr,
             getAttr = getAttr,
-            stripGpsFromJson = ::stripGpsFromJsonObject
+            stripGpsFromJson = ::stripGpsFromJsonObject,
+            hardwareProfile = getHardwareProfile(),
+            liveFacing = lastObservedCameraFacing
         )
     }
 

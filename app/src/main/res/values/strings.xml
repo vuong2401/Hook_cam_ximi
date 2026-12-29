@@ -161,25 +161,47 @@
     <string name="preset_save_hint">Tên hiển thị Preset (VD: My Leica Q3)</string>
     <string name="preset_saved_toast">Đã lưu preset \'%1$s\'</string>
 
-    <!-- Tab 3: Extended EXIF & Anti-Check (4 Collapsible Groups) -->
+    <!-- Tab 3: Extended EXIF & Anti-Check (Hardware Scanner + 4 Collapsible Groups) -->
     <string name="tag_mode_keep">Giữ nguyên</string>
     <string name="ext_badge_auto">Auto</string>
     <string name="ext_badge_default">Mặc định</string>
     <string name="ext_badge_custom_count">%1$d tùy chỉnh</string>
-    <string name="ext_badge_sync_count">%1$d/5 bật</string>
+    <string name="ext_badge_sync_count">%1$d/7 bật</string>
+
+    <!-- Native Camera Hardware Scanner Card -->
+    <string name="ext_hw_title">Phần cứng Camera Native</string>
+    <string name="ext_hw_subtitle">Tự động quét cụm camera vật lý (Camera2 + Root dumpsys) để đồng bộ tiêu cự, khẩu biến thiên &amp; zoom quang theo đúng thiết bị.</string>
+    <string name="ext_hw_badge_scanning">Đang quét…</string>
+    <string name="ext_hw_badge_empty">Chưa quét</string>
+    <string name="ext_hw_badge_count">%1$d cụm • %2$s</string>
+    <string name="ext_hw_summary_scanning">Đang quét thông số quang học phần cứng của thiết bị…</string>
+    <string name="ext_hw_summary_empty">Chưa phát hiện cụm camera sau nào. Bấm nút bên dưới để quét sâu bằng Camera2 &amp; Root.</string>
+    <string name="ext_hw_front_line">Camera trước: ID %1$s</string>
+    <string name="ext_hw_tag_var_ap">Khẩu biến thiên</string>
+    <string name="ext_hw_tag_cont_zoom">Zoom quang liên tục</string>
+    <string name="ext_hw_btn_rescan">Quét lại phần cứng Camera</string>
+    <string name="ext_hw_btn_scanning">Đang quét phần cứng…</string>
+    <string name="ext_hw_scan_done_toast">Đã quét được %1$d cụm camera sau (%2$s)</string>
+    <string name="ext_hw_scan_empty_toast">Không đọc được thông số phần cứng camera</string>
 
     <!-- Group 1: Lens & Body -->
     <string name="ext_g1_title">Ống kính &amp; Thân máy</string>
     <string name="ext_g1_subtitle">Auto-Match ống kính Flagship theo ngàm &amp; cảm biến hoặc tự nhập thủ công</string>
     <string name="ext_auto_lens_switch">Tự động chọn Lens Flagship theo Preset</string>
-    <string name="ext_auto_lens_subtitle">Khi spoof Máy ảnh và để trống LensMake/LensModel: tự ghép lens chính hãng đắt nhất khớp ngàm, cảm biến, tiêu cự &amp; khẩu độ chụp.</string>
+    <string name="ext_auto_lens_subtitle">Khi spoof Máy ảnh và để trống LensMake/LensModel: ưu tiên lens khẩu rộng Zero-Clamp khớp ngàm, cảm biến, tiêu cự &amp; khẩu độ chụp.</string>
+    <string name="ext_apply_front_title">Áp dụng Auto-Lens cho Camera trước (Selfie)</string>
+    <string name="ext_apply_front_sub">Mặc định TẮT để tránh ghép ống kính máy ảnh flagship (vd Noctilux 50mm f/0.95) lên ảnh selfie.</string>
+    <string name="ext_wm_focal_mode_label">Tiêu cự hiển thị trên Watermark (Máy ảnh)</string>
+    <string name="ext_wm_focal_physical">Vật lý của lens (VD: 90mm)</string>
+    <string name="ext_wm_focal_eq35">Quy đổi 35mm (VD: 71mm)</string>
     <string name="ext_auto_lens_status_manual">Đang ưu tiên thông số Lens nhập thủ công bên dưới.</string>
     <string name="ext_auto_lens_status_off">Đã tắt tự động chọn Lens Flagship (để trống = giữ nguyên).</string>
     <string name="ext_auto_lens_status_device_off">Đang tắt giả lập Thiết bị ở Tab Giả lập • Giữ nguyên ống kính gốc của máy.</string>
-    <string name="ext_auto_lens_status_phone">Thiết bị hiện tại là Điện thoại • Không ghép lens máy ảnh rời, chỉ tính tiêu cự cảm biến điện thoại.</string>
+    <string name="ext_auto_lens_status_phone">Thiết bị hiện tại là Điện thoại • Không ghép lens máy ảnh rời, chỉ tính tiêu cự theo hồ sơ cảm biến điện thoại.</string>
     <string name="ext_auto_lens_status_fixed">Máy ống kính cố định (%1$s) • Khóa cứng: %2$s (%3$s)</string>
+    <string name="ext_auto_lens_status_fixed_crop">Máy ống kính cố định (%1$s) • Khóa %2$s (%3$s) • Digital Crop %4$sx</string>
     <string name="ext_auto_lens_status_camera_auto">Ngàm %1$s • %2$s • Sẽ tự chọn lens Flagship khớp tiêu cự &amp; khẩu độ mỗi bức ảnh (VD 50mm → %3$s).</string>
-    <string name="ext_auto_lens_status_camera_forced">Ngàm %1$s • %2$s • Với %3$dmm hiện tại → %4$s (%5$s).</string>
+    <string name="ext_auto_lens_status_camera_forced">Ngàm %1$s • %2$s • Với %3$dmm hiện tại → %4$s (%5$s, Watermark %6$dmm).</string>
     <string name="ext_hint_lens_make">LensMake (để trống = Auto theo Flagship / Giữ nguyên)</string>
     <string name="ext_hint_lens_model">LensModel (ưu tiên cao nhất nếu tự nhập)</string>
     <string name="ext_hint_lens_spec">LensSpecification (4 số: minF maxF minA maxA, VD: 50 50 1.4 1.4)</string>
@@ -202,9 +224,13 @@
     <string name="ext_sync_aperture_title">Đồng bộ Khẩu độ (APEX)</string>
     <string name="ext_sync_aperture_sub">Tính chuẩn ApertureValue = 2·log₂(N) và giữ MaxApertureValue ≤ FNumber theo giới hạn quang học.</string>
     <string name="ext_sync_shutter_title">Đồng bộ Tốc độ màn trập (APEX)</string>
-    <string name="ext_sync_shutter_sub">Tính chuẩn ShutterSpeedValue = −log₂(ExposureTime).</string>
+    <string name="ext_sync_shutter_sub">Tính chuẩn ShutterSpeedValue = −log₂(ExposureTime) kiểu SRATIONAL có dấu (hỗ trợ phơi sáng dài &gt; 1s).</string>
     <string name="ext_sync_focal_title">Đồng bộ Tiêu cự vật lý &amp; 35mm</string>
-    <string name="ext_sync_focal_sub">Quy đổi FocalLength khớp hệ cảm biến Preset (MF 0.79x, FF 1.0x, APS-C 1.5x/1.6x, MFT 2.0x) hoặc cụm cam điện thoại.</string>
+    <string name="ext_sync_focal_sub">Quy đổi FocalLength khớp hệ cảm biến Preset (MF 0.79x, FF 1.0x, APS-C 1.5x/1.6x, MFT 2.0x) hoặc hồ sơ cụm cam thật (ưu tiên liveFocal35 trên ISZ).</string>
+    <string name="ext_sync_dz_reset_title">Tự đặt lại DigitalZoomRatio = 1.0</string>
+    <string name="ext_sync_dz_reset_sub">Xóa dấu vết zoom số (4.5x–4.9x) trên máy thay lens; riêng máy ống kính cố định (Leica Q3, Ricoh GR) tự tính Digital Crop chuẩn hãng.</string>
+    <string name="ext_sync_sensitivity_title">Đồng bộ Độ nhạy sáng (REI / ISO)</string>
+    <string name="ext_sync_sensitivity_sub">Đồng bộ RecommendedExposureIndex, PhotographicSensitivity &amp; ISOSpeedRatings trong giới hạn 1–65535.</string>
     <string name="ext_sync_brightness_title">Đồng bộ Độ sáng (BrightnessValue)</string>
     <string name="ext_sync_brightness_sub">Tính Bv = Av + Tv − log₂(ISO / 3.125) thay vì giá trị 0 mặc định của MIVI.</string>
     <string name="ext_sync_datetime_title">Đồng bộ Thời gian, Mili-giây &amp; Múi giờ</string>
@@ -231,6 +257,9 @@
     <string name="ext_lbl_sharpness">Độ sắc nét (Sharpness)</string>
     <string name="ext_lbl_color_space">Không gian màu (ColorSpace)</string>
     <string name="ext_color_space_keep_rec">Giữ nguyên (Khuyến nghị cho DCI-P3 / UltraHDR)</string>
+
+    <string name="ext_raw_note_title">Lưu ý chế độ RAW + JPG (Pro Mode)</string>
+    <string name="ext_raw_note_body">Hook EXIF APP1 chỉ áp dụng trên file JPEG (bảo toàn UltraHDR GainMap, DCI-P3 &amp; micamedit). Khi chụp RAW + JPG ở Pro Mode, file .dng đi kèm vẫn giữ metadata cảm biến gốc của Xiaomi.</string>
 
     <string name="ext_btn_reset_tab3">Đặt lại mặc định Tab Mở rộng</string>
     <string name="ext_reset_confirm_title">Đặt lại Tab Mở rộng?</string>

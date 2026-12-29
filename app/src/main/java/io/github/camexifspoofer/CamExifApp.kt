@@ -150,6 +150,14 @@ class CamExifApp : Application() {
                 val cfg = SpoofConfig.fromPrefs(local)
                 cfg.saveTo(remote)
             }
+            if (!remote.contains(SpoofConfig.KEY_HW_CAMERA_PROFILE_JSON) &&
+                local.contains(SpoofConfig.KEY_HW_CAMERA_PROFILE_JSON)
+            ) {
+                val hwJson = local.getString(SpoofConfig.KEY_HW_CAMERA_PROFILE_JSON, null)
+                if (!hwJson.isNullOrBlank()) {
+                    remote.edit().putString(SpoofConfig.KEY_HW_CAMERA_PROFILE_JSON, hwJson).commit()
+                }
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Skip initial local->remote sync", t)
         }

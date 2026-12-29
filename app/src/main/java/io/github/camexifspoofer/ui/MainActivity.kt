@@ -62,12 +62,17 @@ import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.R
 import io.github.camexifspoofer.hook.ExifAntiCheckEngine
 import io.github.camexifspoofer.model.CameraMount
+import io.github.camexifspoofer.model.DeviceCameraProfile
 import io.github.camexifspoofer.model.DevicePreset
 import io.github.camexifspoofer.model.FocalCalcMode
 import io.github.camexifspoofer.model.FocalLengthCalculator
+import io.github.camexifspoofer.model.HardwareCameraProfiler
 import io.github.camexifspoofer.model.LensCatalogRepository
+import io.github.camexifspoofer.model.OpticsResolver
+import io.github.camexifspoofer.model.PhysicalLensBand
 import io.github.camexifspoofer.model.PresetRepository
 import io.github.camexifspoofer.model.SpoofConfig
+import io.github.camexifspoofer.model.WatermarkFocalMode
 import io.github.camexifspoofer.model.WatermarkLocationDetail
 import io.github.camexifspoofer.model.WatermarkLocationMode
 import io.github.camexifspoofer.service.LogRecorderService
@@ -270,8 +275,18 @@ class MainActivity : AppCompatActivity() {
     private var selectedWmLocDetail: WatermarkLocationDetail = WatermarkLocationDetail.FULL
     private var selectedGpsProcessingMethod: String = SpoofConfig.OPT_KEEP
 
-    // Tab 3: Extended EXIF & Anti-Check (4 Collapsible Cards)
+    // Tab 3: Extended EXIF & Anti-Check (Hardware Scanner + 4 Collapsible Cards)
     private val extGroupExpanded = booleanArrayOf(true, false, true, false)
+
+    private lateinit var cardExtHardware: MaterialCardView
+    private lateinit var tvExtHwTitle: TextView
+    private lateinit var tvExtHwBadge: TextView
+    private lateinit var tvExtHwSubtitle: TextView
+    private lateinit var cardExtHwBands: MaterialCardView
+    private lateinit var tvExtHwSummary: TextView
+    private lateinit var btnRescanHardware: MaterialButton
+    private var scannedHardwareProfile: DeviceCameraProfile? = null
+    private var isScanningHardware: Boolean = false
 
     private lateinit var cardExtGroup1: MaterialCardView
     private lateinit var headerExtGroup1: View
@@ -282,8 +297,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bodyExtGroup1: LinearLayout
     private lateinit var swExtAutoFlagshipLens: MaterialSwitch
     private lateinit var tvExtAutoLensSubtitle: TextView
+    private lateinit var swExtApplyFrontCamera: MaterialSwitch
+    private lateinit var tvExtApplyFrontCameraSub: TextView
+    private lateinit var cardExtWmFocalMode: MaterialCardView
+    private lateinit var tvExtWmFocalModeLabel: TextView
+    private lateinit var tvExtWmFocalModeValue: TextView
     private lateinit var cardExtAutoLensPreview: MaterialCardView
     private lateinit var tvExtAutoLensPreview: TextView
+    private var selectedWmFocalMode: WatermarkFocalMode = WatermarkFocalMode.PHYSICAL
     private lateinit var tilExtLensMake: TextInputLayout
     private lateinit var etExtLensMake: TextInputEditText
     private lateinit var tilExtLensModel: TextInputLayout
@@ -328,6 +349,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvExtSyncShutterSub: TextView
     private lateinit var swExtSyncFocal: MaterialSwitch
     private lateinit var tvExtSyncFocalSub: TextView
+    private lateinit var swExtSyncDigitalZoomReset: MaterialSwitch
+    private lateinit var tvExtSyncDigitalZoomSub: TextView
+    private lateinit var swExtSyncSensitivity: MaterialSwitch
+    private lateinit var tvExtSyncSensitivitySub: TextView
     private lateinit var swExtSyncBrightness: MaterialSwitch
     private lateinit var tvExtSyncBrightnessSub: TextView
     private lateinit var swExtSyncDatetime: MaterialSwitch
@@ -350,6 +375,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tilExtDigitalZoom: TextInputLayout
     private lateinit var etExtDigitalZoom: TextInputEditText
     private lateinit var layoutExtCaptureDropdowns: LinearLayout
+    private lateinit var cardExtRawNote: MaterialCardView
+    private lateinit var tvExtRawNoteTitle: TextView
+    private lateinit var tvExtRawNoteBody: TextView
     private lateinit var btnResetTab3: MaterialButton
     private val captureDropdownRows = linkedMapOf<String, CaptureDropdownRow>()
 
@@ -507,6 +535,14 @@ class MainActivity : AppCompatActivity() {
             if (svc != null && !loadedFromRemoteOnce) {
                 loadedFromRemoteOnce = true
                 loadConfigIntoUi()
+                scannedHardwareProfile?.takeIf { it.isValidForCurrentDevice() }?.let { prof ->
+                    runCatching {
+                        val remotePrefs = svc.getRemotePreferences(CamExifApp.PREF_NAME)
+                        if (!remotePrefs.contains(SpoofConfig.KEY_HW_CAMERA_PROFILE_JSON)) {
+                            HardwareCameraProfiler.saveCachedProfile(remotePrefs, prof)
+                        }
+                    }
+                }
             }
         }
     }
@@ -545,6 +581,7 @@ class MainActivity : AppCompatActivity() {
             loadConfigIntoUi()
             restoreTransientState(savedInstanceState)
         }
+        initHardwareCameraProfile()
 
         CamExifApp.addServiceListener(serviceListener)
         LogRecorderService.addListener(logRecorderListener)
@@ -598,6 +635,7 @@ class MainActivity : AppCompatActivity() {
         outState.putString("state_wm_loc_mode", selectedWmLocMode.key)
         outState.putString("state_wm_loc_detail", selectedWmLocDetail.key)
         outState.putString("state_gps_method", selectedGpsProcessingMethod)
+        outState.putString("state_wm_focal_mode", selectedWmFocalMode.key)
         outState.putBooleanArray("state_ext_expanded", extGroupExpanded)
         captureDropdownRows.forEach { (key, row) ->
             outState.putString("state_dd_$key", row.selectedValue)
@@ -615,6 +653,7 @@ class MainActivity : AppCompatActivity() {
         updateWatermarkPreview()
         updateWatermarkLocationUi()
         updateGpsMethodUi()
+        updateWmFocalModeUi()
         applyCollapsibleStates(animate = false)
         updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
@@ -639,6 +678,9 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState.getString("state_gps_method")?.let {
             selectedGpsProcessingMethod = it.ifBlank { SpoofConfig.OPT_KEEP }
         }
+        savedInstanceState.getString("state_wm_focal_mode")?.let {
+            selectedWmFocalMode = WatermarkFocalMode.fromKey(it)
+        }
         savedInstanceState.getBooleanArray("state_ext_expanded")?.let { savedArr ->
             for (i in 0 until minOf(extGroupExpanded.size, savedArr.size)) {
                 extGroupExpanded[i] = savedArr[i]
@@ -657,6 +699,7 @@ class MainActivity : AppCompatActivity() {
         updateWatermarkPreview()
         updateWatermarkLocationUi()
         updateGpsMethodUi()
+        updateWmFocalModeUi()
         applyCollapsibleStates(animate = false)
         updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
@@ -807,7 +850,15 @@ class MainActivity : AppCompatActivity() {
         swGpsZeroSpeed = findViewById(R.id.swGpsZeroSpeed)
         tvGpsZeroSpeedSubtitle = findViewById(R.id.tvGpsZeroSpeedSubtitle)
 
-        // Tab 3: Extended (4 Collapsible Groups)
+        // Tab 3: Extended (Hardware Scanner + 4 Collapsible Groups)
+        cardExtHardware = findViewById(R.id.cardExtHardware)
+        tvExtHwTitle = findViewById(R.id.tvExtHwTitle)
+        tvExtHwBadge = findViewById(R.id.tvExtHwBadge)
+        tvExtHwSubtitle = findViewById(R.id.tvExtHwSubtitle)
+        cardExtHwBands = findViewById(R.id.cardExtHwBands)
+        tvExtHwSummary = findViewById(R.id.tvExtHwSummary)
+        btnRescanHardware = findViewById(R.id.btnRescanHardware)
+
         cardExtGroup1 = findViewById(R.id.cardExtGroup1)
         headerExtGroup1 = findViewById(R.id.headerExtGroup1)
         tvExtGroup1Title = findViewById(R.id.tvExtGroup1Title)
@@ -817,6 +868,11 @@ class MainActivity : AppCompatActivity() {
         bodyExtGroup1 = findViewById(R.id.bodyExtGroup1)
         swExtAutoFlagshipLens = findViewById(R.id.swExtAutoFlagshipLens)
         tvExtAutoLensSubtitle = findViewById(R.id.tvExtAutoLensSubtitle)
+        swExtApplyFrontCamera = findViewById(R.id.swExtApplyFrontCamera)
+        tvExtApplyFrontCameraSub = findViewById(R.id.tvExtApplyFrontCameraSub)
+        cardExtWmFocalMode = findViewById(R.id.cardExtWmFocalMode)
+        tvExtWmFocalModeLabel = findViewById(R.id.tvExtWmFocalModeLabel)
+        tvExtWmFocalModeValue = findViewById(R.id.tvExtWmFocalModeValue)
         cardExtAutoLensPreview = findViewById(R.id.cardExtAutoLensPreview)
         tvExtAutoLensPreview = findViewById(R.id.tvExtAutoLensPreview)
         tilExtLensMake = findViewById(R.id.tilExtLensMake)
@@ -863,6 +919,10 @@ class MainActivity : AppCompatActivity() {
         tvExtSyncShutterSub = findViewById(R.id.tvExtSyncShutterSub)
         swExtSyncFocal = findViewById(R.id.swExtSyncFocal)
         tvExtSyncFocalSub = findViewById(R.id.tvExtSyncFocalSub)
+        swExtSyncDigitalZoomReset = findViewById(R.id.swExtSyncDigitalZoomReset)
+        tvExtSyncDigitalZoomSub = findViewById(R.id.tvExtSyncDigitalZoomSub)
+        swExtSyncSensitivity = findViewById(R.id.swExtSyncSensitivity)
+        tvExtSyncSensitivitySub = findViewById(R.id.tvExtSyncSensitivitySub)
         swExtSyncBrightness = findViewById(R.id.swExtSyncBrightness)
         tvExtSyncBrightnessSub = findViewById(R.id.tvExtSyncBrightnessSub)
         swExtSyncDatetime = findViewById(R.id.swExtSyncDatetime)
@@ -885,6 +945,9 @@ class MainActivity : AppCompatActivity() {
         tilExtDigitalZoom = findViewById(R.id.tilExtDigitalZoom)
         etExtDigitalZoom = findViewById(R.id.etExtDigitalZoom)
         layoutExtCaptureDropdowns = findViewById(R.id.layoutExtCaptureDropdowns)
+        cardExtRawNote = findViewById(R.id.cardExtRawNote)
+        tvExtRawNoteTitle = findViewById(R.id.tvExtRawNoteTitle)
+        tvExtRawNoteBody = findViewById(R.id.tvExtRawNoteBody)
         btnResetTab3 = findViewById(R.id.btnResetTab3)
 
         // Tab 4: Settings
@@ -1374,7 +1437,7 @@ class MainActivity : AppCompatActivity() {
         val surfaceCards = listOf(
             cardHomeStatus, cardHomeOptical, cardHomeGps, cardStatus, cardDeviceInfo,
             cardMaster, cardDeviceSpoof, cardOptical, cardSpoofGps,
-            cardExtGroup1, cardExtGroup2, cardExtGroup3, cardExtGroup4,
+            cardExtHardware, cardExtGroup1, cardExtGroup2, cardExtGroup3, cardExtGroup4, cardExtRawNote,
             cardSettingsAppearance, cardSettingsLiquidGlass, cardSettingsCustomBg,
             cardSettingsColorEngine, cardSettingsDiagnostics, cardHomeAbout
         )
@@ -1383,6 +1446,8 @@ class MainActivity : AppCompatActivity() {
             add(cardFocalCalcMode)
             add(cardWmLocationMode)
             add(cardGpsProcessingMethod)
+            add(cardExtHwBands)
+            add(cardExtWmFocalMode)
             add(cardExtAutoLensPreview)
             captureDropdownRows.values.forEach { add(it.card) }
         }
@@ -1474,7 +1539,10 @@ class MainActivity : AppCompatActivity() {
         tvHomeSummaryLine1.setTextColor(p.onSecondaryContainer)
 
         tvWatermarkPreview.setTextColor(p.onSurface)
+        tvExtHwSummary.setTextColor(p.onSurface)
         tvExtAutoLensPreview.setTextColor(p.onSurface)
+        tvExtWmFocalModeLabel.setTextColor(p.onSurfaceVariant)
+        tvExtWmFocalModeValue.setTextColor(p.primary)
         tvFocalCalcModeLabel.setTextColor(p.onSurfaceVariant)
         tvFocalCalcModeValue.setTextColor(p.primary)
         tvFocalPreview.setTextColor(p.onSurfaceVariant)
@@ -1493,7 +1561,8 @@ class MainActivity : AppCompatActivity() {
             tvHomeStatusTitle, tvHomeOpticalTitle, tvHomeGpsTitle,
             tvStatusHeader, tvDeviceInfoHeader, tvInfoDevice, tvInfoOs, tvInfoCamera,
             tvSpoofGpsTitle,
-            tvExtGroup1Title, tvExtGroup2Title, tvExtGroup3Title, tvExtGroup4Title,
+            tvExtHwTitle,
+            tvExtGroup1Title, tvExtGroup2Title, tvExtGroup3Title, tvExtGroup4Title, tvExtRawNoteTitle,
             findViewById<TextView>(R.id.tvSettingsAppearanceTitle),
             findViewById<TextView>(R.id.tvSettingLanguageLabel),
             findViewById<TextView>(R.id.tvSettingThemeLabel),
@@ -1526,10 +1595,13 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvInfoModuleLabel),
             tvMasterSubtitle, tvDeviceSpoofSubtitle, tvOpticalSubtitle, tvHideWtmExifSubtitle,
             tvStripGpsSubtitle, tvGpsSpoofSubtitle, tvGpsSyncUtcSubtitle, tvGpsZeroSpeedSubtitle,
+            tvExtHwSubtitle,
             tvExtGroup1Subtitle, tvExtGroup2Subtitle, tvExtGroup3Subtitle, tvExtGroup4Subtitle,
-            tvExtAutoLensSubtitle,
+            tvExtAutoLensSubtitle, tvExtApplyFrontCameraSub,
             tvExtSyncApertureSub, tvExtSyncShutterSub, tvExtSyncFocalSub,
+            tvExtSyncDigitalZoomSub, tvExtSyncSensitivitySub,
             tvExtSyncBrightnessSub, tvExtSyncDatetimeSub, tvStripXiaomiSubtitle,
+            tvExtRawNoteBody,
             tvFloatingNavSubtitle, tvLiquidGlassSubtitle,
             tvGlassBlurUnsupported, tvCustomBgSubtitle, tvBgBlurUnsupported,
             tvDynamicColorSubtitle,
@@ -1560,8 +1632,9 @@ class MainActivity : AppCompatActivity() {
         val switches = listOf(
             swEnabled, swDeviceSpoof, swCustomOptical, switchHideWtmExif,
             swStripGps, swGpsSpoofEnabled, swGpsSyncUtc, swGpsZeroSpeed,
-            swExtAutoFlagshipLens,
+            swExtAutoFlagshipLens, swExtApplyFrontCamera,
             swExtSyncAperture, swExtSyncShutter, swExtSyncFocal,
+            swExtSyncDigitalZoomReset, swExtSyncSensitivity,
             swExtSyncBrightness, swExtSyncDatetime, swStripXiaomi,
             swFloatingNav, swLiquidGlass, swDynamicColor
         )
@@ -1616,6 +1689,7 @@ class MainActivity : AppCompatActivity() {
         styleOutlinedButton(btnSavePreset, p)
         styleTonalButton(btnGpsQuickPick, p)
         styleOutlinedButton(btnGpsPasteClipboard, p)
+        styleTonalButton(btnRescanHardware, p)
         styleOutlinedButton(btnResetTab3, p)
         styleTonalButton(btnPickCustomBg, p)
         styleOutlinedButton(btnRecropCustomBg, p)
@@ -1632,6 +1706,8 @@ class MainActivity : AppCompatActivity() {
 
         applySurfaceAndCardAppearance()
         updateGpsMethodUi()
+        updateWmFocalModeUi()
+        renderHardwareCameraCard()
         updateServiceStatus(CamExifApp.xposedService)
         updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
@@ -1907,7 +1983,11 @@ class MainActivity : AppCompatActivity() {
             showGpsProcessingMethodPicker()
         }
 
-        // Tab 3: Collapsible Headers & Watchers
+        // Tab 3: Hardware Scanner, Collapsible Headers & Watchers
+        btnRescanHardware.setOnClickListener {
+            triggerHardwareCameraScan(userInitiated = true)
+        }
+
         headerExtGroup1.setOnClickListener { toggleCollapsibleGroup(0) }
         headerExtGroup2.setOnClickListener { toggleCollapsibleGroup(1) }
         headerExtGroup3.setOnClickListener { toggleCollapsibleGroup(2) }
@@ -1935,8 +2015,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        swExtApplyFrontCamera.setOnCheckedChangeListener { _, _ ->
+            if (!isBindingUi) {
+                updateExtendedTabPreviewsAndBadges()
+            }
+        }
+
+        cardExtWmFocalMode.setOnClickListener {
+            showWmFocalModePicker()
+        }
+
         listOf(
             swExtSyncAperture, swExtSyncShutter, swExtSyncFocal,
+            swExtSyncDigitalZoomReset, swExtSyncSensitivity,
             swExtSyncBrightness, swExtSyncDatetime, swStripXiaomi
         ).forEach { sw ->
             sw.setOnCheckedChangeListener { _, _ ->
@@ -2074,6 +2165,161 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ==================== Hardware Camera Scanner & Watermark Focal Mode ====================
+
+    private fun initHardwareCameraProfile() {
+        val localPrefs = createDeviceProtectedStorageContext()
+            .getSharedPreferences(CamExifApp.PREF_NAME, MODE_PRIVATE)
+        val activePrefs = (application as CamExifApp).getActivePrefs()
+        val cached = HardwareCameraProfiler.loadCachedProfile(activePrefs)
+            ?: HardwareCameraProfiler.loadCachedProfile(localPrefs)
+        if (cached != null && cached.isValidForCurrentDevice()) {
+            scannedHardwareProfile = cached
+            renderHardwareCameraCard()
+            updateFocalPreview()
+        } else {
+            triggerHardwareCameraScan(userInitiated = false)
+        }
+    }
+
+    private fun persistHardwareProfile(profile: DeviceCameraProfile) {
+        val local = createDeviceProtectedStorageContext()
+            .getSharedPreferences(CamExifApp.PREF_NAME, MODE_PRIVATE)
+        HardwareCameraProfiler.saveCachedProfile(local, profile)
+        CamExifApp.xposedService?.let { svc ->
+            runCatching {
+                HardwareCameraProfiler.saveCachedProfile(svc.getRemotePreferences(CamExifApp.PREF_NAME), profile)
+            }
+        }
+    }
+
+    private fun triggerHardwareCameraScan(userInitiated: Boolean) {
+        if (isScanningHardware) return
+        isScanningHardware = true
+        renderHardwareCameraCard()
+
+        Thread {
+            val profile = HardwareCameraProfiler.scanFull(applicationContext, allowRoot = true)
+            if (profile.rearBands.isNotEmpty()) {
+                persistHardwareProfile(profile)
+            }
+            runOnUiThread {
+                isScanningHardware = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (profile.rearBands.isNotEmpty()) {
+                    scannedHardwareProfile = profile
+                    OpticsResolver.clearCache()
+                }
+                renderHardwareCameraCard()
+                updateFocalPreview()
+                updateExtendedTabPreviewsAndBadges()
+                if (userInitiated) {
+                    if (profile.rearBands.isNotEmpty()) {
+                        Toast.makeText(
+                            this,
+                            getString(R.string.ext_hw_scan_done_toast, profile.rearBands.size, formatHwSourceLabel(profile.source)),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        Toast.makeText(this, R.string.ext_hw_scan_empty_toast, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun formatHwSourceLabel(source: String): String = when (source) {
+        HardwareCameraProfiler.SOURCE_CAMERA2_AND_ROOT -> "Camera2 + Root"
+        HardwareCameraProfiler.SOURCE_ROOT_DUMPSYS -> "Root dumpsys"
+        HardwareCameraProfiler.SOURCE_IN_PROCESS -> "MiuiCamera"
+        else -> "Camera2"
+    }
+
+    private fun formatBandRoleLabel(role: String, totalBands: Int): String = when (role) {
+        PhysicalLensBand.ROLE_ULTRA_WIDE -> "UW"
+        PhysicalLensBand.ROLE_MAIN -> if (totalBands == 1) "Single Main" else "MAIN"
+        PhysicalLensBand.ROLE_TELE_1 -> "TELE 1"
+        PhysicalLensBand.ROLE_TELE_2 -> "TELE 2"
+        PhysicalLensBand.ROLE_CONTINUOUS_ZOOM_TELE -> "ZOOM TELE"
+        else -> role.replace('_', ' ')
+    }
+
+    private fun renderHardwareCameraCard() {
+        btnRescanHardware.isEnabled = !isScanningHardware
+        btnRescanHardware.setText(
+            if (isScanningHardware) R.string.ext_hw_btn_scanning else R.string.ext_hw_btn_rescan
+        )
+
+        val profile = scannedHardwareProfile
+        if (isScanningHardware && profile == null) {
+            tvExtHwBadge.text = getString(R.string.ext_hw_badge_scanning)
+            styleMiniBadge(tvExtHwBadge, active = false)
+            tvExtHwSummary.text = getString(R.string.ext_hw_summary_scanning)
+            return
+        }
+
+        if (profile == null || profile.rearBands.isEmpty()) {
+            tvExtHwBadge.text = getString(R.string.ext_hw_badge_empty)
+            styleMiniBadge(tvExtHwBadge, active = false)
+            tvExtHwSummary.text = getString(R.string.ext_hw_summary_empty)
+            return
+        }
+
+        val bands = profile.rearBands
+        tvExtHwBadge.text = getString(R.string.ext_hw_badge_count, bands.size, formatHwSourceLabel(profile.source))
+        styleMiniBadge(tvExtHwBadge, active = true)
+
+        val summary = buildString {
+            bands.forEachIndexed { idx, band ->
+                if (idx > 0) append('\n')
+                val roleLabel = formatBandRoleLabel(band.role, bands.size)
+                val cropStr = String.format(Locale.US, "%.2fx", band.nativeCropFactor)
+                append("• ").append(roleLabel)
+                    .append(" (ID ").append(band.cameraId).append(") • ")
+                    .append(band.formatFocal35Label())
+                    .append(" (").append(band.formatPhysicalFocalLabel()).append(", ").append(cropStr).append(") • ")
+                    .append(band.formatApertureLabel())
+                val tags = buildList {
+                    if (band.isVariableAperture) add(getString(R.string.ext_hw_tag_var_ap))
+                    if (band.isContinuousZoom) add(getString(R.string.ext_hw_tag_cont_zoom))
+                }
+                if (tags.isNotEmpty()) {
+                    append(" [").append(tags.joinToString(" / ")).append("]")
+                }
+            }
+            if (profile.frontCameraIds.isNotEmpty()) {
+                append('\n')
+                append(getString(R.string.ext_hw_front_line, profile.frontCameraIds.joinToString(", ")))
+            }
+        }
+        tvExtHwSummary.text = summary
+    }
+
+    private fun wmFocalModeLabel(mode: WatermarkFocalMode): String = when (mode) {
+        WatermarkFocalMode.PHYSICAL -> getString(R.string.ext_wm_focal_physical)
+        WatermarkFocalMode.EQUIVALENT_35MM -> getString(R.string.ext_wm_focal_eq35)
+    }
+
+    private fun updateWmFocalModeUi() {
+        tvExtWmFocalModeValue.text = "${wmFocalModeLabel(selectedWmFocalMode)} ▾"
+    }
+
+    private fun showWmFocalModePicker() {
+        val modes = WatermarkFocalMode.entries
+        val labels = modes.map { wmFocalModeLabel(it) }.toTypedArray()
+        val curIdx = modes.indexOf(selectedWmFocalMode).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.ext_wm_focal_mode_label)
+            .setSingleChoiceItems(labels, curIdx) { dlg, which ->
+                selectedWmFocalMode = modes[which]
+                updateWmFocalModeUi()
+                updateExtendedTabPreviewsAndBadges()
+                dlg.dismiss()
+            }
+            .setNegativeButton(R.string.action_close, null)
+            .show()
+    }
+
     // ==================== Collapsible Groups & Extended Tab Live Preview ====================
 
     private fun toggleCollapsibleGroup(groupIdx: Int) {
@@ -2122,8 +2368,9 @@ class MainActivity : AppCompatActivity() {
         val manualLensMake = etExtLensMake.text?.toString().orEmpty().trim()
         val manualLensModel = etExtLensModel.text?.toString().orEmpty().trim()
 
-        // Live Auto-Lens status preview in Group 1
-        val deviceSpoofOn = swDeviceSpoof.isChecked
+        // Live Auto-Lens status preview in Group 1 (backed by unified OpticsResolver)
+        val cfgSnapshot = buildConfigFromUi()
+        val deviceSpoofOn = cfgSnapshot.deviceSpoofEnabled
         val body = if (deviceSpoofOn) LensCatalogRepository.resolveCameraBody(make, model) else null
         tvExtAutoLensPreview.text = when {
             manualLensMake.isNotEmpty() || manualLensModel.isNotEmpty() -> {
@@ -2139,18 +2386,47 @@ class MainActivity : AppCompatActivity() {
                 getString(R.string.ext_auto_lens_status_phone)
             }
             body.mount == CameraMount.FIXED_LENS && body.fixedLens != null -> {
+                val forcedFocal35 = if (swCustomOptical.isChecked) {
+                    etFocal35.text?.toString().orEmpty().trim().toIntOrNull()?.takeIf { it > 0 }
+                } else null
+                val forcedAp = if (swCustomOptical.isChecked) {
+                    ExifAntiCheckEngine.parsePositiveAperture(etFNumber.text?.toString().orEmpty())
+                } else null
                 val fl = body.fixedLens
                 val focalStr = if (fl.isPrime) {
                     FocalLengthCalculator.formatFocalMm(fl.minFocal)
                 } else {
                     "${FocalLengthCalculator.formatFocalMm(fl.minFocal)}–${FocalLengthCalculator.formatFocalMm(fl.maxFocal)}"
                 }
-                getString(
-                    R.string.ext_auto_lens_status_fixed,
-                    body.sensorFormat.displayLabel,
-                    fl.lensModel,
-                    focalStr
-                )
+                val resolvedFixed = forcedFocal35?.let { f35 ->
+                    OpticsResolver.resolve(
+                        cfg = cfgSnapshot,
+                        profile = scannedHardwareProfile,
+                        isFrontCamera = false,
+                        liveFocal35 = f35,
+                        livePhysicalFocalMm = null,
+                        liveFNumber = forcedAp ?: 1.7,
+                        userForcedFocal35 = f35,
+                        userForcedFNumber = forcedAp
+                    )
+                }
+                val cropRatio = resolvedFixed?.digitalZoomRatio
+                if (cropRatio != null && cropRatio > 1.01) {
+                    getString(
+                        R.string.ext_auto_lens_status_fixed_crop,
+                        body.sensorFormat.displayLabel,
+                        fl.lensModel,
+                        focalStr,
+                        ExifAntiCheckEngine.formatCleanDecimal(cropRatio)
+                    )
+                } else {
+                    getString(
+                        R.string.ext_auto_lens_status_fixed,
+                        body.sensorFormat.displayLabel,
+                        fl.lensModel,
+                        focalStr
+                    )
+                }
             }
             else -> {
                 val forcedFocal35 = if (swCustomOptical.isChecked) {
@@ -2161,38 +2437,43 @@ class MainActivity : AppCompatActivity() {
                 } else null
 
                 if (forcedFocal35 != null) {
-                    val sample = LensCatalogRepository.resolveFlagshipLens(
-                        make = make,
-                        model = model,
-                        targetFocal35 = forcedFocal35,
-                        targetFNumber = forcedAp ?: 1.7,
-                        clampFNumberWhenSlower = true
+                    val sample = OpticsResolver.resolve(
+                        cfg = cfgSnapshot,
+                        profile = scannedHardwareProfile,
+                        isFrontCamera = false,
+                        liveFocal35 = forcedFocal35,
+                        livePhysicalFocalMm = null,
+                        liveFNumber = forcedAp ?: 1.7,
+                        userForcedFocal35 = forcedFocal35,
+                        userForcedFNumber = forcedAp
                     )
-                    if (sample != null) {
+                    if (sample.matchedLens != null && sample.physicalFocalMm != null) {
                         getString(
                             R.string.ext_auto_lens_status_camera_forced,
                             body.mount.displayLabel,
                             body.sensorFormat.displayLabel,
                             forcedFocal35,
-                            sample.lens.lensModel,
-                            FocalLengthCalculator.formatFocalMm(sample.physicalFocalMm)
+                            sample.matchedLens.lensModel,
+                            FocalLengthCalculator.formatFocalMm(sample.physicalFocalMm),
+                            sample.watermarkFocalMm ?: forcedFocal35
                         )
                     } else {
                         getString(R.string.ext_auto_lens_status_phone)
                     }
                 } else {
-                    val sample50 = LensCatalogRepository.resolveFlagshipLens(
-                        make = make,
-                        model = model,
-                        targetFocal35 = 50,
-                        targetFNumber = 1.7,
-                        clampFNumberWhenSlower = true
+                    val sample50 = OpticsResolver.resolve(
+                        cfg = cfgSnapshot,
+                        profile = scannedHardwareProfile,
+                        isFrontCamera = false,
+                        liveFocal35 = 50,
+                        livePhysicalFocalMm = null,
+                        liveFNumber = 1.7
                     )
                     getString(
                         R.string.ext_auto_lens_status_camera_auto,
                         body.mount.displayLabel,
                         body.sensorFormat.displayLabel,
-                        sample50?.lens?.lensModel ?: "Flagship"
+                        sample50.matchedLens?.lensModel ?: "Flagship"
                     )
                 }
             }
@@ -2230,9 +2511,10 @@ class MainActivity : AppCompatActivity() {
             styleMiniBadge(tvExtGroup2Badge, active = false)
         }
 
-        // Group 3 badge
+        // Group 3 badge (7 physical anti-check toggles)
         val g3ActiveCount = listOf(
             swExtSyncAperture, swExtSyncShutter, swExtSyncFocal,
+            swExtSyncDigitalZoomReset, swExtSyncSensitivity,
             swExtSyncBrightness, swExtSyncDatetime
         ).count { it.isChecked }
         tvExtGroup3Badge.text = getString(R.string.ext_badge_sync_count, g3ActiveCount)
@@ -2269,6 +2551,7 @@ class MainActivity : AppCompatActivity() {
         val def = buildConfigFromUi().withTab3Defaults()
         bindTab3FieldsFromConfig(def)
         isBindingUi = false
+        updateWmFocalModeUi()
         updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
     }
@@ -3198,6 +3481,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindTab3FieldsFromConfig(cfg: SpoofConfig) {
         swExtAutoFlagshipLens.isChecked = cfg.extAutoFlagshipLens
+        swExtApplyFrontCamera.isChecked = cfg.extApplyFrontCamera
+        selectedWmFocalMode = cfg.resolvedWatermarkFocalMode()
         etExtLensMake.setText(cfg.extLensMake)
         etExtLensModel.setText(cfg.extLensModel)
         etExtLensSpec.setText(cfg.extLensSpec)
@@ -3214,6 +3499,8 @@ class MainActivity : AppCompatActivity() {
         swExtSyncAperture.isChecked = cfg.extSyncAperture
         swExtSyncShutter.isChecked = cfg.extSyncShutter
         swExtSyncFocal.isChecked = cfg.extSyncFocal
+        swExtSyncDigitalZoomReset.isChecked = cfg.extSyncDigitalZoomReset
+        swExtSyncSensitivity.isChecked = cfg.extSyncSensitivity
         swExtSyncBrightness.isChecked = cfg.extSyncBrightness
         swExtSyncDatetime.isChecked = cfg.extSyncDatetimeSubsec
         swStripXiaomi.isChecked = cfg.stripXiaomiTags
@@ -3284,6 +3571,7 @@ class MainActivity : AppCompatActivity() {
         updateWatermarkPreview()
         updateWatermarkLocationUi()
         updateGpsMethodUi()
+        updateWmFocalModeUi()
         applyCollapsibleStates(animate = false)
         updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
@@ -3329,6 +3617,8 @@ class MainActivity : AppCompatActivity() {
 
             // Tab 3 Group 1: Lens & Body
             extAutoFlagshipLens = swExtAutoFlagshipLens.isChecked,
+            extApplyFrontCamera = swExtApplyFrontCamera.isChecked,
+            extWatermarkFocalMode = selectedWmFocalMode.key,
             extLensMake = etExtLensMake.text?.toString().orEmpty().trim(),
             extLensModel = etExtLensModel.text?.toString().orEmpty().trim(),
             extLensSpec = etExtLensSpec.text?.toString().orEmpty().trim(),
@@ -3347,6 +3637,8 @@ class MainActivity : AppCompatActivity() {
             extSyncAperture = swExtSyncAperture.isChecked,
             extSyncShutter = swExtSyncShutter.isChecked,
             extSyncFocal = swExtSyncFocal.isChecked,
+            extSyncDigitalZoomReset = swExtSyncDigitalZoomReset.isChecked,
+            extSyncSensitivity = swExtSyncSensitivity.isChecked,
             extSyncBrightness = swExtSyncBrightness.isChecked,
             extSyncDatetimeSubsec = swExtSyncDatetime.isChecked,
 
@@ -3651,7 +3943,11 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
-        val physicalMm = FocalLengthCalculator.computePhysicalFocalMm(f35, selectedFocalCalcMode)
+        val physicalMm = FocalLengthCalculator.computePhysicalFocalMm(
+            focal35mm = f35,
+            mode = selectedFocalCalcMode,
+            profile = scannedHardwareProfile
+        )
         tvFocalPreview.text = if (physicalMm == null) {
             getString(R.string.focal_preview_keep_with_35, f35)
         } else {

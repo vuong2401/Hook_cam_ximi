@@ -40,6 +40,16 @@ enum class WatermarkLocationDetail(val key: String) {
     }
 }
 
+enum class WatermarkFocalMode(val key: String) {
+    PHYSICAL("PHYSICAL"),               // Tiêu cự vật lý của lens (mặc định cho Máy ảnh, vd 90mm)
+    EQUIVALENT_35MM("EQUIVALENT_35MM"); // Tiêu cự quy đổi 35mm (vd 71mm)
+
+    companion object {
+        fun fromKey(key: String?): WatermarkFocalMode =
+            entries.firstOrNull { it.key == key } ?: PHYSICAL
+    }
+}
+
 data class SpoofedGpsPoint(
     val latitude: Double,
     val longitude: Double,
@@ -78,6 +88,8 @@ data class SpoofConfig(
 
     // Tab 3 - Group 1: Lens & Camera Body
     val extAutoFlagshipLens: Boolean = true,
+    val extApplyFrontCamera: Boolean = false,
+    val extWatermarkFocalMode: String = WatermarkFocalMode.PHYSICAL.key,
     val extLensMake: String = "",
     val extLensModel: String = "",
     val extLensSpec: String = "",
@@ -96,6 +108,8 @@ data class SpoofConfig(
     val extSyncAperture: Boolean = true,
     val extSyncShutter: Boolean = true,
     val extSyncFocal: Boolean = true,
+    val extSyncDigitalZoomReset: Boolean = true,
+    val extSyncSensitivity: Boolean = true,
     val extSyncBrightness: Boolean = false,
     val extSyncDatetimeSubsec: Boolean = true,
 
@@ -154,6 +168,9 @@ data class SpoofConfig(
     fun resolvedWatermarkLocationDetail(): WatermarkLocationDetail =
         WatermarkLocationDetail.fromKey(watermarkLocationDetail)
 
+    fun resolvedWatermarkFocalMode(): WatermarkFocalMode =
+        WatermarkFocalMode.fromKey(extWatermarkFocalMode)
+
     fun parseSpoofedGpsPoint(): SpoofedGpsPoint? {
         if (stripGps || !gpsSpoofEnabled) return null
         val lat = parseCoordinateDouble(gpsLatitude, maxAbs = 90.0) ?: return null
@@ -187,6 +204,8 @@ data class SpoofConfig(
     fun withTab3Defaults(): SpoofConfig = copy(
         stripXiaomiTags = false,
         extAutoFlagshipLens = true,
+        extApplyFrontCamera = false,
+        extWatermarkFocalMode = WatermarkFocalMode.PHYSICAL.key,
         extLensMake = "",
         extLensModel = "",
         extLensSpec = "",
@@ -201,6 +220,8 @@ data class SpoofConfig(
         extSyncAperture = true,
         extSyncShutter = true,
         extSyncFocal = true,
+        extSyncDigitalZoomReset = true,
+        extSyncSensitivity = true,
         extSyncBrightness = false,
         extSyncDatetimeSubsec = true,
         extMaxAperture = "",
@@ -246,6 +267,8 @@ data class SpoofConfig(
             .putString(KEY_EXPOSURE, exposureTime)
             .putString(KEY_ISO, iso)
             .putBoolean(KEY_EXT_AUTO_FLAGSHIP_LENS, extAutoFlagshipLens)
+            .putBoolean(KEY_EXT_APPLY_FRONT_CAMERA, extApplyFrontCamera)
+            .putString(KEY_EXT_WATERMARK_FOCAL_MODE, extWatermarkFocalMode)
             .putString(KEY_EXT_LENS_MAKE, extLensMake)
             .putString(KEY_EXT_LENS_MODEL, extLensModel)
             .putString(KEY_EXT_LENS_SPEC, extLensSpec)
@@ -260,6 +283,8 @@ data class SpoofConfig(
             .putBoolean(KEY_EXT_SYNC_APERTURE, extSyncAperture)
             .putBoolean(KEY_EXT_SYNC_SHUTTER, extSyncShutter)
             .putBoolean(KEY_EXT_SYNC_FOCAL, extSyncFocal)
+            .putBoolean(KEY_EXT_SYNC_DIGITAL_ZOOM_RESET, extSyncDigitalZoomReset)
+            .putBoolean(KEY_EXT_SYNC_SENSITIVITY, extSyncSensitivity)
             .putBoolean(KEY_EXT_SYNC_BRIGHTNESS, extSyncBrightness)
             .putBoolean(KEY_EXT_SYNC_DATETIME_SUBSEC, extSyncDatetimeSubsec)
             .putString(KEY_EXT_MAX_APERTURE, extMaxAperture)
@@ -364,8 +389,13 @@ data class SpoofConfig(
         const val KEY_EXPOSURE = "exposure_time"
         const val KEY_ISO = "iso"
 
+        // Native Hardware Camera Profile Cache (JSON)
+        const val KEY_HW_CAMERA_PROFILE_JSON = "hw_camera_profile_json"
+
         // Tab 3 Group 1: Lens & Body
         const val KEY_EXT_AUTO_FLAGSHIP_LENS = "ext_auto_flagship_lens"
+        const val KEY_EXT_APPLY_FRONT_CAMERA = "ext_apply_front_camera"
+        const val KEY_EXT_WATERMARK_FOCAL_MODE = "ext_watermark_focal_mode"
         const val KEY_EXT_LENS_MAKE = "ext_lens_make"
         const val KEY_EXT_LENS_MODEL = "ext_lens_model"
         const val KEY_EXT_LENS_SPEC = "ext_lens_spec"
@@ -384,6 +414,8 @@ data class SpoofConfig(
         const val KEY_EXT_SYNC_APERTURE = "ext_sync_aperture"
         const val KEY_EXT_SYNC_SHUTTER = "ext_sync_shutter"
         const val KEY_EXT_SYNC_FOCAL = "ext_sync_focal"
+        const val KEY_EXT_SYNC_DIGITAL_ZOOM_RESET = "ext_sync_digital_zoom_reset"
+        const val KEY_EXT_SYNC_SENSITIVITY = "ext_sync_sensitivity"
         const val KEY_EXT_SYNC_BRIGHTNESS = "ext_sync_brightness"
         const val KEY_EXT_SYNC_DATETIME_SUBSEC = "ext_sync_datetime_subsec"
 
@@ -465,6 +497,10 @@ data class SpoofConfig(
                 exposureTime = prefs.getString(KEY_EXPOSURE, "").orEmpty(),
                 iso = prefs.getString(KEY_ISO, "").orEmpty(),
                 extAutoFlagshipLens = prefs.getBoolean(KEY_EXT_AUTO_FLAGSHIP_LENS, true),
+                extApplyFrontCamera = prefs.getBoolean(KEY_EXT_APPLY_FRONT_CAMERA, false),
+                extWatermarkFocalMode = WatermarkFocalMode.fromKey(
+                    prefs.getString(KEY_EXT_WATERMARK_FOCAL_MODE, WatermarkFocalMode.PHYSICAL.key)
+                ).key,
                 extLensMake = readMigratedText(prefs, KEY_EXT_LENS_MAKE, LEGACY_LENS_MAKE_MODE, LEGACY_LENS_MAKE_VAL),
                 extLensModel = readMigratedText(prefs, KEY_EXT_LENS_MODEL, LEGACY_LENS_MODEL_MODE, LEGACY_LENS_MODEL_VAL),
                 extLensSpec = prefs.getString(KEY_EXT_LENS_SPEC, "").orEmpty(),
@@ -479,6 +515,8 @@ data class SpoofConfig(
                 extSyncAperture = prefs.getBoolean(KEY_EXT_SYNC_APERTURE, true),
                 extSyncShutter = prefs.getBoolean(KEY_EXT_SYNC_SHUTTER, true),
                 extSyncFocal = prefs.getBoolean(KEY_EXT_SYNC_FOCAL, true),
+                extSyncDigitalZoomReset = prefs.getBoolean(KEY_EXT_SYNC_DIGITAL_ZOOM_RESET, true),
+                extSyncSensitivity = prefs.getBoolean(KEY_EXT_SYNC_SENSITIVITY, true),
                 extSyncBrightness = prefs.getBoolean(KEY_EXT_SYNC_BRIGHTNESS, false),
                 extSyncDatetimeSubsec = prefs.getBoolean(KEY_EXT_SYNC_DATETIME_SUBSEC, true),
                 extMaxAperture = prefs.getString(KEY_EXT_MAX_APERTURE, "").orEmpty(),

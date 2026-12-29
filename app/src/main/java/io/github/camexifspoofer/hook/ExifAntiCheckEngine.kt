@@ -3,10 +3,11 @@
 
 package io.github.camexifspoofer.hook
 
-import io.github.camexifspoofer.model.FocalCalcMode
+import android.hardware.camera2.CameraCharacteristics
+import io.github.camexifspoofer.model.DeviceCameraProfile
 import io.github.camexifspoofer.model.FocalLengthCalculator
-import io.github.camexifspoofer.model.LensCatalogRepository
 import io.github.camexifspoofer.model.LensSpec
+import io.github.camexifspoofer.model.OpticsResolver
 import io.github.camexifspoofer.model.SpoofConfig
 import org.json.JSONObject
 import java.lang.reflect.Method
@@ -118,7 +119,9 @@ object ExifAntiCheckEngine {
         setAttr: Method,
         removeAttr: Method?,
         getAttr: Method?,
-        stripGpsFromJson: (JSONObject) -> Boolean
+        stripGpsFromJson: (JSONObject) -> Boolean,
+        hardwareProfile: DeviceCameraProfile? = null,
+        liveFacing: Int? = null
     ) {
         ensureLensSerialTagRegistered(exifObj.javaClass)
 
@@ -199,7 +202,7 @@ object ExifAntiCheckEngine {
             }
         }
 
-        // ==================== 4. Primary Optical Overrides + Smart Lens Auto-Matcher ====================
+        // ==================== 4. Primary Optical Overrides + Unified OpticsResolver ====================
         val userForcedFocal35 = if (cfg.customOpticalEnabled) {
             cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }
         } else {
@@ -221,76 +224,40 @@ object ExifAntiCheckEngine {
             null
         }
 
-        val targetFocal35 = userForcedFocal35 ?: origFocal35
-        val targetFNumber = userForcedFNumber ?: origFNumber
-        val cameraBody = LensCatalogRepository.resolveCameraBody(cleanMake, cleanModel)
-
-        val hasManualLensOverride = cfg.extLensMake.isNotBlank() || cfg.extLensModel.isNotBlank()
-        val matchedLens = if (cfg.extAutoFlagshipLens && !hasManualLensOverride && cameraBody != null && targetFocal35 != null) {
-            LensCatalogRepository.resolveFlagshipLens(
-                make = cleanMake,
-                model = cleanModel,
-                targetFocal35 = targetFocal35,
-                targetFNumber = targetFNumber,
-                clampFNumberWhenSlower = (userForcedFNumber == null && cfg.extSyncAperture)
-            )
-        } else {
-            null
+        val isFrontCamera = when (liveFacing) {
+            CameraCharacteristics.LENS_FACING_FRONT -> true
+            CameraCharacteristics.LENS_FACING_BACK -> false
+            else -> hardwareProfile?.isLikelyFrontCamera(origFocalMm, origFNumber) == true
         }
 
-        var finalFocal35: Int? = targetFocal35
-        var finalPhysicalFocalMm: Double? = origFocalMm
-        var finalFNumber: Double? = targetFNumber
-        val finalExposureSec: Double? = userForcedExposureSec ?: origExposureSec
-        val finalIso: Int? = userForcedIso ?: origIso
-        var matchedLensMaxAperture: Double? = null
+        val resolvedOptics = OpticsResolver.resolve(
+            cfg = cfg,
+            profile = hardwareProfile,
+            isFrontCamera = isFrontCamera,
+            liveFocal35 = origFocal35,
+            livePhysicalFocalMm = origFocalMm,
+            liveFNumber = origFNumber,
+            userForcedFocal35 = userForcedFocal35,
+            userForcedFNumber = userForcedFNumber
+        )
 
-        if (matchedLens != null) {
-            setTag("LensMake", matchedLens.lens.lensMake)
-            setTag("LensModel", matchedLens.lens.lensModel)
+        val finalFocal35: Int? = resolvedOptics.equivalentFocal35
+        val finalPhysicalFocalMm: Double? = resolvedOptics.physicalFocalMm
+        val finalFNumber: Double? = resolvedOptics.finalFNumber
+        val finalExposureSec: Double? = userForcedExposureSec ?: origExposureSec
+        val finalIso: Int? = (userForcedIso ?: origIso)?.coerceIn(1, SpoofConfig.MAX_ISO)
+        val matchedLensMaxAperture: Double? = resolvedOptics.maxAperture
+
+        if (resolvedOptics.matchedLens != null) {
+            resolvedOptics.lensMake?.let { setTag("LensMake", it) }
+            resolvedOptics.lensModel?.let { setTag("LensModel", it) }
             if (cfg.extLensSpec.isBlank()) {
-                setTag("LensSpecification", matchedLens.lens.toExifLensSpecification())
-            }
-            matchedLensMaxAperture = matchedLens.effectiveMaxAperture
-            if (cfg.extSyncFocal || userForcedFocal35 != null) {
-                finalPhysicalFocalMm = matchedLens.physicalFocalMm
-                finalFocal35 = matchedLens.focal35mm
-            }
-            if (matchedLens.clampedFNumber != null && userForcedFNumber == null && cfg.extSyncAperture) {
-                finalFNumber = matchedLens.clampedFNumber
-            }
-        } else {
-            // Non-auto-lens focal length computation (Camera body crop or Smartphone dynamic ratio)
-            if (userForcedFocal35 != null) {
-                finalFocal35 = userForcedFocal35
-                finalPhysicalFocalMm = if (cameraBody != null &&
-                    cfg.focalCalcMode == FocalCalcMode.AUTO_PHONE &&
-                    cfg.extSyncFocal
-                ) {
-                    FocalLengthCalculator.computePhysicalFocalForCrop(
-                        userForcedFocal35,
-                        cameraBody.sensorFormat.cropFactor
-                    )
-                } else {
-                    FocalLengthCalculator.computePhysicalFocalMm(
-                        focal35mm = userForcedFocal35,
-                        mode = cfg.focalCalcMode,
-                        origPhysicalMm = origFocalMm,
-                        origFocal35mm = origFocal35
-                    )
-                }
-            } else if (cameraBody != null && cfg.extSyncFocal && origFocal35 != null) {
-                // Dedicated camera preset with default Tab 2 focal & Auto-Lens OFF: still convert physical focal to body sensor crop
-                finalFocal35 = origFocal35
-                finalPhysicalFocalMm = FocalLengthCalculator.computePhysicalFocalForCrop(
-                    origFocal35,
-                    cameraBody.sensorFormat.cropFactor
-                )
+                resolvedOptics.lensSpecExif?.let { setTag("LensSpecification", it) }
             }
         }
 
         // Write primary optical overrides & Group 3 Physical Anti-Check Auto-Sync
-        if (finalFocal35 != null && (userForcedFocal35 != null || matchedLens != null || (cameraBody != null && cfg.extSyncFocal))) {
+        if (finalFocal35 != null && resolvedOptics.shouldWriteFocalTags) {
             setTag("FocalLengthIn35mmFilm", finalFocal35.toString())
             if (finalPhysicalFocalMm != null && finalPhysicalFocalMm > 0.0) {
                 setTag("FocalLength", FocalLengthCalculator.toExifRational(finalPhysicalFocalMm))
@@ -300,10 +267,12 @@ object ExifAntiCheckEngine {
         val manualMaxAperture = parsePositiveAperture(cfg.extMaxAperture)
 
         if (finalFNumber != null && finalFNumber > 0.0) {
-            if (userForcedFNumber != null || (matchedLens?.clampedFNumber != null && finalFNumber != origFNumber)) {
+            if (resolvedOptics.shouldWriteFNumberTag ||
+                (resolvedOptics.fNumberWasClamped && (origFNumber == null || abs(finalFNumber - origFNumber) > 1e-3))
+            ) {
                 setTag("FNumber", formatCleanDecimal(finalFNumber))
             }
-            if (cfg.extSyncAperture || userForcedFNumber != null || matchedLens != null) {
+            if (cfg.extSyncAperture || userForcedFNumber != null || resolvedOptics.matchedLens != null) {
                 val av = apertureToApex(finalFNumber)
                 setTag("ApertureValue", formatRational(av, signed = false))
 
@@ -330,17 +299,29 @@ object ExifAntiCheckEngine {
             setTag("ExposureTime", userForcedExposureSec.toString())
         }
         if (finalExposureSec != null && finalExposureSec > 0.0 && (cfg.extSyncShutter || userForcedExposureSec != null)) {
+            // APEX Tv = -log2(t); negative for long exposures > 1s -> MUST be written as signed SRATIONAL
             val tv = -(ln(finalExposureSec) / ln(2.0))
-            setTag("ShutterSpeedValue", formatRational(tv, signed = true))
+            if (tv.isFinite()) {
+                setTag("ShutterSpeedValue", formatRational(tv, signed = true))
+            }
         }
 
-        if (userForcedIso != null) {
-            val isoStr = userForcedIso.toString()
+        if (finalIso != null && (userForcedIso != null || cfg.extSyncSensitivity)) {
+            val isoStr = finalIso.toString()
             setTag("PhotographicSensitivity", isoStr)
             setTag("ISOSpeedRatings", isoStr)
             setTag("SensitivityType", "3")
             setTag("ISOSpeed", isoStr)
             setTag("RecommendedExposureIndex", isoStr)
+        }
+
+        // Group 3: DigitalZoomRatio Anti-Check (manual Group 4 input overrides below if non-blank)
+        if (cfg.extDigitalZoom.isBlank()) {
+            resolvedOptics.digitalZoomRatio?.let { dz ->
+                if (dz.isFinite() && dz > 0.0) {
+                    setTag("DigitalZoomRatio", formatRational(dz, signed = false, scale = 100L))
+                }
+            }
         }
 
         // Group 3: Optional BrightnessValue sync: Bv = Av + Tv - log2(ISO / 3.125)

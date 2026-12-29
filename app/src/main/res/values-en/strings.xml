@@ -161,25 +161,47 @@
     <string name="preset_save_hint">Preset Display Name (e.g. My Leica Q3)</string>
     <string name="preset_saved_toast">Saved preset \'%1$s\'</string>
 
-    <!-- Tab 3: Extended EXIF & Anti-Check (4 Collapsible Groups) -->
+    <!-- Tab 3: Extended EXIF & Anti-Check (Hardware Scanner + 4 Collapsible Groups) -->
     <string name="tag_mode_keep">Keep</string>
     <string name="ext_badge_auto">Auto</string>
     <string name="ext_badge_default">Default</string>
     <string name="ext_badge_custom_count">%1$d custom</string>
-    <string name="ext_badge_sync_count">%1$d/5 active</string>
+    <string name="ext_badge_sync_count">%1$d/7 active</string>
+
+    <!-- Native Camera Hardware Scanner Card -->
+    <string name="ext_hw_title">Native Camera Hardware</string>
+    <string name="ext_hw_subtitle">Automatically scans physical camera bands (Camera2 + Root dumpsys) for device-agnostic focal, variable-aperture &amp; optical-zoom sync.</string>
+    <string name="ext_hw_badge_scanning">Scanning…</string>
+    <string name="ext_hw_badge_empty">Not scanned</string>
+    <string name="ext_hw_badge_count">%1$d band(s) • %2$s</string>
+    <string name="ext_hw_summary_scanning">Scanning device physical camera optics…</string>
+    <string name="ext_hw_summary_empty">No rear camera bands detected yet. Tap below to run a deep Camera2 &amp; Root scan.</string>
+    <string name="ext_hw_front_line">Front camera: ID %1$s</string>
+    <string name="ext_hw_tag_var_ap">Variable Aperture</string>
+    <string name="ext_hw_tag_cont_zoom">Continuous Optical Zoom</string>
+    <string name="ext_hw_btn_rescan">Rescan Camera Hardware</string>
+    <string name="ext_hw_btn_scanning">Scanning hardware…</string>
+    <string name="ext_hw_scan_done_toast">Scanned %1$d rear camera band(s) (%2$s)</string>
+    <string name="ext_hw_scan_empty_toast">Unable to read camera hardware profile</string>
 
     <!-- Group 1: Lens & Body -->
     <string name="ext_g1_title">Lens &amp; Camera Body</string>
     <string name="ext_g1_subtitle">Auto-match flagship lens by mount &amp; sensor crop, or enter manually</string>
     <string name="ext_auto_lens_switch">Auto-Match Flagship Lens by Preset</string>
-    <string name="ext_auto_lens_subtitle">When spoofing a Camera with blank LensMake/LensModel: picks the highest-tier native flagship lens matching mount, sensor, focal length &amp; aperture.</string>
+    <string name="ext_auto_lens_subtitle">When spoofing a Camera with blank LensMake/LensModel: prioritizes Zero-Clamp fast flagship lenses matching mount, sensor, focal length &amp; aperture.</string>
+    <string name="ext_apply_front_title">Apply Auto-Lens to Front Camera (Selfie)</string>
+    <string name="ext_apply_front_sub">OFF by default so dedicated flagship lenses (e.g. Noctilux 50mm f/0.95) are not stamped onto front-camera selfies.</string>
+    <string name="ext_wm_focal_mode_label">Watermark Focal Length Display (Cameras)</string>
+    <string name="ext_wm_focal_physical">Lens physical focal (e.g. 90mm)</string>
+    <string name="ext_wm_focal_eq35">35mm-equivalent (e.g. 71mm)</string>
     <string name="ext_auto_lens_status_manual">Manual LensMake / LensModel inputs below take priority.</string>
     <string name="ext_auto_lens_status_off">Auto Flagship Lens is OFF (blank fields keep native EXIF).</string>
     <string name="ext_auto_lens_status_device_off">Device spoofing is OFF in Spoof tab • Keeping native device lens.</string>
-    <string name="ext_auto_lens_status_phone">Current device is a Smartphone • Dedicated camera lenses will not be injected.</string>
+    <string name="ext_auto_lens_status_phone">Current device is a Smartphone • Dedicated camera lenses will not be injected; uses scanned native camera profile.</string>
     <string name="ext_auto_lens_status_fixed">Fixed-lens camera (%1$s) • Locked to: %2$s (%3$s)</string>
+    <string name="ext_auto_lens_status_fixed_crop">Fixed-lens camera (%1$s) • Locked %2$s (%3$s) • Digital Crop %4$sx</string>
     <string name="ext_auto_lens_status_camera_auto">Mount %1$s • %2$s • Auto-matches flagship lens per shot focal &amp; aperture (e.g. 50mm → %3$s).</string>
-    <string name="ext_auto_lens_status_camera_forced">Mount %1$s • %2$s • At %3$dmm → %4$s (%5$s).</string>
+    <string name="ext_auto_lens_status_camera_forced">Mount %1$s • %2$s • At %3$dmm → %4$s (%5$s, Watermark %6$dmm).</string>
     <string name="ext_hint_lens_make">LensMake (blank = Auto Flagship / Keep)</string>
     <string name="ext_hint_lens_model">LensModel (highest priority when entered)</string>
     <string name="ext_hint_lens_spec">LensSpecification (4 numbers: minF maxF minA maxA, e.g. 50 50 1.4 1.4)</string>
@@ -202,9 +224,13 @@
     <string name="ext_sync_aperture_title">Sync Aperture (APEX)</string>
     <string name="ext_sync_aperture_sub">Computes ApertureValue = 2·log₂(N) and keeps MaxApertureValue ≤ FNumber within lens limits.</string>
     <string name="ext_sync_shutter_title">Sync Shutter Speed (APEX)</string>
-    <string name="ext_sync_shutter_sub">Computes ShutterSpeedValue = −log₂(ExposureTime).</string>
+    <string name="ext_sync_shutter_sub">Computes signed SRATIONAL ShutterSpeedValue = −log₂(ExposureTime) (supports long exposures &gt; 1s).</string>
     <string name="ext_sync_focal_title">Sync Physical &amp; 35mm Focal Length</string>
-    <string name="ext_sync_focal_sub">Scales FocalLength by preset sensor crop (MF 0.79x, FF 1.0x, APS-C 1.5x/1.6x, MFT 2.0x) or phone optics.</string>
+    <string name="ext_sync_focal_sub">Scales FocalLength by preset sensor crop (MF 0.79x, FF 1.0x, APS-C 1.5x/1.6x, MFT 2.0x) or scanned phone optics (ISZ-safe liveFocal35).</string>
+    <string name="ext_sync_dz_reset_title">Auto-Reset DigitalZoomRatio = 1.0</string>
+    <string name="ext_sync_dz_reset_sub">Clears digital zoom traces (4.5x–4.9x) on interchangeable-lens cameras; fixed-lens bodies (Leica Q3, Ricoh GR) compute true Digital Crop.</string>
+    <string name="ext_sync_sensitivity_title">Sync Sensitivity (REI / ISO)</string>
+    <string name="ext_sync_sensitivity_sub">Syncs RecommendedExposureIndex, PhotographicSensitivity &amp; ISOSpeedRatings within 1–65535.</string>
     <string name="ext_sync_brightness_title">Sync BrightnessValue</string>
     <string name="ext_sync_brightness_sub">Computes Bv = Av + Tv − log₂(ISO / 3.125) instead of MIVI\'s default 0.</string>
     <string name="ext_sync_datetime_title">Sync Timestamps, SubSec &amp; Timezone</string>
@@ -231,6 +257,9 @@
     <string name="ext_lbl_sharpness">Sharpness</string>
     <string name="ext_lbl_color_space">ColorSpace</string>
     <string name="ext_color_space_keep_rec">Keep (Recommended for DCI-P3 / UltraHDR)</string>
+
+    <string name="ext_raw_note_title">RAW + JPG Notice (Pro Mode)</string>
+    <string name="ext_raw_note_body">EXIF APP1 hooks apply only to JPEG outputs (preserving UltraHDR GainMap, DCI-P3 &amp; micamedit). In Pro Mode RAW + JPG, companion .dng files retain native Xiaomi sensor metadata.</string>
 
     <string name="ext_btn_reset_tab3">Reset Extended Tab Defaults</string>
     <string name="ext_reset_confirm_title">Reset Extended Tab?</string>

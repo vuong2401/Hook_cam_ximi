@@ -125,7 +125,9 @@ data class MatchedLensResult(
     val physicalFocalMm: Double,
     val focal35mm: Int,
     val effectiveMaxAperture: Double,
-    val clampedFNumber: Double?
+    val clampedFNumber: Double?,
+    val digitalCropRatio: Double? = null,
+    val fNumberWasClamped: Boolean = false
 )
 
 object LensCatalogRepository {
@@ -244,7 +246,7 @@ object LensCatalogRepository {
         LensSpec("Leica Camera AG", "APO-Summicron-M 1:2/75 ASPH.", 75.0, 75.0, 2.0, priceTier = 530),
         LensSpec("Leica Camera AG", "Summilux-M 1:1.5/90 ASPH.", 90.0, 90.0, 1.5, priceTier = 1420),
         LensSpec("Leica Camera AG", "APO-Summicron-M 1:2/90 ASPH.", 90.0, 90.0, 2.0, priceTier = 610),
-        LensSpec("Leica Camera AG", "APO-Telyt-M 1:3.4/135", 135.0, 135.0, 3.4, priceTier = 490)
+        LensSpec("Leica Camera AG", "APO-Telyt-M 1:3.4/135 ASPH.", 135.0, 135.0, 3.4, priceTier = 490)
     )
 
     private val LEICA_SL_LENSES = listOf(
@@ -274,7 +276,8 @@ object LensCatalogRepository {
         LensSpec("Hasselblad", "XCD 2,8-4/35-100E", 35.0, 100.0, 2.8, 4.0, priceTier = 540),
         LensSpec("Hasselblad", "XCD 1,9/80", 80.0, 80.0, 1.9, priceTier = 560),
         LensSpec("Hasselblad", "XCD 2,5/90V", 90.0, 90.0, 2.5, priceTier = 460),
-        LensSpec("Hasselblad", "XCD 2,8/135", 135.0, 135.0, 2.8, priceTier = 490)
+        LensSpec("Hasselblad", "XCD 2,8/135", 135.0, 135.0, 2.8, priceTier = 490),
+        LensSpec("Hasselblad", "XCD 2,8/135 + 1.7x", 230.0, 230.0, 4.8, priceTier = 540)
     )
 
     private val SONY_FE_LENSES = listOf(
@@ -285,10 +288,12 @@ object LensCatalogRepository {
         LensSpec("SONY", "FE 50mm F1.2 GM", 50.0, 50.0, 1.2, priceTier = 480),
         LensSpec("SONY", "FE 28-70mm F2 GM", 28.0, 70.0, 2.0, 2.0, priceTier = 560),
         LensSpec("SONY", "FE 24-70mm F2.8 GM II", 24.0, 70.0, 2.8, 2.8, priceTier = 440),
+        LensSpec("SONY", "FE 50-150mm F2 GM", 50.0, 150.0, 2.0, 2.0, priceTier = 620),
         LensSpec("SONY", "FE 85mm F1.4 GM II", 85.0, 85.0, 1.4, priceTier = 420),
         LensSpec("SONY", "FE 135mm F1.8 GM", 135.0, 135.0, 1.8, priceTier = 450),
         LensSpec("SONY", "FE 70-200mm F2.8 GM OSS II", 70.0, 200.0, 2.8, 2.8, priceTier = 520),
-        LensSpec("SONY", "FE 300mm F2.8 GM OSS", 300.0, 300.0, 2.8, priceTier = 950)
+        LensSpec("SONY", "FE 300mm F2.8 GM OSS", 300.0, 300.0, 2.8, priceTier = 950),
+        LensSpec("SONY", "FE 400mm F2.8 GM OSS", 400.0, 400.0, 2.8, priceTier = 1280)
     )
 
     private val SONY_E_APSC_LENSES = listOf(
@@ -308,7 +313,8 @@ object LensCatalogRepository {
         LensSpec("Canon", "RF85mm F1.2 L USM DS", 85.0, 85.0, 1.2, priceTier = 590),
         LensSpec("Canon", "RF135mm F1.8 L IS USM", 135.0, 135.0, 1.8, priceTier = 450),
         LensSpec("Canon", "RF70-200mm F2.8 L IS USM Z", 70.0, 200.0, 2.8, 2.8, priceTier = 560),
-        LensSpec("Canon", "RF100-300mm F2.8 L IS USM", 100.0, 300.0, 2.8, 2.8, priceTier = 1150)
+        LensSpec("Canon", "RF100-300mm F2.8 L IS USM", 100.0, 300.0, 2.8, 2.8, priceTier = 1150),
+        LensSpec("Canon", "RF400mm F2.8 L IS USM", 400.0, 400.0, 2.8, priceTier = 1320)
     )
 
     private val NIKON_Z_LENSES = listOf(
@@ -322,7 +328,8 @@ object LensCatalogRepository {
         LensSpec("NIKON", "NIKKOR Z 85mm f/1.2 S", 85.0, 85.0, 1.2, priceTier = 550),
         LensSpec("NIKON", "NIKKOR Z 135mm f/1.8 S Plena", 135.0, 135.0, 1.8, priceTier = 510),
         LensSpec("NIKON", "NIKKOR Z 70-200mm f/2.8 VR S", 70.0, 200.0, 2.8, 2.8, priceTier = 500),
-        LensSpec("NIKON", "NIKKOR Z 400mm f/2.8 TC VR S", 400.0, 400.0, 2.8, priceTier = 1400)
+        LensSpec("NIKON", "NIKKOR Z 400mm f/2.8 TC VR S", 400.0, 400.0, 2.8, priceTier = 1400),
+        LensSpec("NIKON", "NIKKOR Z 600mm f/4 TC VR S", 600.0, 600.0, 4.0, priceTier = 1550)
     )
 
     private val FUJI_GF_LENSES = listOf(
@@ -335,7 +342,8 @@ object LensCatalogRepository {
         LensSpec("FUJIFILM", "GF80mmF1.7 R WR", 80.0, 80.0, 1.7, priceTier = 480),
         LensSpec("FUJIFILM", "GF110mmF2 R LM WR", 110.0, 110.0, 2.0, priceTier = 540),
         LensSpec("FUJIFILM", "GF45-100mmF4 R LM OIS WR", 45.0, 100.0, 4.0, 4.0, priceTier = 450),
-        LensSpec("FUJIFILM", "GF250mmF4 R LM OIS WR", 250.0, 250.0, 4.0, priceTier = 620)
+        LensSpec("FUJIFILM", "GF250mmF4 R LM OIS WR", 250.0, 250.0, 4.0, priceTier = 620),
+        LensSpec("FUJIFILM", "GF500mmF5.6 R LM OIS WR", 500.0, 500.0, 5.6, priceTier = 700)
     )
 
     private val FUJI_X_LENSES = listOf(
@@ -360,6 +368,7 @@ object LensCatalogRepository {
         LensSpec("Panasonic", "LUMIX S PRO 50mm F1.4", 50.0, 50.0, 1.4, priceTier = 520),
         LensSpec("Panasonic", "LUMIX S PRO 24-70mm F2.8", 24.0, 70.0, 2.8, 2.8, priceTier = 450),
         LensSpec("Panasonic", "LUMIX S 85mm F1.8", 85.0, 85.0, 1.8, priceTier = 220),
+        LensSpec("Panasonic", "LUMIX S 100mm F2.8 MACRO", 100.0, 100.0, 2.8, priceTier = 340),
         LensSpec("Panasonic", "LUMIX S PRO 70-200mm F2.8 O.I.S.", 70.0, 200.0, 2.8, 2.8, priceTier = 500)
     )
 
@@ -513,18 +522,37 @@ object LensCatalogRepository {
         val safeFocal35 = targetFocal35.takeIf { it > 0 } ?: 50
         val desiredPhysical = safeFocal35 / crop
 
-        // 1. Fixed-lens camera bodies
+        // 1. Fixed-lens camera bodies (Lock native physical focal + manufacturer-accurate Digital Crop)
         body.fixedLens?.let { fixed ->
             val resolvedPhysical = if (fixed.isPrime) {
                 fixed.minFocal
             } else {
                 ((desiredPhysical.coerceIn(fixed.minFocal, fixed.maxFocal)) * 10.0).roundToLong() / 10.0
             }
-            val resolved35 = fixed.fixedFocal35Override
-                ?: (resolvedPhysical * crop).roundToInt().coerceAtLeast(1)
+            val baseFocal35 = if (fixed.isPrime) {
+                fixed.fixedFocal35Override ?: (fixed.minFocal * crop).roundToInt().coerceAtLeast(1)
+            } else {
+                (fixed.maxFocal * crop).roundToInt().coerceAtLeast(1)
+            }
+            val (resolved35, digitalCrop) = if (fixed.isPrime) {
+                if (safeFocal35 <= baseFocal35) {
+                    baseFocal35 to 1.0
+                } else {
+                    val ratio = ((safeFocal35.toDouble() / baseFocal35.toDouble()) * 100.0).roundToLong() / 100.0
+                    safeFocal35 to ratio.coerceAtLeast(1.0)
+                }
+            } else {
+                if (safeFocal35 > baseFocal35) {
+                    val ratio = ((safeFocal35.toDouble() / baseFocal35.toDouble()) * 100.0).roundToLong() / 100.0
+                    safeFocal35 to ratio.coerceAtLeast(1.0)
+                } else {
+                    (resolvedPhysical * crop).roundToInt().coerceAtLeast(1) to 1.0
+                }
+            }
             val effMaxAp = fixed.maxApertureAt(resolvedPhysical)
+            val wasClamped = clampFNumberWhenSlower && targetFNumber != null && targetFNumber < effMaxAp
             val clampedF = targetFNumber?.let { fn ->
-                if (clampFNumberWhenSlower && fn < effMaxAp) effMaxAp else fn
+                if (wasClamped) max(fn, effMaxAp) else fn
             }
             return MatchedLensResult(
                 body = body,
@@ -532,11 +560,13 @@ object LensCatalogRepository {
                 physicalFocalMm = resolvedPhysical,
                 focal35mm = resolved35,
                 effectiveMaxAperture = effMaxAp,
-                clampedFNumber = clampedF
+                clampedFNumber = clampedF,
+                digitalCropRatio = digitalCrop,
+                fNumberWasClamped = wasClamped
             )
         }
 
-        // 2. Interchangeable-lens camera bodies
+        // 2. Interchangeable-lens camera bodies (3-tier Zero-Clamp Aperture-First scoring)
         val catalog = catalogForMount(body.mount)
         if (catalog.isEmpty()) return null
 
@@ -544,7 +574,9 @@ object LensCatalogRepository {
             val lens: LensSpec,
             val candidateFocalMm: Double,
             val effectiveMaxAperture: Double,
-            val focalRelError: Double
+            val focalRelError: Double,
+            val isNearClassicPrime: Boolean,
+            val isCoveringZoom: Boolean
         )
 
         val inRangeCandidates = catalog.mapNotNull { lens ->
@@ -555,7 +587,9 @@ object LensCatalogRepository {
                         lens = lens,
                         candidateFocalMm = lens.minFocal,
                         effectiveMaxAperture = lens.maxApertureAtMin,
-                        focalRelError = relErr
+                        focalRelError = relErr,
+                        isNearClassicPrime = relErr <= 0.055,
+                        isCoveringZoom = false
                     )
                 } else {
                     null
@@ -567,7 +601,9 @@ object LensCatalogRepository {
                         lens = lens,
                         candidateFocalMm = clampedFocal,
                         effectiveMaxAperture = lens.maxApertureAt(clampedFocal),
-                        focalRelError = abs(clampedFocal - desiredPhysical) / desiredPhysical.coerceAtLeast(1.0)
+                        focalRelError = abs(clampedFocal - desiredPhysical) / desiredPhysical.coerceAtLeast(1.0),
+                        isNearClassicPrime = false,
+                        isCoveringZoom = true
                     )
                 } else {
                     null
@@ -575,43 +611,73 @@ object LensCatalogRepository {
             }
         }
 
-        // Fallback if extreme focal length (e.g. 10mm or 400mm) falls outside +-15%: pick closest focal distance
+        // Fallback if extreme focal length (e.g. 10mm or 600mm+) falls outside +-15%: pick closest focal distance
         val candidatePool = if (inRangeCandidates.isNotEmpty()) {
             inRangeCandidates
         } else {
-            val closest = catalog.minByOrNull { lens ->
+            val minDist = catalog.minOfOrNull { lens ->
                 val f = if (lens.isPrime) lens.minFocal else desiredPhysical.coerceIn(lens.minFocal, lens.maxFocal)
                 abs(f - desiredPhysical)
             } ?: return null
-            val f = if (closest.isPrime) {
-                closest.minFocal
-            } else {
-                ((desiredPhysical.coerceIn(closest.minFocal, closest.maxFocal)) * 10.0).roundToLong() / 10.0
+            catalog.mapNotNull { lens ->
+                val f = if (lens.isPrime) {
+                    lens.minFocal
+                } else {
+                    ((desiredPhysical.coerceIn(lens.minFocal, lens.maxFocal)) * 10.0).roundToLong() / 10.0
+                }
+                if (abs(f - desiredPhysical) <= minDist + 2.0) {
+                    ScoredCandidate(
+                        lens = lens,
+                        candidateFocalMm = f,
+                        effectiveMaxAperture = lens.maxApertureAt(f),
+                        focalRelError = abs(f - desiredPhysical) / desiredPhysical.coerceAtLeast(1.0),
+                        isNearClassicPrime = lens.isPrime && (abs(f - desiredPhysical) / desiredPhysical.coerceAtLeast(1.0)) <= 0.055,
+                        isCoveringZoom = !lens.isPrime
+                    )
+                } else {
+                    null
+                }
             }
-            listOf(
-                ScoredCandidate(
-                    lens = closest,
-                    candidateFocalMm = f,
-                    effectiveMaxAperture = closest.maxApertureAt(f),
-                    focalRelError = abs(f - desiredPhysical) / desiredPhysical.coerceAtLeast(1.0)
-                )
-            )
         }
 
+        if (candidatePool.isEmpty()) return null
+
         val chosen = if (targetFNumber != null && targetFNumber > 0.0) {
+            // Tier 1: Zero-Clamp Aperture-First (lens.maxAperture <= liveFNumber + 0.05)
             val apertureCompatible = candidatePool.filter {
-                it.effectiveMaxAperture <= targetFNumber + 1e-3
+                it.effectiveMaxAperture <= targetFNumber + 0.05
             }
             if (apertureCompatible.isNotEmpty()) {
-                // Prefer near-exact prime match (<= 6% focal delta), then highest flagship priceTier
-                apertureCompatible.maxWithOrNull(
-                    compareBy<ScoredCandidate> { if (it.lens.isPrime && it.focalRelError <= 0.06) 1 else 0 }
-                        .thenBy { it.lens.priceTier }
-                        .thenBy { -it.focalRelError }
-                        .thenBy { -it.effectiveMaxAperture }
-                )!!
+                val nearPrimes = apertureCompatible.filter { it.isNearClassicPrime }
+                val coveringZooms = apertureCompatible.filter { it.isCoveringZoom }
+                when {
+                    // Classic prime focal length (<= 5% delta): prioritize flagship Prime with highest priceTier
+                    nearPrimes.isNotEmpty() -> {
+                        nearPrimes.maxWithOrNull(
+                            compareBy<ScoredCandidate> { it.lens.priceTier }
+                                .thenBy { -it.focalRelError }
+                                .thenBy { -it.effectiveMaxAperture }
+                        )!!
+                    }
+                    // Intermediate / continuous-zoom focal length: prioritize fast flagship Zoom covering the focal
+                    coveringZooms.isNotEmpty() -> {
+                        coveringZooms.maxWithOrNull(
+                            compareBy<ScoredCandidate> { it.lens.priceTier }
+                                .thenBy { -it.effectiveMaxAperture }
+                                .thenBy { -it.focalRelError }
+                        )!!
+                    }
+                    // Prime-only mount (e.g. Leica M) at intermediate focal: nearest Prime within +-15%
+                    else -> {
+                        apertureCompatible.maxWithOrNull(
+                            compareBy<ScoredCandidate> { -it.focalRelError }
+                                .thenBy { it.lens.priceTier }
+                                .thenBy { -it.effectiveMaxAperture }
+                        )!!
+                    }
+                }
             } else {
-                // Safe physical fallback: fastest real aperture at that focal length, then highest flagship tier
+                // Tier 2: Safe physical fallback when no real lens in mount is fast enough (e.g. deep crop f/1.69 at 105mm)
                 candidatePool.minWithOrNull(
                     compareBy<ScoredCandidate> { it.effectiveMaxAperture }
                         .thenByDescending { it.lens.priceTier }
@@ -619,20 +685,20 @@ object LensCatalogRepository {
                 )!!
             }
         } else {
-            candidatePool.maxWithOrNull(
-                compareBy<ScoredCandidate> { it.lens.priceTier }
+            val nearPrimes = candidatePool.filter { it.isNearClassicPrime }
+            val pool = nearPrimes.ifEmpty { candidatePool }
+            pool.maxWithOrNull(
+                compareBy<ScoredCandidate> { if (it.isNearClassicPrime) 2 else if (it.isCoveringZoom) 1 else 0 }
+                    .thenBy { it.lens.priceTier }
                     .thenBy { -it.focalRelError }
                     .thenBy { -it.effectiveMaxAperture }
             )!!
         }
 
         val resolved35 = (chosen.candidateFocalMm * crop).roundToInt().coerceAtLeast(1)
+        val wasClamped = clampFNumberWhenSlower && targetFNumber != null && targetFNumber < chosen.effectiveMaxAperture
         val clampedF = targetFNumber?.let { fn ->
-            if (clampFNumberWhenSlower && fn < chosen.effectiveMaxAperture) {
-                max(fn, chosen.effectiveMaxAperture)
-            } else {
-                fn
-            }
+            if (wasClamped) max(fn, chosen.effectiveMaxAperture) else fn
         }
 
         return MatchedLensResult(
@@ -641,7 +707,9 @@ object LensCatalogRepository {
             physicalFocalMm = chosen.candidateFocalMm,
             focal35mm = resolved35,
             effectiveMaxAperture = chosen.effectiveMaxAperture,
-            clampedFNumber = clampedF
+            clampedFNumber = clampedF,
+            digitalCropRatio = null,
+            fNumberWasClamped = wasClamped
         )
     }
 }
