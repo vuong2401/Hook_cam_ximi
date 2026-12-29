@@ -24,6 +24,7 @@ import io.github.camexifspoofer.CamExifApp
 import io.github.camexifspoofer.model.DeviceCameraProfile
 import io.github.camexifspoofer.model.HardwareCameraProfiler
 import io.github.camexifspoofer.model.OpticsResolver
+import io.github.camexifspoofer.model.ResolvedOptics
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.camexifspoofer.model.WatermarkLocationDetail
 import io.github.camexifspoofer.model.WatermarkLocationMode
@@ -169,6 +170,10 @@ class CamExifModule : XposedModule() {
     private val lastKnownLocation = AtomicReference<Location?>(null)
     @Volatile
     private var lastObservedCameraFacing: Int? = null
+    @Volatile
+    private var lastWmLiveFocal35: Int? = null
+    @Volatile
+    private var lastWmLiveFNumber: Double? = null
     @Volatile
     private var cachedConfig: CachedConfig? = null
     @Volatile
@@ -488,11 +493,6 @@ class CamExifModule : XposedModule() {
         val isDmsFallback: Boolean = false
     )
 
-    private data class CloudWaterJsonPatchResult(
-        val updatedJson: String?,
-        val usedDmsFallback: Boolean = false
-    )
-
     private fun recordContext(ctx: Any?) {
         when (ctx) {
             is Application -> appContextRef.compareAndSet(null, ctx)
@@ -806,7 +806,6 @@ class CamExifModule : XposedModule() {
 
         return runCatching {
             var modified = false
-            var usedDmsFallback = false
             val baos = ByteArrayOutputStream(rawZip.size + 256)
             ZipInputStream(ByteArrayInputStream(rawZip)).use { zis ->
                 ZipOutputStream(baos).use { zos ->
@@ -825,17 +824,13 @@ class CamExifModule : XposedModule() {
                                 entryName.endsWith("/userConfig.json")
                             if (isUserConfig) {
                                 val rawStr = String(entryBytes, Charsets.UTF_8)
-                                val patchResult = runCatching {
+                                val updatedStr = runCatching {
                                     when {
-                                        stripGps -> CloudWaterJsonPatchResult(sanitizeCloudWaterUserConfigJson(rawStr))
+                                        stripGps -> sanitizeCloudWaterUserConfigJson(rawStr)
                                         spoofLoc -> rewriteCloudWaterLocationJson(rawStr, cfg)
-                                        else -> CloudWaterJsonPatchResult(null)
+                                        else -> null
                                     }
-                                }.getOrElse { CloudWaterJsonPatchResult(null) }
-                                if (patchResult.usedDmsFallback) {
-                                    usedDmsFallback = true
-                                }
-                                val updatedStr = patchResult.updatedJson
+                                }.getOrNull()
                                 if (updatedStr != null) {
                                     zos.write(updatedStr.toByteArray(Charsets.UTF_8))
                                     modified = true
@@ -856,17 +851,13 @@ class CamExifModule : XposedModule() {
             if (modified) {
                 Log.d(
                     TAG,
-                    "Patched CLOUD_WATER userConfig.json (stripGps=$stripGps, locMode=${cfg.watermarkLocationMode}, dmsFallback=$usedDmsFallback)"
+                    "Patched CLOUD_WATER userConfig.json (stripGps=$stripGps, locMode=${cfg.watermarkLocationMode})"
                 )
                 val outBytes = baos.toByteArray()
-                if (!usedDmsFallback) {
-                    verifiedCloudZipKey = computeZipSignature(outBytes, cfg)
-                }
+                verifiedCloudZipKey = computeZipSignature(outBytes, cfg)
                 outBytes
             } else {
-                if (!usedDmsFallback) {
-                    verifiedCloudZipKey = rawSig
-                }
+                verifiedCloudZipKey = rawSig
                 rawZip
             }
         }.getOrElse { t ->
@@ -940,9 +931,17 @@ class CamExifModule : XposedModule() {
         return if (changed) json.toString() else null
     }
 
-    private fun rewriteCloudWaterLocationJson(rawJson: String, cfg: SpoofConfig): CloudWaterJsonPatchResult {
+    private fun shouldKeepExistingViAddress(existing: String): Boolean {
+        val t = existing.trim()
+        return t.isNotEmpty() &&
+            LocationResolver.hasVietnameseDiacritics(t) &&
+            !LocationResolver.containsCjk(t) &&
+            !containsDmsCoords(t)
+    }
+
+    private fun rewriteCloudWaterLocationJson(rawJson: String, cfg: SpoofConfig): String? {
         val trimmed = rawJson.trim()
-        if (!trimmed.startsWith("{")) return CloudWaterJsonPatchResult(null)
+        if (!trimmed.startsWith("{")) return null
         val json = JSONObject(trimmed)
         var changed = false
 
@@ -976,7 +975,7 @@ class CamExifModule : XposedModule() {
                     changed = true
                 }
             }
-            return CloudWaterJsonPatchResult(if (changed) json.toString() else null)
+            return if (changed) json.toString() else null
         }
 
         val replacement = resolveLocationReplacement(
@@ -1041,36 +1040,23 @@ class CamExifModule : XposedModule() {
                 if (replacement.dmsCoords.isNotEmpty()) {
                     putIfDifferent("location_data_latlng", replacement.dmsCoords)
                 }
-                if (!replacement.isDmsFallback) {
+                val preserveViAddr = replacement.isDmsFallback &&
+                    effectiveWatermarkLocationMode(cfg) == WatermarkLocationMode.AUTO_VI &&
+                    !cfg.hasValidSpoofGps()
+                if (!preserveViAddr) {
                     putIfDifferent("location_data_address", replacement.displayText)
                     putIfDifferent("location_data_complete_address", replacement.displayText)
                     if (json.has("last_tag_address") && lastTagStr.isNotEmpty()) {
                         putIfDifferent("last_tag_address", replacement.displayText)
                     }
-                    if (locOpt == "location_latlng" || locOpt == "location_latlng_switch") {
-                        json.put("location_option", "location_address")
-                        changed = true
-                    }
-                    for (key in keys) {
-                        if (key.startsWith("mix_text_type_option_") &&
-                            json.optString(key, "").startsWith("location_latlng", ignoreCase = true)
-                        ) {
-                            json.put(key, "location_address")
-                            changed = true
-                        }
-                    }
                 } else {
-                    fun shouldOverwriteWithFallback(existing: String): Boolean {
-                        val t = existing.trim()
-                        return t.isEmpty() || LocationResolver.containsCjk(t)
-                    }
-                    if (shouldOverwriteWithFallback(addrStr)) {
+                    if (!shouldKeepExistingViAddress(addrStr)) {
                         putIfDifferent("location_data_address", replacement.displayText)
                     }
-                    if (shouldOverwriteWithFallback(completeStr)) {
+                    if (!shouldKeepExistingViAddress(completeStr)) {
                         putIfDifferent("location_data_complete_address", replacement.displayText)
                     }
-                    if (json.has("last_tag_address") && lastTagStr.isNotEmpty() && LocationResolver.containsCjk(lastTagStr)) {
+                    if (json.has("last_tag_address") && lastTagStr.isNotEmpty() && !shouldKeepExistingViAddress(lastTagStr)) {
                         putIfDifferent("last_tag_address", replacement.displayText)
                     }
                 }
@@ -1104,10 +1090,7 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        return CloudWaterJsonPatchResult(
-            updatedJson = if (changed) json.toString() else null,
-            usedDmsFallback = replacement?.isDmsFallback == true
-        )
+        return if (changed) json.toString() else null
     }
 
     private fun installWatermarkHooks(targets: ResolvedTargets) {
@@ -1353,12 +1336,8 @@ class CamExifModule : XposedModule() {
                 if (newArgs.size >= 5) {
                     val rawFocal = (newArgs[0] as? Int)?.takeIf { it > 0 }
                     val rawAp = (newArgs[4] as? Float)?.takeIf { it > 0f && it.isFinite() }?.toDouble()
-                    val forcedFocal = if (cfg.customOpticalEnabled) {
-                        cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }
-                    } else null
-                    val forcedAperture = if (cfg.customOpticalEnabled) {
-                        ExifAntiCheckEngine.parsePositiveAperture(cfg.fNumber)
-                    } else null
+                    lastWmLiveFocal35 = rawFocal
+                    lastWmLiveFNumber = rawAp
 
                     if (cfg.customOpticalEnabled) {
                         SpoofConfig.parseClampedIso(cfg.iso)?.let { newArgs[1] = it; modified = true }
@@ -1367,16 +1346,7 @@ class CamExifModule : XposedModule() {
                         }
                     }
 
-                    val resolved = OpticsResolver.resolve(
-                        cfg = cfg,
-                        profile = getHardwareProfile(),
-                        isFrontCamera = (lastObservedCameraFacing == CameraCharacteristics.LENS_FACING_FRONT),
-                        liveFocal35 = rawFocal,
-                        livePhysicalFocalMm = null,
-                        liveFNumber = rawAp,
-                        userForcedFocal35 = forcedFocal,
-                        userForcedFNumber = forcedAperture
-                    )
+                    val resolved = resolveWatermarkOptics(cfg, rawFocal, rawAp)
                     resolved.watermarkFocalMm?.let { wmFocal ->
                         if (rawFocal == null || wmFocal != rawFocal) {
                             newArgs[0] = wmFocal
@@ -1415,12 +1385,8 @@ class CamExifModule : XposedModule() {
                 if (newArgs.size >= 4) {
                     val rawFocal = (newArgs[0] as? Int)?.takeIf { it > 0 }
                     val rawAp = (newArgs[2] as? Float)?.takeIf { it > 0f && it.isFinite() }?.toDouble()
-                    val forcedFocal = if (cfg.customOpticalEnabled) {
-                        cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }
-                    } else null
-                    val forcedAperture = if (cfg.customOpticalEnabled) {
-                        ExifAntiCheckEngine.parsePositiveAperture(cfg.fNumber)
-                    } else null
+                    lastWmLiveFocal35 = rawFocal
+                    lastWmLiveFNumber = rawAp
 
                     if (cfg.customOpticalEnabled) {
                         cfg.exposureTime.trim().takeIf { it.isNotEmpty() }?.let { raw ->
@@ -1429,16 +1395,7 @@ class CamExifModule : XposedModule() {
                         SpoofConfig.parseClampedIso(cfg.iso)?.let { newArgs[3] = it; modified = true }
                     }
 
-                    val resolved = OpticsResolver.resolve(
-                        cfg = cfg,
-                        profile = getHardwareProfile(),
-                        isFrontCamera = (lastObservedCameraFacing == CameraCharacteristics.LENS_FACING_FRONT),
-                        liveFocal35 = rawFocal,
-                        livePhysicalFocalMm = null,
-                        liveFNumber = rawAp,
-                        userForcedFocal35 = forcedFocal,
-                        userForcedFNumber = forcedAperture
-                    )
+                    val resolved = resolveWatermarkOptics(cfg, rawFocal, rawAp)
                     resolved.watermarkFocalMm?.let { wmFocal ->
                         if (rawFocal == null || wmFocal != rawFocal) {
                             newArgs[0] = wmFocal
@@ -1671,10 +1628,9 @@ class CamExifModule : XposedModule() {
                         else -> replacement.dmsCoords.ifEmpty { curLatlng }
                     }
                     val keepExistingAddr = replacement.isDmsFallback &&
+                        effectiveWatermarkLocationMode(cfg) == WatermarkLocationMode.AUTO_VI &&
                         spoofedLoc == null &&
-                        curAddr.isNotBlank() &&
-                        !LocationResolver.containsCjk(curAddr) &&
-                        !containsDmsCoords(curAddr)
+                        shouldKeepExistingViAddress(curAddr)
                     val newAddr = if (keepExistingAddr) curAddr else replacement.displayText
                     runCatching { patchLocationPrepareData(ret, active = true, latlng = newLatlng, address = newAddr) }
                 } else if (LocationResolver.containsCjk(curAddr) || LocationResolver.containsCjk(curLatlng)) {
@@ -2002,7 +1958,7 @@ class CamExifModule : XposedModule() {
         val cfg = readConfig()
         if (!cfg.enabled || cfg.stripGps || cfg.hasValidSpoofGps()) return
         recordLocation(loc)
-        val mode = cfg.resolvedWatermarkLocationMode()
+        val mode = effectiveWatermarkLocationMode(cfg)
         if (mode == WatermarkLocationMode.AUTO_VI || mode == WatermarkLocationMode.AUTO_EN) {
             LocationResolver.onPassiveLocationUpdate(
                 context = resolveAppContext(),
@@ -2327,10 +2283,13 @@ class CamExifModule : XposedModule() {
                             val scaleToWrite = appliedModelScale
                                 ?: SpoofConfig.computeDeviceNameTextScale(cleanName)
                             item.put("scale", scaleToWrite.toDouble())
-                        } else if (itemId == "exif" && cfg.customOpticalEnabled) {
+                        } else if (isExifObj) {
                             val rawText = item.optString("text")
-                            if (rawText.isNotEmpty()) {
-                                item.put("text", patchExifTemplateText(rawText, cfg))
+                            if (rawText.contains("@{")) {
+                                val patched = patchExifTemplateText(rawText, cfg)
+                                if (patched != rawText) {
+                                    item.put("text", patched)
+                                }
                             }
                         }
                         if (cfg.stripGps) {
@@ -2961,10 +2920,9 @@ class CamExifModule : XposedModule() {
                         val rep = getReplacement()
                         if (rep != null) {
                             val keepExistingValidAddr = rep.isDmsFallback &&
+                                effectiveWatermarkLocationMode(cfg) == WatermarkLocationMode.AUTO_VI &&
                                 !hasSpoofGps &&
-                                value.isNotBlank() &&
-                                !LocationResolver.containsCjk(value) &&
-                                !containsDmsCoords(value)
+                                shouldKeepExistingViAddress(value)
                             if (!keepExistingValidAddr && rep.displayText != value) {
                                 json.put(key, rep.displayText)
                                 changed = true
@@ -3427,7 +3385,7 @@ class CamExifModule : XposedModule() {
             val replacementText = if (LocationResolver.containsCjk(curText)) {
                 resolveLocationReplacement(cfg, null, null, null, curText)?.displayText
             } else {
-                val mode = cfg.resolvedWatermarkLocationMode()
+                val mode = effectiveWatermarkLocationMode(cfg)
                 val detail = cfg.resolvedWatermarkLocationDetail()
                 if (mode == WatermarkLocationMode.CUSTOM || detail == WatermarkLocationDetail.FULL) {
                     LocationResolver.wrapLocationToTwoLines(curText)
@@ -3580,21 +3538,64 @@ class CamExifModule : XposedModule() {
         }
     }
 
+    private fun parseForcedFocal35(cfg: SpoofConfig): Int? =
+        if (cfg.customOpticalEnabled) cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 } else null
+
+    private fun parseForcedAperture(cfg: SpoofConfig): Double? =
+        if (cfg.customOpticalEnabled) ExifAntiCheckEngine.parsePositiveAperture(cfg.fNumber) else null
+
+    private fun resolveWatermarkOptics(
+        cfg: SpoofConfig,
+        liveFocal35: Int?,
+        liveFNumber: Double?,
+        forcedFocal: Int? = parseForcedFocal35(cfg),
+        forcedAperture: Double? = parseForcedAperture(cfg)
+    ): ResolvedOptics {
+        return OpticsResolver.resolve(
+            cfg = cfg,
+            profile = getHardwareProfile(),
+            isFrontCamera = (lastObservedCameraFacing == CameraCharacteristics.LENS_FACING_FRONT),
+            liveFocal35 = liveFocal35,
+            livePhysicalFocalMm = null,
+            liveFNumber = liveFNumber,
+            userForcedFocal35 = forcedFocal,
+            userForcedFNumber = forcedAperture
+        )
+    }
+
     private fun patchExifTemplateText(rawText: String, cfg: SpoofConfig): String {
         var result = rawText
-        cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }?.let { f35 ->
-            result = result.replace("@{focal}", f35.toString())
-        }
-        cfg.fNumber.trim().removePrefix("f/").removePrefix("F/")
-            .takeIf { it.toFloatOrNull()?.let { f -> f > 0f && f.isFinite() } == true }
-            ?.let { ap ->
-                result = result.replace("@{aperture}", ap)
+        val liveFocal35 = lastWmLiveFocal35
+        val liveFNumber = lastWmLiveFNumber
+        val forcedFocal = parseForcedFocal35(cfg)
+        val forcedAperture = parseForcedAperture(cfg)
+        val resolved = resolveWatermarkOptics(cfg, liveFocal35, liveFNumber, forcedFocal, forcedAperture)
+
+        val shouldPatchFocal = forcedFocal != null ||
+            resolved.shouldWriteFocalTags ||
+            (resolved.watermarkFocalMm != null && liveFocal35 != null && resolved.watermarkFocalMm != liveFocal35)
+        if (shouldPatchFocal) {
+            resolved.watermarkFocalMm?.let { wmFocal ->
+                result = result.replace("@{focal}", wmFocal.toString())
             }
-        cfg.exposureTime.trim().removeSuffix("s").removeSuffix("S").takeIf { it.isNotEmpty() }?.let { sp ->
-            result = result.replace("@{speed}", sp)
         }
-        SpoofConfig.parseClampedIso(cfg.iso)?.let { isoVal ->
-            result = result.replace("@{iso}", isoVal.toString())
+
+        val shouldPatchAperture = forcedAperture != null ||
+            resolved.shouldWriteFNumberTag ||
+            resolved.fNumberWasClamped
+        if (shouldPatchAperture) {
+            resolved.finalFNumber?.let { ap ->
+                result = result.replace("@{aperture}", ExifAntiCheckEngine.formatCleanDecimal(ap))
+            }
+        }
+
+        if (cfg.customOpticalEnabled) {
+            cfg.exposureTime.trim().removeSuffix("s").removeSuffix("S").takeIf { it.isNotEmpty() }?.let { sp ->
+                result = result.replace("@{speed}", sp)
+            }
+            SpoofConfig.parseClampedIso(cfg.iso)?.let { isoVal ->
+                result = result.replace("@{iso}", isoVal.toString())
+            }
         }
         return result
     }

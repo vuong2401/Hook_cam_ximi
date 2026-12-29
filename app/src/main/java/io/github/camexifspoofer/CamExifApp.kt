@@ -146,9 +146,20 @@ class CamExifApp : Application() {
             val dpCtx = createDeviceProtectedStorageContext()
             val local = dpCtx.getSharedPreferences(PREF_NAME, MODE_PRIVATE)
             val remote = service.getRemotePreferences(PREF_NAME)
-            if (!remote.contains(SpoofConfig.KEY_ENABLED) && local.contains(SpoofConfig.KEY_ENABLED)) {
+            val needsLocalToRemote = local.contains(SpoofConfig.KEY_ENABLED) &&
+                (!remote.contains(SpoofConfig.KEY_ENABLED) || !remote.contains(SpoofConfig.KEY_DEVICE_SPOOF_ENABLED))
+            if (needsLocalToRemote) {
                 val cfg = SpoofConfig.fromPrefs(local)
                 cfg.saveTo(remote)
+                if (!local.contains(SpoofConfig.KEY_DEVICE_SPOOF_ENABLED)) {
+                    cfg.saveTo(local)
+                }
+            } else if (!remote.contains(SpoofConfig.KEY_DEVICE_SPOOF_ENABLED) && remote.contains(SpoofConfig.KEY_ENABLED)) {
+                val cfg = SpoofConfig.fromPrefs(remote)
+                cfg.saveTo(remote)
+                if (!local.contains(SpoofConfig.KEY_ENABLED)) {
+                    cfg.saveTo(local)
+                }
             }
             if (!remote.contains(SpoofConfig.KEY_HW_CAMERA_PROFILE_JSON) &&
                 local.contains(SpoofConfig.KEY_HW_CAMERA_PROFILE_JSON)

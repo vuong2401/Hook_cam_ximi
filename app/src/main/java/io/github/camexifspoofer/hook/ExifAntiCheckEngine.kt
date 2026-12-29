@@ -167,14 +167,14 @@ object ExifAntiCheckEngine {
         // Preserve XiaomiProduct synced to clean watermark name by default so HyperOS Gallery (micamedit)
         // keeps the custom watermark device name while retaining non-destructive Leica watermark editing
         // & UltraHDR compatibility. Standard EXIF Model (0x0110) stays strictly synced to cleanModel above.
-        // When deviceSpoofEnabled is OFF (and stripXiaomiTags is OFF), keep native XiaomiProduct untouched.
+        // When deviceSpoofEnabled is OFF and no custom watermark text is set, keep native XiaomiProduct untouched.
         val wmName = cfg.effectiveWatermarkDeviceName()
         if (cfg.stripXiaomiTags) {
             removeTag("XiaomiProduct")
             removeTag("themeCustomize")
             removeTag("MakerNote")
             removeTag("XiaomiComment")
-        } else if (cfg.deviceSpoofEnabled) {
+        } else if (wmName.isNotEmpty() || (cfg.deviceSpoofEnabled && cleanModel.isNotEmpty())) {
             val productName = wmName.ifBlank { cleanModel }
             if (productName.isNotEmpty()) {
                 setTag("XiaomiProduct", productName)
@@ -266,6 +266,10 @@ object ExifAntiCheckEngine {
         }
 
         val manualMaxAperture = parsePositiveAperture(cfg.extMaxAperture)
+        val hasApertureOverride = userForcedFNumber != null ||
+            resolvedOptics.shouldWriteFNumberTag ||
+            resolvedOptics.fNumberWasClamped ||
+            resolvedOptics.matchedLens != null
 
         if (finalFNumber != null && finalFNumber > 0.0) {
             if (resolvedOptics.shouldWriteFNumberTag ||
@@ -273,7 +277,7 @@ object ExifAntiCheckEngine {
             ) {
                 setTag("FNumber", formatCleanDecimal(finalFNumber))
             }
-            if (cfg.extSyncAperture || userForcedFNumber != null || resolvedOptics.matchedLens != null) {
+            if (hasApertureOverride && (cfg.extSyncAperture || userForcedFNumber != null)) {
                 val av = apertureToApex(finalFNumber)
                 setTag("ApertureValue", formatRational(av, signed = false))
 
@@ -298,22 +302,24 @@ object ExifAntiCheckEngine {
 
         if (userForcedExposureSec != null) {
             setTag("ExposureTime", userForcedExposureSec.toString())
-        }
-        if (finalExposureSec != null && finalExposureSec > 0.0 && (cfg.extSyncShutter || userForcedExposureSec != null)) {
-            // APEX Tv = -log2(t); negative for long exposures > 1s -> MUST be written as signed SRATIONAL
-            val tv = -(ln(finalExposureSec) / ln(2.0))
-            if (tv.isFinite()) {
-                setTag("ShutterSpeedValue", formatRational(tv, signed = true))
+            if (cfg.extSyncShutter) {
+                // APEX Tv = -log2(t); negative for long exposures > 1s -> MUST be written as signed SRATIONAL
+                val tv = -(ln(userForcedExposureSec) / ln(2.0))
+                if (tv.isFinite()) {
+                    setTag("ShutterSpeedValue", formatRational(tv, signed = true))
+                }
             }
         }
 
-        if (finalIso != null && (userForcedIso != null || cfg.extSyncSensitivity)) {
-            val isoStr = finalIso.toString()
+        if (userForcedIso != null) {
+            val isoStr = userForcedIso.coerceIn(1, SpoofConfig.MAX_ISO).toString()
             setTag("PhotographicSensitivity", isoStr)
             setTag("ISOSpeedRatings", isoStr)
-            setTag("SensitivityType", "3")
-            setTag("ISOSpeed", isoStr)
-            setTag("RecommendedExposureIndex", isoStr)
+            if (cfg.extSyncSensitivity) {
+                setTag("SensitivityType", "3")
+                setTag("ISOSpeed", isoStr)
+                setTag("RecommendedExposureIndex", isoStr)
+            }
         }
 
         // Group 3: DigitalZoomRatio Anti-Check (manual Group 4 input overrides below if non-blank)
@@ -348,10 +354,18 @@ object ExifAntiCheckEngine {
             )
         }
 
+        fun applyExtTextTag(tag: String, value: String, removeIfBlank: Boolean) {
+            val trimmed = value.trim()
+            when {
+                trimmed.isNotEmpty() -> setTag(tag, trimmed)
+                removeIfBlank -> removeTag(tag)
+            }
+        }
+
         // ==================== 5. Tab 3 Manual Overrides (Groups 1, 2, 4) ====================
         // Group 1: Lens & Body (manual text overrides take highest priority when non-blank)
-        cfg.extLensMake.trim().takeIf { it.isNotEmpty() }?.let { setTag("LensMake", it) }
-        cfg.extLensModel.trim().takeIf { it.isNotEmpty() }?.let { setTag("LensModel", it) }
+        applyExtTextTag("LensMake", cfg.extLensMake, cfg.extRemoveLensMake == true)
+        applyExtTextTag("LensModel", cfg.extLensModel, cfg.extRemoveLensModel == true)
         cfg.extLensSpec.trim().takeIf { it.isNotEmpty() }?.let { rawSpec ->
             LensSpec.parseCustomLensSpecToExif(rawSpec)?.let { formattedSpec ->
                 setTag("LensSpecification", formattedSpec)
@@ -359,14 +373,14 @@ object ExifAntiCheckEngine {
         }
         cfg.extLensSerial.trim().takeIf { it.isNotEmpty() }?.let { setTag("LensSerialNumber", it) }
         cfg.extBodySerial.trim().takeIf { it.isNotEmpty() }?.let { setTag("BodySerialNumber", it) }
-        cfg.extSoftware.trim().takeIf { it.isNotEmpty() }?.let { setTag("Software", it) }
+        applyExtTextTag("Software", cfg.extSoftware, cfg.extRemoveSoftware == true)
 
         // Group 2: Author, Copyright & Description
-        cfg.extArtist.trim().takeIf { it.isNotEmpty() }?.let { setTag("Artist", it) }
-        cfg.extCopyright.trim().takeIf { it.isNotEmpty() }?.let { setTag("Copyright", it) }
+        applyExtTextTag("Artist", cfg.extArtist, cfg.extRemoveArtist == true)
+        applyExtTextTag("Copyright", cfg.extCopyright, cfg.extRemoveCopyright == true)
         cfg.extCameraOwner.trim().takeIf { it.isNotEmpty() }?.let { setTag("CameraOwnerName", it) }
         cfg.extImageDescription.trim().takeIf { it.isNotEmpty() }?.let { setTag("ImageDescription", it) }
-        cfg.extUserComment.trim().takeIf { it.isNotEmpty() }?.let { setTag("UserComment", it) }
+        applyExtTextTag("UserComment", cfg.extUserComment, cfg.extRemoveUserComment == true)
 
         // Group 4: Secondary Exposure & Lighting Tags
         if (cfg.extExposureProgram in ALLOWED_EXPOSURE_PROGRAMS) {
@@ -473,6 +487,12 @@ object ExifAntiCheckEngine {
         getTag: (String) -> String?,
         setTag: (String, String) -> Unit
     ) {
+        fun setIfChanged(tag: String, value: String) {
+            if (getTag(tag) != value) {
+                setTag(tag, value)
+            }
+        }
+
         val baseDt = listOf(
             getTag("DateTimeOriginal"),
             getTag("DateTimeDigitized"),
@@ -482,9 +502,9 @@ object ExifAntiCheckEngine {
         }
 
         if (baseDt != null) {
-            setTag("DateTime", baseDt)
-            setTag("DateTimeOriginal", baseDt)
-            setTag("DateTimeDigitized", baseDt)
+            setIfChanged("DateTime", baseDt)
+            setIfChanged("DateTimeOriginal", baseDt)
+            setIfChanged("DateTimeDigitized", baseDt)
 
             val baseSubSec = listOf(
                 getTag("SubSecTimeOriginal"),
@@ -494,9 +514,9 @@ object ExifAntiCheckEngine {
                 raw?.trim()?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
             }
             if (baseSubSec != null) {
-                setTag("SubSecTime", baseSubSec)
-                setTag("SubSecTimeOriginal", baseSubSec)
-                setTag("SubSecTimeDigitized", baseSubSec)
+                setIfChanged("SubSecTime", baseSubSec)
+                setIfChanged("SubSecTimeOriginal", baseSubSec)
+                setIfChanged("SubSecTimeDigitized", baseSubSec)
             }
 
             val baseOffset = listOf(
@@ -507,9 +527,9 @@ object ExifAntiCheckEngine {
                 raw?.trim()?.takeIf { OFFSET_REGEX.matches(it) }
             } ?: formatSystemTimezoneOffset()
 
-            setTag("OffsetTime", baseOffset)
-            setTag("OffsetTimeOriginal", baseOffset)
-            setTag("OffsetTimeDigitized", baseOffset)
+            setIfChanged("OffsetTime", baseOffset)
+            setIfChanged("OffsetTimeOriginal", baseOffset)
+            setIfChanged("OffsetTimeDigitized", baseOffset)
         }
     }
 

@@ -111,7 +111,7 @@ data class SpoofConfig(
     val extSyncDigitalZoomReset: Boolean = true,
     val extSyncSensitivity: Boolean = true,
     val extSyncBrightness: Boolean = false,
-    val extSyncDatetimeSubsec: Boolean = true,
+    val extSyncDatetimeSubsec: Boolean = false,
 
     // Tab 3 - Group 4: Secondary Exposure & Lighting Tags (OPT_KEEP = pass-through sensor value)
     val extMaxAperture: String = "",
@@ -127,7 +127,15 @@ data class SpoofConfig(
     val extSaturation: String = OPT_KEEP,
     val extSharpness: String = OPT_KEEP,
     val extDigitalZoom: String = "",
-    val extColorSpace: String = OPT_KEEP
+    val extColorSpace: String = OPT_KEEP,
+
+    // Legacy TagMode.REMOVE preservation for migrated v2.0/v2.1 extended text tags
+    val extRemoveLensMake: Boolean? = null,
+    val extRemoveLensModel: Boolean? = null,
+    val extRemoveSoftware: Boolean? = null,
+    val extRemoveArtist: Boolean? = null,
+    val extRemoveCopyright: Boolean? = null,
+    val extRemoveUserComment: Boolean? = null
 ) {
     /**
      * Resolves clean watermark text (never prints brand separately and never duplicates brand prefix).
@@ -156,11 +164,14 @@ data class SpoofConfig(
     }
 
     /**
-     * Returns the active spoofed watermark device name only when Device Spoofing is enabled;
-     * returns empty string when Device Spoofing is OFF so native brand, logo, and model remain untouched.
+     * Returns the active spoofed watermark device name: when Device Spoofing is ON uses
+     * [resolveWatermarkDeviceName], otherwise honors an explicit [customWatermarkText] override.
      */
-    fun effectiveWatermarkDeviceName(): String =
-        if (deviceSpoofEnabled) resolveWatermarkDeviceName() else ""
+    fun effectiveWatermarkDeviceName(): String = when {
+        deviceSpoofEnabled -> resolveWatermarkDeviceName()
+        customWatermarkText.isNotBlank() -> customWatermarkText.trim()
+        else -> ""
+    }
 
     fun resolvedWatermarkLocationMode(): WatermarkLocationMode =
         WatermarkLocationMode.fromKey(watermarkLocationMode)
@@ -223,7 +234,7 @@ data class SpoofConfig(
         extSyncDigitalZoomReset = true,
         extSyncSensitivity = true,
         extSyncBrightness = false,
-        extSyncDatetimeSubsec = true,
+        extSyncDatetimeSubsec = false,
         extMaxAperture = "",
         extExposureProgram = OPT_KEEP,
         extExposureMode = OPT_KEEP,
@@ -237,11 +248,17 @@ data class SpoofConfig(
         extSaturation = OPT_KEEP,
         extSharpness = OPT_KEEP,
         extDigitalZoom = "",
-        extColorSpace = OPT_KEEP
+        extColorSpace = OPT_KEEP,
+        extRemoveLensMake = false,
+        extRemoveLensModel = false,
+        extRemoveSoftware = false,
+        extRemoveArtist = false,
+        extRemoveCopyright = false,
+        extRemoveUserComment = false
     )
 
     fun saveTo(prefs: SharedPreferences) {
-        prefs.edit()
+        val editor = prefs.edit()
             .putBoolean(KEY_ENABLED, enabled)
             .putBoolean(KEY_DEVICE_SPOOF_ENABLED, deviceSpoofEnabled)
             .putString(KEY_MAKE, make)
@@ -301,7 +318,14 @@ data class SpoofConfig(
             .putString(KEY_EXT_SHARPNESS, extSharpness)
             .putString(KEY_EXT_DIGITAL_ZOOM, extDigitalZoom)
             .putString(KEY_EXT_COLOR_SPACE, extColorSpace)
-            .commit()
+
+        saveMigratedRemoveFlag(prefs, editor, extLensMake, extRemoveLensMake, KEY_EXT_LENS_MAKE, KEY_EXT_LENS_MAKE_REMOVE, LEGACY_LENS_MAKE_MODE)
+        saveMigratedRemoveFlag(prefs, editor, extLensModel, extRemoveLensModel, KEY_EXT_LENS_MODEL, KEY_EXT_LENS_MODEL_REMOVE, LEGACY_LENS_MODEL_MODE)
+        saveMigratedRemoveFlag(prefs, editor, extSoftware, extRemoveSoftware, KEY_EXT_SOFTWARE, KEY_EXT_SOFTWARE_REMOVE, LEGACY_SOFTWARE_MODE)
+        saveMigratedRemoveFlag(prefs, editor, extArtist, extRemoveArtist, KEY_EXT_ARTIST, KEY_EXT_ARTIST_REMOVE, LEGACY_ARTIST_MODE)
+        saveMigratedRemoveFlag(prefs, editor, extCopyright, extRemoveCopyright, KEY_EXT_COPYRIGHT, KEY_EXT_COPYRIGHT_REMOVE, LEGACY_COPYRIGHT_MODE)
+        saveMigratedRemoveFlag(prefs, editor, extUserComment, extRemoveUserComment, KEY_EXT_USER_COMMENT, KEY_EXT_USER_COMMENT_REMOVE, LEGACY_USER_COMMENT_MODE)
+        editor.commit()
     }
 
     companion object {
@@ -436,6 +460,13 @@ data class SpoofConfig(
         const val KEY_EXT_COLOR_SPACE = "ext_color_space"
 
         // Legacy v2.0/v2.1 extended tag keys (for seamless migration)
+        const val KEY_EXT_LENS_MAKE_REMOVE = "ext_lens_make_remove"
+        const val KEY_EXT_LENS_MODEL_REMOVE = "ext_lens_model_remove"
+        const val KEY_EXT_SOFTWARE_REMOVE = "ext_software_remove"
+        const val KEY_EXT_ARTIST_REMOVE = "ext_artist_remove"
+        const val KEY_EXT_COPYRIGHT_REMOVE = "ext_copyright_remove"
+        const val KEY_EXT_USER_COMMENT_REMOVE = "ext_user_comment_remove"
+
         private const val LEGACY_SOFTWARE_MODE = "software_mode"
         private const val LEGACY_SOFTWARE_VAL = "software_val"
         private const val LEGACY_LENS_MAKE_MODE = "lens_make_mode"
@@ -466,7 +497,50 @@ data class SpoofConfig(
             }
         }
 
+        private fun readMigratedRemoveFlag(
+            prefs: SharedPreferences,
+            newKey: String,
+            removeKey: String,
+            legacyModeKey: String,
+            resolvedText: String
+        ): Boolean {
+            if (resolvedText.isNotBlank()) return false
+            if (prefs.contains(removeKey)) {
+                return prefs.getBoolean(removeKey, false)
+            }
+            if (!prefs.contains(newKey)) {
+                return TagMode.fromInt(prefs.getInt(legacyModeKey, 0)) == TagMode.REMOVE
+            }
+            return false
+        }
+
+        private fun saveMigratedRemoveFlag(
+            prefs: SharedPreferences,
+            editor: SharedPreferences.Editor,
+            textValue: String,
+            removeFlag: Boolean?,
+            newKey: String,
+            removeKey: String,
+            legacyModeKey: String
+        ) {
+            when {
+                textValue.isNotBlank() -> editor.putBoolean(removeKey, false)
+                removeFlag != null -> editor.putBoolean(removeKey, removeFlag)
+                !prefs.contains(removeKey) && !prefs.contains(newKey) -> {
+                    val legacyRemoved = TagMode.fromInt(prefs.getInt(legacyModeKey, 0)) == TagMode.REMOVE
+                    editor.putBoolean(removeKey, legacyRemoved)
+                }
+            }
+        }
+
         fun fromPrefs(prefs: SharedPreferences): SpoofConfig {
+            val extLensMake = readMigratedText(prefs, KEY_EXT_LENS_MAKE, LEGACY_LENS_MAKE_MODE, LEGACY_LENS_MAKE_VAL)
+            val extLensModel = readMigratedText(prefs, KEY_EXT_LENS_MODEL, LEGACY_LENS_MODEL_MODE, LEGACY_LENS_MODEL_VAL)
+            val extSoftware = readMigratedText(prefs, KEY_EXT_SOFTWARE, LEGACY_SOFTWARE_MODE, LEGACY_SOFTWARE_VAL)
+            val extArtist = readMigratedText(prefs, KEY_EXT_ARTIST, LEGACY_ARTIST_MODE, LEGACY_ARTIST_VAL)
+            val extCopyright = readMigratedText(prefs, KEY_EXT_COPYRIGHT, LEGACY_COPYRIGHT_MODE, LEGACY_COPYRIGHT_VAL)
+            val extUserComment = readMigratedText(prefs, KEY_EXT_USER_COMMENT, LEGACY_USER_COMMENT_MODE, LEGACY_USER_COMMENT_VAL)
+
             return SpoofConfig(
                 enabled = prefs.getBoolean(KEY_ENABLED, true),
                 deviceSpoofEnabled = prefs.getBoolean(KEY_DEVICE_SPOOF_ENABLED, true),
@@ -501,24 +575,24 @@ data class SpoofConfig(
                 extWatermarkFocalMode = WatermarkFocalMode.fromKey(
                     prefs.getString(KEY_EXT_WATERMARK_FOCAL_MODE, WatermarkFocalMode.PHYSICAL.key)
                 ).key,
-                extLensMake = readMigratedText(prefs, KEY_EXT_LENS_MAKE, LEGACY_LENS_MAKE_MODE, LEGACY_LENS_MAKE_VAL),
-                extLensModel = readMigratedText(prefs, KEY_EXT_LENS_MODEL, LEGACY_LENS_MODEL_MODE, LEGACY_LENS_MODEL_VAL),
+                extLensMake = extLensMake,
+                extLensModel = extLensModel,
                 extLensSpec = prefs.getString(KEY_EXT_LENS_SPEC, "").orEmpty(),
                 extLensSerial = prefs.getString(KEY_EXT_LENS_SERIAL, "").orEmpty(),
                 extBodySerial = prefs.getString(KEY_EXT_BODY_SERIAL, "").orEmpty(),
-                extSoftware = readMigratedText(prefs, KEY_EXT_SOFTWARE, LEGACY_SOFTWARE_MODE, LEGACY_SOFTWARE_VAL),
-                extArtist = readMigratedText(prefs, KEY_EXT_ARTIST, LEGACY_ARTIST_MODE, LEGACY_ARTIST_VAL),
-                extCopyright = readMigratedText(prefs, KEY_EXT_COPYRIGHT, LEGACY_COPYRIGHT_MODE, LEGACY_COPYRIGHT_VAL),
+                extSoftware = extSoftware,
+                extArtist = extArtist,
+                extCopyright = extCopyright,
                 extCameraOwner = prefs.getString(KEY_EXT_CAMERA_OWNER, "").orEmpty(),
                 extImageDescription = prefs.getString(KEY_EXT_IMAGE_DESCRIPTION, "").orEmpty(),
-                extUserComment = readMigratedText(prefs, KEY_EXT_USER_COMMENT, LEGACY_USER_COMMENT_MODE, LEGACY_USER_COMMENT_VAL),
+                extUserComment = extUserComment,
                 extSyncAperture = prefs.getBoolean(KEY_EXT_SYNC_APERTURE, true),
                 extSyncShutter = prefs.getBoolean(KEY_EXT_SYNC_SHUTTER, true),
                 extSyncFocal = prefs.getBoolean(KEY_EXT_SYNC_FOCAL, true),
                 extSyncDigitalZoomReset = prefs.getBoolean(KEY_EXT_SYNC_DIGITAL_ZOOM_RESET, true),
                 extSyncSensitivity = prefs.getBoolean(KEY_EXT_SYNC_SENSITIVITY, true),
                 extSyncBrightness = prefs.getBoolean(KEY_EXT_SYNC_BRIGHTNESS, false),
-                extSyncDatetimeSubsec = prefs.getBoolean(KEY_EXT_SYNC_DATETIME_SUBSEC, true),
+                extSyncDatetimeSubsec = prefs.getBoolean(KEY_EXT_SYNC_DATETIME_SUBSEC, false),
                 extMaxAperture = prefs.getString(KEY_EXT_MAX_APERTURE, "").orEmpty(),
                 extExposureProgram = prefs.getString(KEY_EXT_EXPOSURE_PROGRAM, OPT_KEEP).orEmpty().ifBlank { OPT_KEEP },
                 extExposureMode = prefs.getString(KEY_EXT_EXPOSURE_MODE, OPT_KEEP).orEmpty().ifBlank { OPT_KEEP },
@@ -532,7 +606,13 @@ data class SpoofConfig(
                 extSaturation = prefs.getString(KEY_EXT_SATURATION, OPT_KEEP).orEmpty().ifBlank { OPT_KEEP },
                 extSharpness = prefs.getString(KEY_EXT_SHARPNESS, OPT_KEEP).orEmpty().ifBlank { OPT_KEEP },
                 extDigitalZoom = prefs.getString(KEY_EXT_DIGITAL_ZOOM, "").orEmpty(),
-                extColorSpace = prefs.getString(KEY_EXT_COLOR_SPACE, OPT_KEEP).orEmpty().ifBlank { OPT_KEEP }
+                extColorSpace = prefs.getString(KEY_EXT_COLOR_SPACE, OPT_KEEP).orEmpty().ifBlank { OPT_KEEP },
+                extRemoveLensMake = readMigratedRemoveFlag(prefs, KEY_EXT_LENS_MAKE, KEY_EXT_LENS_MAKE_REMOVE, LEGACY_LENS_MAKE_MODE, extLensMake),
+                extRemoveLensModel = readMigratedRemoveFlag(prefs, KEY_EXT_LENS_MODEL, KEY_EXT_LENS_MODEL_REMOVE, LEGACY_LENS_MODEL_MODE, extLensModel),
+                extRemoveSoftware = readMigratedRemoveFlag(prefs, KEY_EXT_SOFTWARE, KEY_EXT_SOFTWARE_REMOVE, LEGACY_SOFTWARE_MODE, extSoftware),
+                extRemoveArtist = readMigratedRemoveFlag(prefs, KEY_EXT_ARTIST, KEY_EXT_ARTIST_REMOVE, LEGACY_ARTIST_MODE, extArtist),
+                extRemoveCopyright = readMigratedRemoveFlag(prefs, KEY_EXT_COPYRIGHT, KEY_EXT_COPYRIGHT_REMOVE, LEGACY_COPYRIGHT_MODE, extCopyright),
+                extRemoveUserComment = readMigratedRemoveFlag(prefs, KEY_EXT_USER_COMMENT, KEY_EXT_USER_COMMENT_REMOVE, LEGACY_USER_COMMENT_MODE, extUserComment)
             )
         }
     }
