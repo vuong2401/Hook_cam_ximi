@@ -200,6 +200,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cardHomeSummary: MaterialCardView
     private lateinit var ivHomeDeviceIcon: ImageView
     private lateinit var tvHomeSummaryLine1: TextView
+    private lateinit var tvHomeSummaryBrand: TextView
+    private lateinit var tvHomeSummaryModel: TextView
 
     private lateinit var cardHomeOptical: MaterialCardView
     private lateinit var tvHomeOpticalTitle: TextView
@@ -778,6 +780,8 @@ class MainActivity : AppCompatActivity() {
         cardHomeSummary = findViewById(R.id.cardHomeSummary)
         ivHomeDeviceIcon = findViewById(R.id.ivHomeDeviceIcon)
         tvHomeSummaryLine1 = findViewById(R.id.tvHomeSummaryLine1)
+        tvHomeSummaryBrand = findViewById(R.id.tvHomeSummaryBrand)
+        tvHomeSummaryModel = findViewById(R.id.tvHomeSummaryModel)
 
         cardHomeOptical = findViewById(R.id.cardHomeOptical)
         tvHomeOpticalTitle = findViewById(R.id.tvHomeOpticalTitle)
@@ -3760,6 +3764,11 @@ class MainActivity : AppCompatActivity() {
             tvHomeSummaryLine1.setTextColor(palette.onPrimaryContainer)
             tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
             tvHomeSummaryLine1.letterSpacing = 0.01f
+            val subTextColor = ColorUtils.setAlphaComponent(palette.onPrimaryContainer, 215)
+            tvHomeSummaryBrand.setTextColor(subTextColor)
+            tvHomeSummaryModel.setTextColor(subTextColor)
+            tvHomeSummaryBrand.visibility = View.VISIBLE
+            tvHomeSummaryModel.visibility = View.VISIBLE
         } else if (cfg.enabled) {
             val bg = if (customBgGlass) {
                 ColorUtils.setAlphaComponent(palette.secondaryContainer, subCardAlpha)
@@ -3772,6 +3781,8 @@ class MainActivity : AppCompatActivity() {
             tvHomeSummaryLine1.setTextColor(palette.onSecondaryContainer)
             tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             tvHomeSummaryLine1.letterSpacing = 0f
+            tvHomeSummaryBrand.visibility = View.GONE
+            tvHomeSummaryModel.visibility = View.GONE
         } else {
             val bg = if (customBgGlass) {
                 ColorUtils.setAlphaComponent(palette.surfaceContainerHigh, subCardAlpha)
@@ -3784,6 +3795,8 @@ class MainActivity : AppCompatActivity() {
             tvHomeSummaryLine1.setTextColor(palette.onSurfaceVariant)
             tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             tvHomeSummaryLine1.letterSpacing = 0f
+            tvHomeSummaryBrand.visibility = View.GONE
+            tvHomeSummaryModel.visibility = View.GONE
         }
     }
 
@@ -3792,6 +3805,8 @@ class MainActivity : AppCompatActivity() {
         val wmName = cfg.resolveWatermarkDeviceName().ifEmpty {
             cfg.model.ifEmpty { getString(R.string.home_optical_badge_off) }
         }
+        val brandText = cfg.make.trim().ifEmpty { "—" }
+        val modelText = cfg.model.trim().ifEmpty { "—" }
         val cameraBody = if (cfg.deviceSpoofEnabled) {
             LensCatalogRepository.resolveCameraBody(cfg.make, cfg.model)
         } else {
@@ -3803,10 +3818,12 @@ class MainActivity : AppCompatActivity() {
             tvHomeMasterBadge.text = getString(R.string.home_status_badge_on)
             tvHomeMasterBadge.setTextColor(palette.statusActiveFg)
             tvHomeMasterBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
-            tvHomeSummaryLine1.text = if (cfg.deviceSpoofEnabled) {
-                getString(R.string.home_summary_active, wmName)
+            if (cfg.deviceSpoofEnabled) {
+                tvHomeSummaryLine1.text = getString(R.string.home_summary_active, wmName)
+                tvHomeSummaryBrand.text = getString(R.string.home_summary_brand_fmt, brandText)
+                tvHomeSummaryModel.text = getString(R.string.home_summary_model_fmt, modelText)
             } else {
-                getString(R.string.home_summary_active_device_off)
+                tvHomeSummaryLine1.text = getString(R.string.home_summary_active_device_off)
             }
         } else {
             tvHomeMasterBadge.text = getString(R.string.home_status_badge_off)

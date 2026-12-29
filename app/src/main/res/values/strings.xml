@@ -28,6 +28,8 @@
     <string name="home_status_badge_on">Đang bật</string>
     <string name="home_status_badge_off">Đã tắt</string>
     <string name="home_summary_active">%1$s</string>
+    <string name="home_summary_brand_fmt">Hãng: %1$s</string>
+    <string name="home_summary_model_fmt">Model: %1$s</string>
     <string name="home_summary_active_device_off">Giữ nguyên hãng &amp; tên máy gốc</string>
     <string name="home_summary_inactive">Đã tắt • Giữ nguyên EXIF &amp; Watermark gốc</string>
 
