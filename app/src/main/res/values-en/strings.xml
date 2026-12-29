@@ -238,7 +238,7 @@
     <string name="ext_sync_datetime_title">Sync Timestamps, SubSec &amp; Timezone</string>
     <string name="ext_sync_datetime_sub">Keeps ModifyDate, DateTimeOriginal, CreateDate, SubSecTime*, and OffsetTime* 100% consistent.</string>
     <string name="privacy_strip_xiaomi_title">Strip Xiaomi Metadata (XiaomiModel / MakerNote)</string>
-    <string name="privacy_strip_xiaomi_subtitle">Keep OFF: syncs XiaomiProduct (XiaomiModel) to watermark text by default to preserve UltraHDR GainMap, Leica profiles, and HyperOS Gallery editing (micamedit).</string>
+    <string name="privacy_strip_xiaomi_subtitle">Keep OFF: syncs XiaomiProduct (XiaomiModel) to EXIF Model by default to preserve UltraHDR GainMap, Leica profiles, and HyperOS Gallery editing (micamedit).</string>
 
     <!-- Group 4: Secondary Capture & Lighting Parameters -->
     <string name="ext_g4_title">Capture &amp; Lighting Extras</string>

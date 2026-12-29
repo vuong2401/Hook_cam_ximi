@@ -238,7 +238,7 @@
     <string name="ext_sync_datetime_title">Đồng bộ Thời gian, Mili-giây &amp; Múi giờ</string>
     <string name="ext_sync_datetime_sub">Giữ nhất quán 100% giữa ModifyDate, DateTimeOriginal, CreateDate, SubSecTime* và OffsetTime*.</string>
     <string name="privacy_strip_xiaomi_title">Xóa siêu dữ liệu Xiaomi (XiaomiModel / MakerNote)</string>
-    <string name="privacy_strip_xiaomi_subtitle">Nên giữ TẮT: mặc định tự đồng bộ XiaomiProduct (XiaomiModel) theo tên Watermark để bảo toàn UltraHDR GainMap, màu Leica và sửa khung trong HyperOS Gallery (micamedit).</string>
+    <string name="privacy_strip_xiaomi_subtitle">Nên giữ TẮT: mặc định tự đồng bộ XiaomiProduct (XiaomiModel) theo Model EXIF để bảo toàn UltraHDR GainMap, màu Leica và sửa khung trong HyperOS Gallery (micamedit).</string>
 
     <!-- Group 4: Secondary Capture & Lighting Parameters -->
     <string name="ext_g4_title">Thông số chụp &amp; Ánh sáng phụ</string>
