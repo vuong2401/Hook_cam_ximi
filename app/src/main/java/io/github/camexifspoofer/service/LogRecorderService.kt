@@ -67,6 +67,7 @@ class LogRecorderService : Service() {
             "LSPosed",
             "CLOUD_WATER",
             "com.android.camera",
+            "com.miui.mediaeditor",
             "MiuiCamera",
             "FATAL EXCEPTION",
             "AndroidRuntime"

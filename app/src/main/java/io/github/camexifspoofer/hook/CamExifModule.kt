@@ -58,7 +58,8 @@ class CamExifModule : XposedModule() {
     companion object {
         private const val TAG = "CamExifSpoofer"
         private const val TARGET_PKG = "com.android.camera"
-        private const val CACHE_PREF_NAME = "cam_exif_dex_cache"
+        private const val MEDIA_EDITOR_PKG = MediaEditorWatermarkHook.TARGET_PKG
+        private const val CACHE_PREF_NAME = CamExifApp.CACHE_PREF_NAME
         private const val HIDDEN_EXIF_PLACEHOLDER = " "
         private const val CONFIG_CACHE_TTL_MS = 2_000L
         private const val LOCATION_REPLACEMENT_TTL_MS = 800L
@@ -257,11 +258,30 @@ class CamExifModule : XposedModule() {
     }
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
-        if (param.packageName != TARGET_PKG) {
-            runCatching { detach() }
-            return
+        when (param.packageName) {
+            TARGET_PKG -> {
+                if (!installed.compareAndSet(false, true)) return
+            }
+            MEDIA_EDITOR_PKG -> {
+                if (!installed.compareAndSet(false, true)) return
+                val cachePrefs = runCatching { getRemotePreferences(CACHE_PREF_NAME) }.getOrNull()
+                runCatching {
+                    MediaEditorWatermarkHook.install(
+                        param = param,
+                        cachePrefs = cachePrefs,
+                        readConfig = ::readConfig,
+                        tryHook = ::tryHook
+                    )
+                }.onFailure {
+                    Log.e(TAG, "MediaEditorWatermarkHook.install failed", it)
+                }
+                return
+            }
+            else -> {
+                runCatching { detach() }
+                return
+            }
         }
-        if (!installed.compareAndSet(false, true)) return
 
         val apkPath = param.applicationInfo.sourceDir
         val identity = runCatching { DexResolver.readApkIdentity(apkPath, TARGET_PKG) }

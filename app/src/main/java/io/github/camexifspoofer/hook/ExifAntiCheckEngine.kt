@@ -164,21 +164,18 @@ object ExifAntiCheckEngine {
         }
 
         // ==================== 2. XiaomiProduct (0x9A00 / XiaomiModel) & micamedit Safety ====================
-        // Preserve XiaomiProduct synced to clean watermark name by default so HyperOS Gallery (micamedit)
-        // keeps the custom watermark device name while retaining non-destructive Leica watermark editing
-        // & UltraHDR compatibility. Standard EXIF Model (0x0110) stays strictly synced to cleanModel above.
-        // When deviceSpoofEnabled is OFF and no custom watermark text is set, keep native XiaomiProduct untouched.
+        // Always keep XiaomiProduct synced strictly to cleanModel so HyperOS Gallery Details displays
+        // the exact EXIF Model (never custom watermark text). Custom watermark device names for
+        // micamedit editing are carried via XiaomiAuxiliaryInfo (0x889E -> waterName) and read by
+        // MediaEditorWatermarkHook.
         val wmName = cfg.effectiveWatermarkDeviceName()
         if (cfg.stripXiaomiTags) {
             removeTag("XiaomiProduct")
             removeTag("themeCustomize")
             removeTag("MakerNote")
             removeTag("XiaomiComment")
-        } else if (wmName.isNotEmpty() || (cfg.deviceSpoofEnabled && cleanModel.isNotEmpty())) {
-            val productName = wmName.ifBlank { cleanModel }
-            if (productName.isNotEmpty()) {
-                setTag("XiaomiProduct", productName)
-            }
+        } else if (cfg.deviceSpoofEnabled && cleanModel.isNotEmpty()) {
+            setTag("XiaomiProduct", cleanModel)
         }
 
         // ==================== 3. XiaomiAuxiliaryInfo (0x889E) Sync ====================
