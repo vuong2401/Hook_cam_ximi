@@ -58,10 +58,11 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:ellipsize="end"
+                android:letterSpacing="-0.01"
                 android:maxLines="1"
                 android:text="@string/app_name"
                 android:textColor="@color/md_theme_text_primary"
-                android:textSize="21sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -77,6 +78,12 @@
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
+
+        <View
+            android:id="@+id/divAppBarBottom"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/md_theme_card_stroke" />
     </com.google.android.material.appbar.AppBarLayout>
 
     <!-- 4-Tab Content Host -->
@@ -111,7 +118,7 @@
                     android:layout_marginBottom="12dp"
                     android:visibility="gone"
                     app:cardBackgroundColor="@color/status_inactive_bg"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/status_inactive_fg"
                     app:strokeWidth="1dp">
@@ -165,7 +172,9 @@
                             android:layout_marginTop="12dp"
                             android:text="@string/integrity_btn_open_github"
                             android:textColor="@color/md_theme_onPrimary"
-                            app:backgroundTint="@color/status_inactive_fg" />
+                            app:backgroundTint="@color/status_inactive_fg"
+                            app:cornerRadius="8dp"
+                            app:elevation="0dp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -176,7 +185,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -195,8 +204,8 @@
 
                             <ImageView
                                 android:id="@+id/ivMasterIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -232,7 +241,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -252,8 +261,8 @@
 
                             <ImageView
                                 android:id="@+id/ivDeviceInfoIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -420,8 +429,8 @@
 
                             <ImageView
                                 android:id="@+id/ivExtHwIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -466,7 +475,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
                             app:cardBackgroundColor="@color/md_theme_preview_bg"
-                            app:cardCornerRadius="12dp"
+                            app:cardCornerRadius="8dp"
                             app:cardElevation="0dp"
                             app:strokeColor="@color/md_theme_card_stroke"
                             app:strokeWidth="1dp">
@@ -489,8 +498,10 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
                             android:text="@string/ext_hw_btn_rescan"
-                            android:textColor="@color/md_theme_onPrimaryContainer"
-                            app:backgroundTint="@color/md_theme_primaryContainer" />
+                            android:textColor="@color/md_theme_text_primary"
+                            app:backgroundTint="@color/md_theme_secondaryContainer"
+                            app:cornerRadius="8dp"
+                            app:elevation="0dp" />
 
                         <View
                             android:id="@+id/divOverview2"
@@ -626,7 +637,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -645,8 +656,8 @@
 
                             <ImageView
                                 android:id="@+id/ivHomeStatusIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -698,8 +709,8 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
-                            app:cardBackgroundColor="@color/md_theme_primaryContainer"
-                            app:cardCornerRadius="16dp"
+                            app:cardBackgroundColor="@color/md_theme_preview_bg"
+                            app:cardCornerRadius="10dp"
                             app:cardElevation="0dp"
                             app:strokeWidth="1dp">
 
@@ -734,7 +745,7 @@
                                         android:ellipsize="end"
                                         android:letterSpacing="0.01"
                                         android:maxLines="2"
-                                        android:textColor="@color/md_theme_onPrimaryContainer"
+                                        android:textColor="@color/md_theme_text_primary"
                                         android:textSize="17.5sp"
                                         android:textStyle="bold" />
 
@@ -745,7 +756,7 @@
                                         android:layout_marginTop="3dp"
                                         android:ellipsize="end"
                                         android:maxLines="1"
-                                        android:textColor="@color/md_theme_onPrimaryContainer"
+                                        android:textColor="@color/md_theme_text_primary"
                                         android:textSize="12.5sp"
                                         android:visibility="gone" />
 
@@ -756,7 +767,7 @@
                                         android:layout_marginTop="1dp"
                                         android:ellipsize="end"
                                         android:maxLines="1"
-                                        android:textColor="@color/md_theme_onPrimaryContainer"
+                                        android:textColor="@color/md_theme_text_primary"
                                         android:textSize="12.5sp"
                                         android:visibility="gone" />
                                 </LinearLayout>
@@ -774,7 +785,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -793,8 +804,8 @@
 
                             <ImageView
                                 android:id="@+id/ivHomeOpticalIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -852,7 +863,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -871,8 +882,8 @@
 
                             <ImageView
                                 android:id="@+id/ivHomeGpsIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -927,7 +938,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -1010,7 +1021,7 @@
                             android:clickable="true"
                             android:focusable="true"
                             app:cardBackgroundColor="@color/md_theme_preview_bg"
-                            app:cardCornerRadius="14dp"
+                            app:cardCornerRadius="10dp"
                             app:cardElevation="0dp"
                             app:strokeColor="@color/md_theme_card_stroke"
                             app:strokeWidth="1dp">
@@ -1087,10 +1098,11 @@
                                 android:paddingEnd="12dp"
                                 android:singleLine="true"
                                 android:text="@string/about_btn_github"
-                                android:textColor="@color/md_theme_onPrimaryContainer"
+                                android:textColor="@color/md_theme_text_primary"
                                 android:textSize="13sp"
-                                app:backgroundTint="@color/md_theme_primaryContainer"
-                                app:cornerRadius="22dp" />
+                                app:backgroundTint="@color/md_theme_secondaryContainer"
+                                app:cornerRadius="8dp"
+                                app:elevation="0dp" />
 
                             <Space
                                 android:layout_width="10dp"
@@ -1113,8 +1125,9 @@
                                 android:text="@string/about_btn_gpl_license"
                                 android:textColor="@color/md_theme_primary"
                                 android:textSize="13sp"
-                                app:cornerRadius="22dp"
-                                app:strokeColor="@color/md_theme_primary" />
+                                app:cornerRadius="8dp"
+                                app:strokeColor="@color/md_theme_primary"
+                                app:elevation="0dp" />
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -1145,7 +1158,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -1164,8 +1177,8 @@
 
                             <ImageView
                                 android:id="@+id/ivDeviceSpoofIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -1212,8 +1225,10 @@
                                 android:layout_marginEnd="8dp"
                                 android:layout_weight="1"
                                 android:text="@string/spoof_btn_choose_preset"
-                                android:textColor="@color/md_theme_onPrimaryContainer"
-                                app:backgroundTint="@color/md_theme_primaryContainer" />
+                                android:textColor="@color/md_theme_text_primary"
+                                app:backgroundTint="@color/md_theme_secondaryContainer"
+                                app:cornerRadius="8dp"
+                                app:elevation="0dp" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnSavePreset"
@@ -1222,7 +1237,9 @@
                                 android:layout_height="wrap_content"
                                 android:text="@string/spoof_btn_save_preset"
                                 android:textColor="@color/md_theme_primary"
-                                app:strokeColor="@color/md_theme_primary" />
+                                app:strokeColor="@color/md_theme_primary"
+                                app:cornerRadius="8dp"
+                                app:elevation="0dp" />
                         </LinearLayout>
 
                         <com.google.android.material.textfield.TextInputLayout
@@ -1233,7 +1250,11 @@
                             android:layout_marginTop="12dp"
                             android:hint="@string/spoof_hint_make"
                             app:boxStrokeColor="@color/md_theme_outline"
-                            app:hintTextColor="@color/md_theme_primary">
+                            app:hintTextColor="@color/md_theme_primary"
+                            app:boxCornerRadiusBottomEnd="8dp"
+                            app:boxCornerRadiusBottomStart="8dp"
+                            app:boxCornerRadiusTopEnd="8dp"
+                            app:boxCornerRadiusTopStart="8dp">
 
                             <com.google.android.material.textfield.TextInputEditText
                                 android:id="@+id/etMake"
@@ -1251,7 +1272,11 @@
                             android:layout_marginTop="10dp"
                             android:hint="@string/spoof_hint_model"
                             app:boxStrokeColor="@color/md_theme_outline"
-                            app:hintTextColor="@color/md_theme_primary">
+                            app:hintTextColor="@color/md_theme_primary"
+                            app:boxCornerRadiusBottomEnd="8dp"
+                            app:boxCornerRadiusBottomStart="8dp"
+                            app:boxCornerRadiusTopEnd="8dp"
+                            app:boxCornerRadiusTopStart="8dp">
 
                             <com.google.android.material.textfield.TextInputEditText
                                 android:id="@+id/etModel"
@@ -1269,7 +1294,11 @@
                             android:layout_marginTop="10dp"
                             android:hint="@string/spoof_hint_custom_wm"
                             app:boxStrokeColor="@color/md_theme_outline"
-                            app:hintTextColor="@color/md_theme_primary">
+                            app:hintTextColor="@color/md_theme_primary"
+                            app:boxCornerRadiusBottomEnd="8dp"
+                            app:boxCornerRadiusBottomStart="8dp"
+                            app:boxCornerRadiusTopEnd="8dp"
+                            app:boxCornerRadiusTopStart="8dp">
 
                             <com.google.android.material.textfield.TextInputEditText
                                 android:id="@+id/etCustomWm"
@@ -1285,7 +1314,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
                             app:cardBackgroundColor="@color/md_theme_preview_bg"
-                            app:cardCornerRadius="12dp"
+                            app:cardCornerRadius="8dp"
                             app:cardElevation="0dp"
                             app:strokeColor="@color/md_theme_card_stroke"
                             app:strokeWidth="1dp">
@@ -1310,7 +1339,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -1329,8 +1358,8 @@
 
                             <ImageView
                                 android:id="@+id/ivOpticalIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -1379,7 +1408,11 @@
                                     android:layout_weight="1"
                                     android:hint="@string/spoof_hint_focal"
                                     app:boxStrokeColor="@color/md_theme_outline"
-                                    app:hintTextColor="@color/md_theme_primary">
+                                    app:hintTextColor="@color/md_theme_primary"
+                                    app:boxCornerRadiusBottomEnd="8dp"
+                                    app:boxCornerRadiusBottomStart="8dp"
+                                    app:boxCornerRadiusTopEnd="8dp"
+                                    app:boxCornerRadiusTopStart="8dp">
 
                                     <com.google.android.material.textfield.TextInputEditText
                                         android:id="@+id/etFocal35"
@@ -1399,7 +1432,11 @@
                                     android:layout_weight="1"
                                     android:hint="@string/spoof_hint_fnumber"
                                     app:boxStrokeColor="@color/md_theme_outline"
-                                    app:hintTextColor="@color/md_theme_primary">
+                                    app:hintTextColor="@color/md_theme_primary"
+                                    app:boxCornerRadiusBottomEnd="8dp"
+                                    app:boxCornerRadiusBottomStart="8dp"
+                                    app:boxCornerRadiusTopEnd="8dp"
+                                    app:boxCornerRadiusTopStart="8dp">
 
                                     <com.google.android.material.textfield.TextInputEditText
                                         android:id="@+id/etFNumber"
@@ -1419,7 +1456,7 @@
                                 android:clickable="true"
                                 android:focusable="true"
                                 app:cardBackgroundColor="@color/md_theme_preview_bg"
-                                app:cardCornerRadius="12dp"
+                                app:cardCornerRadius="8dp"
                                 app:cardElevation="0dp"
                                 app:strokeColor="@color/md_theme_card_stroke"
                                 app:strokeWidth="1dp">
@@ -1481,7 +1518,11 @@
                                     android:layout_weight="1"
                                     android:hint="@string/spoof_hint_exposure"
                                     app:boxStrokeColor="@color/md_theme_outline"
-                                    app:hintTextColor="@color/md_theme_primary">
+                                    app:hintTextColor="@color/md_theme_primary"
+                                    app:boxCornerRadiusBottomEnd="8dp"
+                                    app:boxCornerRadiusBottomStart="8dp"
+                                    app:boxCornerRadiusTopEnd="8dp"
+                                    app:boxCornerRadiusTopStart="8dp">
 
                                     <com.google.android.material.textfield.TextInputEditText
                                         android:id="@+id/etExposure"
@@ -1500,7 +1541,11 @@
                                     android:layout_weight="1"
                                     android:hint="@string/spoof_hint_iso"
                                     app:boxStrokeColor="@color/md_theme_outline"
-                                    app:hintTextColor="@color/md_theme_primary">
+                                    app:hintTextColor="@color/md_theme_primary"
+                                    app:boxCornerRadiusBottomEnd="8dp"
+                                    app:boxCornerRadiusBottomStart="8dp"
+                                    app:boxCornerRadiusTopEnd="8dp"
+                                    app:boxCornerRadiusTopStart="8dp">
 
                                     <com.google.android.material.textfield.TextInputEditText
                                         android:id="@+id/etIso"
@@ -1551,7 +1596,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -1570,8 +1615,8 @@
 
                             <ImageView
                                 android:id="@+id/ivSpoofGpsIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -1624,7 +1669,7 @@
                                 android:clickable="true"
                                 android:focusable="true"
                                 app:cardBackgroundColor="@color/md_theme_preview_bg"
-                                app:cardCornerRadius="12dp"
+                                app:cardCornerRadius="8dp"
                                 app:cardElevation="0dp"
                                 app:strokeColor="@color/md_theme_card_stroke"
                                 app:strokeWidth="1dp">
@@ -1708,7 +1753,11 @@
                                 android:hint="@string/privacy_wm_loc_custom_hint"
                                 android:visibility="gone"
                                 app:boxStrokeColor="@color/md_theme_outline"
-                                app:hintTextColor="@color/md_theme_primary">
+                                app:hintTextColor="@color/md_theme_primary"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etCustomLocation"
@@ -1769,9 +1818,11 @@
                                         android:layout_marginEnd="6dp"
                                         android:layout_weight="1"
                                         android:text="@string/gps_btn_quick_place"
-                                        android:textColor="@color/md_theme_onPrimaryContainer"
+                                        android:textColor="@color/md_theme_text_primary"
                                         android:textSize="12.5sp"
-                                        app:backgroundTint="@color/md_theme_primaryContainer" />
+                                        app:backgroundTint="@color/md_theme_secondaryContainer"
+                                        app:cornerRadius="8dp"
+                                        app:elevation="0dp" />
 
                                     <com.google.android.material.button.MaterialButton
                                         android:id="@+id/btnGpsPasteClipboard"
@@ -1783,7 +1834,9 @@
                                         android:text="@string/gps_btn_paste_latlng"
                                         android:textColor="@color/md_theme_primary"
                                         android:textSize="12.5sp"
-                                        app:strokeColor="@color/md_theme_primary" />
+                                        app:strokeColor="@color/md_theme_primary"
+                                        app:cornerRadius="8dp"
+                                        app:elevation="0dp" />
                                 </LinearLayout>
 
                                 <!-- Latitude & Longitude Inputs -->
@@ -1802,7 +1855,11 @@
                                         android:layout_weight="1"
                                         android:hint="@string/gps_hint_latitude"
                                         app:boxStrokeColor="@color/md_theme_outline"
-                                        app:hintTextColor="@color/md_theme_primary">
+                                        app:hintTextColor="@color/md_theme_primary"
+                                        app:boxCornerRadiusBottomEnd="8dp"
+                                        app:boxCornerRadiusBottomStart="8dp"
+                                        app:boxCornerRadiusTopEnd="8dp"
+                                        app:boxCornerRadiusTopStart="8dp">
 
                                         <com.google.android.material.textfield.TextInputEditText
                                             android:id="@+id/etGpsLatitude"
@@ -1822,7 +1879,11 @@
                                         android:layout_weight="1"
                                         android:hint="@string/gps_hint_longitude"
                                         app:boxStrokeColor="@color/md_theme_outline"
-                                        app:hintTextColor="@color/md_theme_primary">
+                                        app:hintTextColor="@color/md_theme_primary"
+                                        app:boxCornerRadiusBottomEnd="8dp"
+                                        app:boxCornerRadiusBottomStart="8dp"
+                                        app:boxCornerRadiusTopEnd="8dp"
+                                        app:boxCornerRadiusTopStart="8dp">
 
                                         <com.google.android.material.textfield.TextInputEditText
                                             android:id="@+id/etGpsLongitude"
@@ -1851,7 +1912,11 @@
                                         android:layout_weight="0.46"
                                         android:hint="@string/gps_hint_altitude"
                                         app:boxStrokeColor="@color/md_theme_outline"
-                                        app:hintTextColor="@color/md_theme_primary">
+                                        app:hintTextColor="@color/md_theme_primary"
+                                        app:boxCornerRadiusBottomEnd="8dp"
+                                        app:boxCornerRadiusBottomStart="8dp"
+                                        app:boxCornerRadiusTopEnd="8dp"
+                                        app:boxCornerRadiusTopStart="8dp">
 
                                         <com.google.android.material.textfield.TextInputEditText
                                             android:id="@+id/etGpsAltitude"
@@ -1872,7 +1937,7 @@
                                         android:clickable="true"
                                         android:focusable="true"
                                         app:cardBackgroundColor="@color/md_theme_preview_bg"
-                                        app:cardCornerRadius="12dp"
+                                        app:cardCornerRadius="8dp"
                                         app:cardElevation="0dp"
                                         app:strokeColor="@color/md_theme_card_stroke"
                                         app:strokeWidth="1dp">
@@ -1979,7 +2044,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -2002,8 +2067,8 @@
 
                             <ImageView
                                 android:id="@+id/ivExtGroup1Icon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -2111,7 +2176,7 @@
                                 android:clickable="true"
                                 android:focusable="true"
                                 app:cardBackgroundColor="@color/md_theme_preview_bg"
-                                app:cardCornerRadius="12dp"
+                                app:cardCornerRadius="8dp"
                                 app:cardElevation="0dp"
                                 app:strokeColor="@color/md_theme_card_stroke"
                                 app:strokeWidth="1dp">
@@ -2151,7 +2216,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
                                 app:cardBackgroundColor="@color/md_theme_preview_bg"
-                                app:cardCornerRadius="12dp"
+                                app:cardCornerRadius="8dp"
                                 app:cardElevation="0dp"
                                 app:strokeColor="@color/md_theme_card_stroke"
                                 app:strokeWidth="1dp">
@@ -2173,7 +2238,11 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="12dp"
-                                android:hint="@string/ext_hint_lens_make">
+                                android:hint="@string/ext_hint_lens_make"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtLensMake"
@@ -2188,7 +2257,11 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
-                                android:hint="@string/ext_hint_lens_model">
+                                android:hint="@string/ext_hint_lens_model"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtLensModel"
@@ -2203,7 +2276,11 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
-                                android:hint="@string/ext_hint_lens_spec">
+                                android:hint="@string/ext_hint_lens_spec"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtLensSpec"
@@ -2225,7 +2302,11 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginEnd="6dp"
                                     android:layout_weight="1"
-                                    android:hint="@string/ext_hint_lens_serial">
+                                    android:hint="@string/ext_hint_lens_serial"
+                                    app:boxCornerRadiusBottomEnd="8dp"
+                                    app:boxCornerRadiusBottomStart="8dp"
+                                    app:boxCornerRadiusTopEnd="8dp"
+                                    app:boxCornerRadiusTopStart="8dp">
 
                                     <com.google.android.material.textfield.TextInputEditText
                                         android:id="@+id/etExtLensSerial"
@@ -2241,7 +2322,11 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginStart="6dp"
                                     android:layout_weight="1"
-                                    android:hint="@string/ext_hint_body_serial">
+                                    android:hint="@string/ext_hint_body_serial"
+                                    app:boxCornerRadiusBottomEnd="8dp"
+                                    app:boxCornerRadiusBottomStart="8dp"
+                                    app:boxCornerRadiusTopEnd="8dp"
+                                    app:boxCornerRadiusTopStart="8dp">
 
                                     <com.google.android.material.textfield.TextInputEditText
                                         android:id="@+id/etExtBodySerial"
@@ -2257,7 +2342,11 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
-                                android:hint="@string/ext_hint_software">
+                                android:hint="@string/ext_hint_software"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtSoftware"
@@ -2276,7 +2365,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -2299,8 +2388,8 @@
 
                             <ImageView
                                 android:id="@+id/ivExtGroup2Icon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -2366,7 +2455,11 @@
                                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:hint="@string/ext_hint_artist">
+                                android:hint="@string/ext_hint_artist"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtArtist"
@@ -2381,7 +2474,11 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
-                                android:hint="@string/ext_hint_copyright">
+                                android:hint="@string/ext_hint_copyright"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtCopyright"
@@ -2396,7 +2493,11 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
-                                android:hint="@string/ext_hint_camera_owner">
+                                android:hint="@string/ext_hint_camera_owner"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtCameraOwner"
@@ -2411,7 +2512,11 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
-                                android:hint="@string/ext_hint_image_desc">
+                                android:hint="@string/ext_hint_image_desc"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtImageDesc"
@@ -2426,7 +2531,11 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
-                                android:hint="@string/ext_hint_user_comment">
+                                android:hint="@string/ext_hint_user_comment"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtUserComment"
@@ -2445,7 +2554,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -2468,8 +2577,8 @@
 
                             <ImageView
                                 android:id="@+id/ivExtGroup3Icon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -2699,7 +2808,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -2722,8 +2831,8 @@
 
                             <ImageView
                                 android:id="@+id/ivExtGroup4Icon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -2797,7 +2906,11 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginEnd="5dp"
                                     android:layout_weight="1"
-                                    android:hint="@string/ext_hint_max_aperture">
+                                    android:hint="@string/ext_hint_max_aperture"
+                                    app:boxCornerRadiusBottomEnd="8dp"
+                                    app:boxCornerRadiusBottomStart="8dp"
+                                    app:boxCornerRadiusTopEnd="8dp"
+                                    app:boxCornerRadiusTopStart="8dp">
 
                                     <com.google.android.material.textfield.TextInputEditText
                                         android:id="@+id/etExtMaxAperture"
@@ -2814,7 +2927,11 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginStart="5dp"
                                     android:layout_weight="1"
-                                    android:hint="@string/ext_hint_exposure_comp">
+                                    android:hint="@string/ext_hint_exposure_comp"
+                                    app:boxCornerRadiusBottomEnd="8dp"
+                                    app:boxCornerRadiusBottomStart="8dp"
+                                    app:boxCornerRadiusTopEnd="8dp"
+                                    app:boxCornerRadiusTopStart="8dp">
 
                                     <com.google.android.material.textfield.TextInputEditText
                                         android:id="@+id/etExtExposureComp"
@@ -2831,7 +2948,11 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
-                                android:hint="@string/ext_hint_digital_zoom">
+                                android:hint="@string/ext_hint_digital_zoom"
+                                app:boxCornerRadiusBottomEnd="8dp"
+                                app:boxCornerRadiusBottomStart="8dp"
+                                app:boxCornerRadiusTopEnd="8dp"
+                                app:boxCornerRadiusTopStart="8dp">
 
                                 <com.google.android.material.textfield.TextInputEditText
                                     android:id="@+id/etExtDigitalZoom"
@@ -2859,7 +2980,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="16dp"
+                    app:cardCornerRadius="10dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -2878,8 +2999,8 @@
 
                             <ImageView
                                 android:id="@+id/ivExtRawNoteIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -2916,7 +3037,9 @@
                     android:layout_marginBottom="4dp"
                     android:text="@string/ext_btn_reset_tab3"
                     android:textColor="@color/md_theme_primary"
-                    app:strokeColor="@color/md_theme_primary" />
+                    app:strokeColor="@color/md_theme_primary"
+                    app:cornerRadius="8dp"
+                    app:elevation="0dp" />
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
 
@@ -2944,7 +3067,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -2963,8 +3086,8 @@
 
                             <ImageView
                                 android:id="@+id/ivSettingsAppearanceIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -3103,7 +3226,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -3122,8 +3245,8 @@
 
                             <ImageView
                                 android:id="@+id/ivSettingsLiquidGlassIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -3266,7 +3389,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -3285,8 +3408,8 @@
 
                             <ImageView
                                 android:id="@+id/ivSettingsCustomBgIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -3329,8 +3452,10 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
                             android:text="@string/settings_btn_pick_bg"
-                            android:textColor="@color/md_theme_onPrimaryContainer"
-                            app:backgroundTint="@color/md_theme_primaryContainer" />
+                            android:textColor="@color/md_theme_text_primary"
+                            app:backgroundTint="@color/md_theme_secondaryContainer"
+                            app:cornerRadius="8dp"
+                            app:elevation="0dp" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -3349,7 +3474,9 @@
                                 android:text="@string/btn_recrop_bg"
                                 android:textColor="@color/md_theme_primary"
                                 android:visibility="gone"
-                                app:strokeColor="@color/md_theme_primary" />
+                                app:strokeColor="@color/md_theme_primary"
+                                app:cornerRadius="8dp"
+                                app:elevation="0dp" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnRemoveCustomBg"
@@ -3360,7 +3487,9 @@
                                 android:enabled="false"
                                 android:text="@string/settings_btn_remove_bg"
                                 android:textColor="@color/md_theme_primary"
-                                app:strokeColor="@color/md_theme_primary" />
+                                app:strokeColor="@color/md_theme_primary"
+                                app:cornerRadius="8dp"
+                                app:elevation="0dp" />
                         </LinearLayout>
 
                         <View
@@ -3469,7 +3598,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -3488,8 +3617,8 @@
 
                             <ImageView
                                 android:id="@+id/ivSettingsColorIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -3629,7 +3758,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
                     app:cardBackgroundColor="@color/md_theme_card"
-                    app:cardCornerRadius="20dp"
+                    app:cardCornerRadius="8dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/md_theme_card_stroke"
                     app:strokeWidth="1dp">
@@ -3648,8 +3777,8 @@
 
                             <ImageView
                                 android:id="@+id/ivSettingsDiagnosticsIcon"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="12dp"
                                 android:contentDescription="@null"
                                 android:padding="7dp"
@@ -3692,11 +3821,13 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
                             android:text="@string/settings_btn_start_log"
-                            android:textColor="@color/md_theme_onPrimaryContainer"
-                            app:backgroundTint="@color/md_theme_primaryContainer"
+                            android:textColor="@color/md_theme_text_primary"
+                            app:backgroundTint="@color/md_theme_secondaryContainer"
                             app:icon="@drawable/ic_record_dot"
                             app:iconGravity="textStart"
-                            app:iconTint="@color/md_theme_onPrimaryContainer" />
+                            app:iconTint="@color/md_theme_primary"
+                            app:cornerRadius="8dp"
+                            app:elevation="0dp" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnClearDexCache"
@@ -3706,7 +3837,9 @@
                             android:layout_marginTop="8dp"
                             android:text="@string/settings_btn_clear_dex_cache"
                             android:textColor="@color/md_theme_primary"
-                            app:strokeColor="@color/md_theme_primary" />
+                            app:strokeColor="@color/md_theme_primary"
+                            app:cornerRadius="8dp"
+                            app:elevation="0dp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
@@ -3728,7 +3861,12 @@
         android:visibility="gone"
         app:backgroundTint="@color/md_theme_primary"
         app:icon="@drawable/ic_save"
-        app:iconTint="@color/md_theme_onPrimary" />
+        app:iconTint="@color/md_theme_onPrimary"
+        android:outlineProvider="none"
+        app:cornerRadius="10dp"
+        app:elevation="0dp"
+        app:hoveredFocusedTranslationZ="0dp"
+        app:pressedTranslationZ="0dp" />
 
     <!-- Interactive Draggable Liquid Glass / Docked Bottom Navigation Bar -->
     <io.github.camexifspoofer.ui.LiquidGlassNavBar

@@ -9,7 +9,6 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
@@ -41,10 +40,10 @@ import androidx.dynamicanimation.animation.SpringForce
 import kotlin.math.abs
 
 /**
- * Interactive draggable Liquid Glass bottom navigation bar (BakaSU / iOS style).
+ * Interactive draggable frosted-matte bottom navigation bar (Stripe hairline style, zero glow).
  *
- * - Floating mode ON: centered capsule with specular glass rim, real-time API 31+ RenderEffect
- *   backdrop blur, draggable spring pill indicator with lift/stretch feel & haptic ticks.
+ * - Floating mode ON: centered 14dp rounded container with crisp 1dp structural hairline,
+ *   real-time API 31+ RenderEffect backdrop blur, draggable spring tab indicator & haptic ticks.
  * - Floating mode OFF: collapses cleanly to a standard full-width docked bottom bar.
  */
 class LiquidGlassNavBar @JvmOverloads constructor(
@@ -143,7 +142,7 @@ class LiquidGlassNavBar @JvmOverloads constructor(
 
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                val radius = if (floatingMode) view.height / 2f else 0f
+                val radius = if (floatingMode) dpFloat(FLOATING_BAR_RADIUS_DP) else 0f
                 outline.setRoundRect(0, 0, view.width, view.height, radius)
             }
         }
@@ -287,10 +286,11 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         dockedBottomInsetPx = dockedBottomInset.coerceAtLeast(0)
 
         clipToOutline = floatingMode
-        elevation = if (floatingMode) dp(8).toFloat() else 0f
+        // Zero drop-shadow glow: Stripe crisp 1dp border handles separation cleanly
+        elevation = 0f
 
         if (floatingMode) {
-            val pad = dp(6)
+            val pad = dp(5)
             contentFrame.setPadding(pad, pad, pad, pad)
             topDividerView.visibility = View.GONE
         } else {
@@ -368,29 +368,17 @@ class LiquidGlassNavBar @JvmOverloads constructor(
             releaseBlurBitmap()
         }
 
-        // 2. Surface tint / frosted glass fill
+        // 2. Crisp flat matte surface fill (zero glossy sheen / glow)
         if (useGlass) {
-            val alpha = ((glassOpacityPercent / 100f) * 255f).toInt().coerceIn(24, 245)
-            val baseColor = p.surfaceContainerHigh
-            val topColor = if (p.isDark) {
-                ColorUtils.blendARGB(baseColor, Color.WHITE, 0.08f)
-            } else {
-                ColorUtils.blendARGB(baseColor, Color.WHITE, 0.24f)
-            }
-            val bottomColor = baseColor
-            glassTintView.background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    ColorUtils.setAlphaComponent(topColor, alpha),
-                    ColorUtils.setAlphaComponent(bottomColor, (alpha * 0.92f).toInt().coerceIn(20, 245))
-                )
-            )
+            val alpha = ((glassOpacityPercent / 100f) * 255f).toInt().coerceIn(32, 245)
+            glassTintView.background = null
+            glassTintView.setBackgroundColor(ColorUtils.setAlphaComponent(p.surfaceContainer, alpha))
         } else {
             glassTintView.background = null
-            glassTintView.setBackgroundColor(if (floatingMode) p.surfaceContainerHigh else p.surfaceContainer)
+            glassTintView.setBackgroundColor(p.surfaceContainer)
         }
 
-        // 3. Active pill drawable (with specular highlight when Liquid Glass is active)
+        // 3. Active tab pill drawable (crisp 1dp hairline, zero specular glow)
         updatePillBackground()
 
         // 4. Tab icon/label tints
@@ -409,47 +397,23 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         val p = palette ?: return
         val h = pillIndicator.height.takeIf { it > 0 } ?: dp(48)
         lastPillBgHeight = h
-        val radius = h / 2f
+        val radius = dpFloat(ACTIVE_PILL_RADIUS_DP)
         val useGlass = floatingMode && liquidGlassEnabled
 
-        if (useGlass) {
-            // Luminous liquid glass pill that visibly reacts to Glass Opacity and press/drag state
-            val baseAlpha = (glassOpacityPercent * 1.15f + 22f).coerceIn(36f, 95f) / 100f
-            val liftBoost = if (isPillLifted) 0.14f else 0f
-            val fillAlpha = ((baseAlpha + liftBoost).coerceIn(0.32f, 0.96f) * 255f).toInt()
-
-            val topTint = if (p.isDark) {
-                ColorUtils.blendARGB(p.secondaryContainer, Color.WHITE, if (isPillLifted) 0.22f else 0.12f)
-            } else {
-                ColorUtils.blendARGB(p.secondaryContainer, Color.WHITE, if (isPillLifted) 0.34f else 0.20f)
-            }
-            val bottomTint = p.secondaryContainer
-
-            val strokeAlpha = when {
-                isPillLifted && !p.isDark -> 235
-                isPillLifted && p.isDark -> 165
-                !p.isDark -> 185
-                else -> 95
-            }
-            val strokeColor = ColorUtils.setAlphaComponent(Color.WHITE, strokeAlpha)
-
-            pillIndicator.background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    ColorUtils.setAlphaComponent(topTint, fillAlpha),
-                    ColorUtils.setAlphaComponent(bottomTint, (fillAlpha * 0.90f).toInt().coerceIn(30, 245))
-                )
-            ).apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = radius
-                setStroke(dp(1), strokeColor)
-            }
+        val fillColor = if (useGlass) {
+            val baseAlpha = (glassOpacityPercent * 1.08f + 24f).coerceIn(48f, 96f) / 100f
+            val liftBoost = if (isPillLifted) 0.08f else 0f
+            val fillAlpha = ((baseAlpha + liftBoost).coerceIn(0.48f, 0.98f) * 255f).toInt()
+            ColorUtils.setAlphaComponent(p.secondaryContainer, fillAlpha)
         } else {
-            pillIndicator.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = radius
-                setColor(p.secondaryContainer)
-            }
+            p.secondaryContainer
+        }
+
+        pillIndicator.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(fillColor)
+            setStroke(dp(1), p.outlineVariant)
         }
     }
 
@@ -549,47 +513,17 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         val strokePx = dpFloat(1f)
         val halfStroke = strokePx / 2f
         rimRect.set(halfStroke, halfStroke, width - halfStroke, height - halfStroke)
-        val cornerRadius = (height - strokePx) / 2f
+        val cornerRadius = dpFloat(FLOATING_BAR_RADIUS_DP) - halfStroke
 
-        if (liquidGlassEnabled) {
-            if (cachedRimHeight != height || cachedRimDark != p.isDark || !cachedRimLiquid) {
-                val topHighlight = if (p.isDark) {
-                    Color.argb(128, 255, 255, 255)
-                } else {
-                    Color.argb(235, 255, 255, 255)
-                }
-                val midColor = if (p.isDark) {
-                    Color.argb(44, 255, 255, 255)
-                } else {
-                    Color.argb(110, 255, 255, 255)
-                }
-                val bottomEdge = if (p.isDark) {
-                    ColorUtils.setAlphaComponent(p.outlineVariant, 140)
-                } else {
-                    ColorUtils.setAlphaComponent(p.outline, 72)
-                }
-                rimPaint.shader = LinearGradient(
-                    0f, 0f, 0f, height.toFloat(),
-                    intArrayOf(topHighlight, midColor, bottomEdge),
-                    floatArrayOf(0f, 0.45f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                rimPaint.strokeWidth = strokePx
-                cachedRimHeight = height
-                cachedRimDark = p.isDark
-                cachedRimLiquid = true
-            }
-            canvas.drawRoundRect(rimRect, cornerRadius, cornerRadius, rimPaint)
-        } else {
-            if (cachedRimLiquid || cachedRimStrokeColor != p.outlineVariant) {
-                rimPaint.shader = null
-                rimPaint.color = p.outlineVariant
-                rimPaint.strokeWidth = strokePx
-                cachedRimLiquid = false
-                cachedRimStrokeColor = p.outlineVariant
-            }
-            canvas.drawRoundRect(rimRect, cornerRadius, cornerRadius, rimPaint)
+        // Flat crisp 1dp structural border (zero glossy white specular rim glow)
+        if (cachedRimLiquid || cachedRimStrokeColor != p.outlineVariant) {
+            rimPaint.shader = null
+            rimPaint.color = p.outlineVariant
+            rimPaint.strokeWidth = strokePx
+            cachedRimLiquid = false
+            cachedRimStrokeColor = p.outlineVariant
         }
+        canvas.drawRoundRect(rimRect, cornerRadius, cornerRadius, rimPaint)
     }
 
     // ==================== Interactive Tap & Horizontal Drag Physics ====================
@@ -740,16 +674,19 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         }
 
         val pillCenter = pillX + slotW / 2f
-        val activeColor = p.onSecondaryContainer
+        // 10% primary accent on active tab icon, crisp deep ink on label, 30% slate on inactive
+        val activeIconColor = p.primary
+        val activeTextColor = p.onSurface
         val inactiveColor = p.onSurfaceVariant
 
         tabSlots.forEachIndexed { idx, slot ->
             val slotCenter = idx * slotW + slotW / 2f
             val dist = abs(pillCenter - slotCenter) / slotW
             val weight = (1f - dist).coerceIn(0f, 1f)
-            val blended = ColorUtils.blendARGB(inactiveColor, activeColor, weight)
-            ImageViewCompat.setImageTintList(slot.icon, ColorStateList.valueOf(blended))
-            slot.label.setTextColor(blended)
+            val iconColor = ColorUtils.blendARGB(inactiveColor, activeIconColor, weight)
+            val textColor = ColorUtils.blendARGB(inactiveColor, activeTextColor, weight)
+            ImageViewCompat.setImageTintList(slot.icon, ColorStateList.valueOf(iconColor))
+            slot.label.setTextColor(textColor)
             slot.label.setTypeface(null, if (weight >= 0.5f) Typeface.BOLD else Typeface.NORMAL)
         }
     }
@@ -758,9 +695,11 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         val p = palette ?: return
         tabSlots.forEachIndexed { idx, slot ->
             val active = idx == activeIdx
-            val color = if (active) p.onSecondaryContainer else p.onSurfaceVariant
-            ImageViewCompat.setImageTintList(slot.icon, ColorStateList.valueOf(color))
-            slot.label.setTextColor(color)
+            ImageViewCompat.setImageTintList(
+                slot.icon,
+                ColorStateList.valueOf(if (active) p.primary else p.onSurfaceVariant)
+            )
+            slot.label.setTextColor(if (active) p.onSurface else p.onSurfaceVariant)
             slot.label.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
         }
     }
@@ -887,8 +826,10 @@ class LiquidGlassNavBar @JvmOverloads constructor(
 
     companion object {
         private const val BLUR_DOWNSCALE_FACTOR = 0.2f
-        private const val PILL_SPRING_STIFFNESS = 550f
-        private const val PILL_SPRING_DAMPING = 0.72f
-        private const val PILL_LIFT_SCALE = 1.07f
+        private const val PILL_SPRING_STIFFNESS = 580f
+        private const val PILL_SPRING_DAMPING = 0.78f
+        private const val PILL_LIFT_SCALE = 1.02f
+        private const val FLOATING_BAR_RADIUS_DP = 14f
+        private const val ACTIVE_PILL_RADIUS_DP = 10f
     }
 }

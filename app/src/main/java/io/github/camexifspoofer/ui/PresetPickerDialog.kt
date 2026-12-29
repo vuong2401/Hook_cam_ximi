@@ -169,8 +169,12 @@ object PresetPickerDialog {
             com.google.android.material.R.attr.materialButtonOutlinedStyle
         ).apply {
             setText(R.string.preset_delete_custom_btn)
-            setTextColor(palette.primary)
-            strokeColor = ColorStateList.valueOf(palette.primary)
+            setTextColor(palette.statusInactiveFg)
+            strokeWidth = dp(1)
+            strokeColor = ColorStateList.valueOf(palette.outlineVariant)
+            cornerRadius = dp(8)
+            elevation = 0f
+            stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -449,21 +453,27 @@ object PresetPickerDialog {
         }
 
         if (spec.iconRes != null) {
-            val badgeSize = dp(40)
+            val badgeSize = dp(38)
             val iconBadge = FrameLayout(context).apply {
                 layoutParams = LinearLayout.LayoutParams(badgeSize, badgeSize).apply {
                     marginEnd = dp(14)
                 }
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(8).toFloat()
                     setColor(
-                        if (spec.selected) ColorUtils.setAlphaComponent(palette.primary, 36)
-                        else palette.surfaceContainerHighest
+                        if (spec.selected) palette.primaryContainer
+                        else palette.surfaceContainerHigh
+                    )
+                    setStroke(
+                        dp(1),
+                        if (spec.selected) ColorUtils.setAlphaComponent(palette.primary, 96)
+                        else palette.outlineVariant
                     )
                 }
             }
             iconBadge.addView(ImageView(context).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
                 setImageResource(spec.iconRes)
                 imageTintList = ColorStateList.valueOf(
                     if (spec.selected) palette.primary else palette.onSurfaceVariant

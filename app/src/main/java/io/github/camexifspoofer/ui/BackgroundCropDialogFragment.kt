@@ -255,7 +255,9 @@ class BackgroundCropDialogFragment : DialogFragment() {
             isAllCaps = false
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
-            cornerRadius = dp(999)
+            cornerRadius = dp(10)
+            elevation = 0f
+            stateListAnimator = null
             backgroundTintList = ColorStateList.valueOf(palette.primary)
             setTextColor(palette.onPrimary)
             insetTop = 0

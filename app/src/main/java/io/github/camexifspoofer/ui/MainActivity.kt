@@ -1147,7 +1147,7 @@ class MainActivity : AppCompatActivity() {
                 ).apply {
                     if (idx > 0) topMargin = dp(8)
                 }
-                radius = dp(12).toFloat()
+                radius = dp(8).toFloat()
                 cardElevation = 0f
                 strokeWidth = dp(1)
                 isClickable = true
@@ -1465,27 +1465,24 @@ class MainActivity : AppCompatActivity() {
             val subCardAlpha = (cardAlpha * 0.92f).toInt().coerceIn(52, 238)
             val cardBg = ColorUtils.setAlphaComponent(p.surfaceContainer, cardAlpha)
             val subBg = ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha)
-            val specularOutline = if (p.isDark) {
-                Color.argb(68, 255, 255, 255)
-            } else {
-                Color.argb(156, 255, 255, 255)
-            }
+            // Zero bright white specular glow — clean neutral hairline outline only
+            val glassHairline = ColorUtils.setAlphaComponent(p.outlineVariant, if (p.isDark) 210 else 225)
             surfaceCards.forEach { card ->
                 card.setCardBackgroundColor(cardBg)
-                card.strokeColor = specularOutline
+                card.strokeColor = glassHairline
             }
             cardHomeIntegrityWarning.setCardBackgroundColor(ColorUtils.setAlphaComponent(p.statusInactiveBg, 224))
             cardHomeIntegrityWarning.strokeColor = ColorUtils.setAlphaComponent(p.statusInactiveFg, 140)
             cardWmPreview.setCardBackgroundColor(subBg)
-            cardWmPreview.strokeColor = specularOutline
+            cardWmPreview.strokeColor = glassHairline
             subPickerCards.forEach { sub ->
                 sub.setCardBackgroundColor(subBg)
-                sub.strokeColor = specularOutline
+                sub.strokeColor = glassHairline
             }
-            cardAboutSha256.setCardBackgroundColor(if (p.isDark) 0x38000000 else 0x14000000)
-            cardAboutSha256.strokeColor = if (p.isDark) 0x33FFFFFF else 0x1F000000
+            cardAboutSha256.setCardBackgroundColor(subBg)
+            cardAboutSha256.strokeColor = glassHairline
             btnAboutLicense.backgroundTintList = ColorStateList.valueOf(
-                if (p.isDark) 0x26000000 else ColorUtils.setAlphaComponent(Color.WHITE, 0x59)
+                ColorUtils.setAlphaComponent(p.surfaceContainer, (cardAlpha * 0.85f).toInt().coerceIn(48, 220))
             )
         } else {
             surfaceCards.forEach { card ->
@@ -1547,19 +1544,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         tvAppBarTitle.setTextColor(p.onSurface)
-        tvAppBarBadge.setTextColor(p.onSecondaryContainer)
-        tvAppBarBadge.background = pillDrawable(p.secondaryContainer, dp(999))
+        tvAppBarBadge.setTextColor(p.onSurfaceVariant)
+        tvAppBarBadge.background = pillDrawable(p.secondaryContainer, dp(6)).apply {
+            setStroke(dp(1), p.outlineVariant)
+        }
+        findViewById<View>(R.id.divAppBarBottom)?.setBackgroundColor(p.outlineVariant)
 
         tvWatermarkPreview.setTextColor(p.onSurface)
         tvExtHwSummary.setTextColor(p.onSurface)
         tvExtAutoLensPreview.setTextColor(p.onSurface)
         tvExtWmFocalModeLabel.setTextColor(p.onSurfaceVariant)
-        tvExtWmFocalModeValue.setTextColor(p.primary)
+        tvExtWmFocalModeValue.setTextColor(p.onSurface)
         tvFocalCalcModeLabel.setTextColor(p.onSurfaceVariant)
-        tvFocalCalcModeValue.setTextColor(p.primary)
+        tvFocalCalcModeValue.setTextColor(p.onSurface)
         tvFocalPreview.setTextColor(p.onSurfaceVariant)
         tvWmLocationModeLabel.setTextColor(p.onSurfaceVariant)
-        tvWmLocationModeValue.setTextColor(p.primary)
+        tvWmLocationModeValue.setTextColor(p.onSurface)
         tvWmLocationDetailLabel.setTextColor(p.onSurfaceVariant)
         tvGpsMethodLabel.setTextColor(p.onSurfaceVariant)
         styleFilterChip(chipWmLocationFull, p)
@@ -1637,14 +1637,16 @@ class MainActivity : AppCompatActivity() {
         )
         secondaryTexts.forEach { it.setTextColor(p.onSurfaceVariant) }
 
-        val accentTexts = listOf(
-            tvInfoModule,
+        // Strict 60-30-10: keep Settings value readouts & module version in crisp 30% structural ink/slate
+        // instead of scattering 10% red accent across dozens of static labels
+        tvInfoModule.setTextColor(p.onSurface)
+        val settingsReadouts = listOf(
             tvSettingLanguageValue, tvSettingThemeValue,
             tvGlassOpacityValue, tvGlassBlurValue,
             tvCustomBgStatus, tvBgBlurValue, tvBgDimValue,
             tvSettingColorSpecValue, tvSettingPaletteStyleValue
         )
-        accentTexts.forEach { it.setTextColor(p.primary) }
+        settingsReadouts.forEach { it.setTextColor(p.onSurfaceVariant) }
 
         val dividers = listOf(
             R.id.divStatusRow, R.id.divInfo1, R.id.divInfo2, R.id.divInfo3,
@@ -1732,6 +1734,11 @@ class MainActivity : AppCompatActivity() {
         fabSave.backgroundTintList = ColorStateList.valueOf(p.primary)
         fabSave.setTextColor(p.onPrimary)
         fabSave.iconTint = ColorStateList.valueOf(p.onPrimary)
+        fabSave.elevation = 0f
+        fabSave.compatElevation = 0f
+        fabSave.hoveredFocusedTranslationZ = 0f
+        fabSave.pressedTranslationZ = 0f
+        fabSave.stateListAnimator = null
 
         applySurfaceAndCardAppearance()
         updateGpsMethodUi()
@@ -1747,7 +1754,9 @@ class MainActivity : AppCompatActivity() {
         slider.thumbTintList = ColorStateList.valueOf(p.primary)
         slider.trackActiveTintList = ColorStateList.valueOf(p.primary)
         slider.trackInactiveTintList = ColorStateList.valueOf(p.surfaceContainerHighest)
-        slider.haloTintList = ColorStateList.valueOf(ColorUtils.setAlphaComponent(p.primary, 48))
+        // Zero halo glow around slider thumb
+        slider.haloRadius = 0
+        slider.haloTintList = ColorStateList.valueOf(Color.TRANSPARENT)
     }
 
     private fun styleSwitch(sw: MaterialSwitch, p: ThemePalette) {
@@ -1758,7 +1767,7 @@ class MainActivity : AppCompatActivity() {
         )
         sw.thumbTintList = ColorStateList(states, intArrayOf(p.onPrimary, p.outline))
         sw.trackTintList = ColorStateList(states, intArrayOf(p.primary, p.surfaceContainerHighest))
-        sw.trackDecorationTintList = ColorStateList(states, intArrayOf(Color.TRANSPARENT, p.outline))
+        sw.trackDecorationTintList = ColorStateList(states, intArrayOf(Color.TRANSPARENT, p.outlineVariant))
     }
 
     private fun styleFilterChip(chip: Chip, p: ThemePalette) {
@@ -1766,11 +1775,15 @@ class MainActivity : AppCompatActivity() {
             intArrayOf(android.R.attr.state_checked),
             intArrayOf(-android.R.attr.state_checked)
         )
-        chip.chipBackgroundColor = ColorStateList(states, intArrayOf(p.secondaryContainer, p.surfaceContainerHigh))
-        chip.chipStrokeColor = ColorStateList(states, intArrayOf(Color.TRANSPARENT, p.outlineVariant))
+        chip.chipBackgroundColor = ColorStateList(states, intArrayOf(p.primaryContainer, p.surfaceContainerHigh))
+        chip.chipStrokeColor = ColorStateList(
+            states,
+            intArrayOf(ColorUtils.setAlphaComponent(p.primary, 130), p.outlineVariant)
+        )
         chip.chipStrokeWidth = dp(1).toFloat()
-        chip.setTextColor(ColorStateList(states, intArrayOf(p.onSecondaryContainer, p.onSurfaceVariant)))
-        chip.checkedIconTint = ColorStateList.valueOf(p.onSecondaryContainer)
+        chip.chipCornerRadius = dp(6).toFloat()
+        chip.setTextColor(ColorStateList(states, intArrayOf(p.primary, p.onSurfaceVariant)))
+        chip.checkedIconTint = ColorStateList.valueOf(p.primary)
     }
 
     private fun styleTextInput(til: TextInputLayout, et: TextInputEditText, p: ThemePalette) {
@@ -1782,19 +1795,30 @@ class MainActivity : AppCompatActivity() {
             intArrayOf(-android.R.attr.state_enabled),
             intArrayOf()
         )
-        til.setBoxStrokeColorStateList(ColorStateList(strokeStates, intArrayOf(p.primary, p.outlineVariant, p.outline)))
+        til.setBoxStrokeColorStateList(
+            ColorStateList(strokeStates, intArrayOf(p.primary, p.outlineVariant, p.outlineVariant))
+        )
         til.hintTextColor = ColorStateList.valueOf(p.primary)
         til.defaultHintTextColor = ColorStateList.valueOf(p.onSurfaceVariant)
     }
 
     private fun styleTonalButton(btn: MaterialButton, p: ThemePalette) {
+        // Stripe secondary action button: crisp 30% neutral slate fill + 1dp hairline border, zero elevation
         btn.backgroundTintList = ColorStateList.valueOf(p.secondaryContainer)
-        btn.setTextColor(p.onSecondaryContainer)
+        btn.setTextColor(p.onSurface)
+        btn.strokeWidth = dp(1)
+        btn.strokeColor = ColorStateList.valueOf(p.outlineVariant)
+        btn.elevation = 0f
+        btn.stateListAnimator = null
     }
 
     private fun styleOutlinedButton(btn: MaterialButton, p: ThemePalette) {
-        btn.setTextColor(p.primary)
-        btn.strokeColor = ColorStateList.valueOf(p.primary)
+        // Stripe ghost/outlined button: neutral hairline border + deep slate ink (no red border clutter)
+        btn.setTextColor(p.onSurface)
+        btn.strokeWidth = dp(1)
+        btn.strokeColor = ColorStateList.valueOf(p.outlineVariant)
+        btn.elevation = 0f
+        btn.stateListAnimator = null
     }
 
     private fun pillDrawable(bgColor: Int, radiusPx: Int): GradientDrawable {
@@ -1805,7 +1829,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun stripeBadgeDrawable(bgColor: Int, borderColor: Int): GradientDrawable {
+        return pillDrawable(bgColor, dp(6)).apply {
+            setStroke(dp(1), borderColor)
+        }
+    }
+
     private fun styleSectionIcons(p: ThemePalette, translucentGlass: Boolean) {
+        // 60-30-10 Stripe Icon Chips:
+        // - Only the primary Master Switch & active Device Spoof anchor use the 10% brand tint
+        // - All 17 structural section headers use crisp 30% neutral slate surface + hairline border
         val primaryAccentIconIds = listOf(
             R.id.ivMasterIcon,
             R.id.ivHomeStatusIcon,
@@ -1831,28 +1864,33 @@ class MainActivity : AppCompatActivity() {
             R.id.ivSettingsDiagnosticsIcon
         )
 
-        val badgeRadius = dp(11)
+        val badgeRadius = dp(8)
         val primaryBg = if (translucentGlass) {
-            ColorUtils.setAlphaComponent(p.primaryContainer, 210)
+            ColorUtils.setAlphaComponent(p.primaryContainer, 215)
         } else {
             p.primaryContainer
         }
-        val tonalBg = if (translucentGlass) {
-            ColorUtils.setAlphaComponent(p.secondaryContainer, 195)
+        val primaryBorder = ColorUtils.setAlphaComponent(p.primary, if (p.isDark) 90 else 64)
+        val neutralBg = if (translucentGlass) {
+            ColorUtils.setAlphaComponent(p.surfaceContainerHigh, 200)
         } else {
-            ColorUtils.blendARGB(p.surfaceContainerHigh, p.primaryContainer, if (p.isDark) 0.28f else 0.36f)
+            p.surfaceContainerHigh
         }
 
         primaryAccentIconIds.forEach { id ->
             findViewById<ImageView>(id)?.apply {
-                background = pillDrawable(primaryBg, badgeRadius)
+                background = pillDrawable(primaryBg, badgeRadius).apply {
+                    setStroke(dp(1), primaryBorder)
+                }
                 imageTintList = ColorStateList.valueOf(p.primary)
             }
         }
         tonalSectionIconIds.forEach { id ->
             findViewById<ImageView>(id)?.apply {
-                background = pillDrawable(tonalBg, badgeRadius)
-                imageTintList = ColorStateList.valueOf(p.primary)
+                background = pillDrawable(neutralBg, badgeRadius).apply {
+                    setStroke(dp(1), p.outlineVariant)
+                }
+                imageTintList = ColorStateList.valueOf(p.onSurfaceVariant)
             }
         }
     }
@@ -2458,10 +2496,13 @@ class MainActivity : AppCompatActivity() {
     private fun styleMiniBadge(tv: TextView, active: Boolean) {
         if (active) {
             tv.setTextColor(palette.statusActiveFg)
-            tv.background = pillDrawable(palette.statusActiveBg, dp(999))
+            tv.background = stripeBadgeDrawable(
+                palette.statusActiveBg,
+                ColorUtils.setAlphaComponent(palette.statusActiveFg, 72)
+            )
         } else {
             tv.setTextColor(palette.onSurfaceVariant)
-            tv.background = pillDrawable(palette.surfaceContainerHigh, dp(999))
+            tv.background = stripeBadgeDrawable(palette.surfaceContainerHigh, palette.outlineVariant)
         }
     }
 
@@ -2740,24 +2781,27 @@ class MainActivity : AppCompatActivity() {
             IntegrityStatus.OFFICIAL -> {
                 tvAboutIntegrityBadge.text = getString(R.string.integrity_badge_official)
                 tvAboutIntegrityBadge.setTextColor(p.statusActiveFg)
-                tvAboutIntegrityBadge.background = pillDrawable(p.statusActiveBg, dp(999)).apply {
-                    setStroke(dp(1), ColorUtils.setAlphaComponent(p.statusActiveFg, 96))
-                }
+                tvAboutIntegrityBadge.background = stripeBadgeDrawable(
+                    p.statusActiveBg,
+                    ColorUtils.setAlphaComponent(p.statusActiveFg, 76)
+                )
             }
             IntegrityStatus.SELF_BUILT_OR_DEBUG -> {
                 tvAboutIntegrityBadge.text = getString(R.string.integrity_badge_self_built)
                 tvAboutIntegrityBadge.setTextColor(p.onSurfaceVariant)
-                tvAboutIntegrityBadge.background = pillDrawable(p.surfaceContainerHigh, dp(999)).apply {
-                    setStroke(dp(1), ColorUtils.setAlphaComponent(p.onSurfaceVariant, 80))
-                }
+                tvAboutIntegrityBadge.background = stripeBadgeDrawable(
+                    p.surfaceContainerHigh,
+                    p.outlineVariant
+                )
             }
             IntegrityStatus.TAMPERED_PACKAGE,
             IntegrityStatus.UNOFFICIAL_SIGNATURE -> {
                 tvAboutIntegrityBadge.text = getString(R.string.integrity_badge_unofficial)
                 tvAboutIntegrityBadge.setTextColor(p.statusInactiveFg)
-                tvAboutIntegrityBadge.background = pillDrawable(p.statusInactiveBg, dp(999)).apply {
-                    setStroke(dp(1), ColorUtils.setAlphaComponent(p.statusInactiveFg, 96))
-                }
+                tvAboutIntegrityBadge.background = stripeBadgeDrawable(
+                    p.statusInactiveBg,
+                    ColorUtils.setAlphaComponent(p.statusInactiveFg, 84)
+                )
             }
         }
     }
@@ -3175,7 +3219,7 @@ class MainActivity : AppCompatActivity() {
                 btnRecordLogs.setText(R.string.settings_btn_start_log)
                 btnRecordLogs.setIconResource(R.drawable.ic_record_dot)
                 styleTonalButton(btnRecordLogs, palette)
-                btnRecordLogs.iconTint = ColorStateList.valueOf(palette.onSecondaryContainer)
+                btnRecordLogs.iconTint = ColorStateList.valueOf(palette.primary)
                 tvRecordLogStatus.visibility = View.GONE
             }
         }
@@ -3453,9 +3497,10 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            radius = dp(14).toFloat()
+            radius = dp(10).toFloat()
             cardElevation = 0f
-            strokeWidth = 0
+            strokeWidth = dp(1)
+            strokeColor = palette.outlineVariant
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3554,28 +3599,40 @@ class MainActivity : AppCompatActivity() {
         if (service != null) {
             tvLsposedStatus.text = getString(R.string.home_lsposed_active, service.apiVersion)
             tvLsposedStatus.setTextColor(palette.statusActiveFg)
-            tvLsposedStatus.background = pillDrawable(palette.statusActiveBg, dp(999))
+            tvLsposedStatus.background = stripeBadgeDrawable(
+                palette.statusActiveBg,
+                ColorUtils.setAlphaComponent(palette.statusActiveFg, 72)
+            )
         } else {
             tvLsposedStatus.text = getString(R.string.home_lsposed_inactive)
             tvLsposedStatus.setTextColor(palette.statusInactiveFg)
-            tvLsposedStatus.background = pillDrawable(palette.statusInactiveBg, dp(999))
+            tvLsposedStatus.background = stripeBadgeDrawable(
+                palette.statusInactiveBg,
+                ColorUtils.setAlphaComponent(palette.statusInactiveFg, 80)
+            )
         }
 
         when {
             !rootChecked -> {
                 tvRootStatus.text = getString(R.string.home_root_checking)
                 tvRootStatus.setTextColor(palette.onSurfaceVariant)
-                tvRootStatus.background = pillDrawable(palette.surfaceContainerHigh, dp(999))
+                tvRootStatus.background = stripeBadgeDrawable(palette.surfaceContainerHigh, palette.outlineVariant)
             }
             hasRoot -> {
                 tvRootStatus.text = getString(R.string.home_root_granted)
                 tvRootStatus.setTextColor(palette.statusActiveFg)
-                tvRootStatus.background = pillDrawable(palette.statusActiveBg, dp(999))
+                tvRootStatus.background = stripeBadgeDrawable(
+                    palette.statusActiveBg,
+                    ColorUtils.setAlphaComponent(palette.statusActiveFg, 72)
+                )
             }
             else -> {
                 tvRootStatus.text = getString(R.string.home_root_denied)
                 tvRootStatus.setTextColor(palette.statusInactiveFg)
-                tvRootStatus.background = pillDrawable(palette.statusInactiveBg, dp(999))
+                tvRootStatus.background = stripeBadgeDrawable(
+                    palette.statusInactiveBg,
+                    ColorUtils.setAlphaComponent(palette.statusInactiveFg, 80)
+                )
             }
         }
     }
@@ -3841,50 +3898,40 @@ class MainActivity : AppCompatActivity() {
             255
         }
 
+        // Stripe 60-30-10 summary sub-card: clean 30% neutral slate surface + hairline border,
+        // with a focused 10% brand accent icon & deep ink typography (no huge red/pink block)
+        val neutralSubBg = if (customBgGlass) {
+            ColorUtils.setAlphaComponent(palette.surfaceContainerHigh, subCardAlpha)
+        } else {
+            palette.surfaceContainerHigh
+        }
+        cardHomeSummary.setCardBackgroundColor(neutralSubBg)
+        cardHomeSummary.strokeWidth = dp(1)
+
         if (cfg.enabled && cfg.deviceSpoofEnabled) {
-            val bg = if (customBgGlass) {
-                ColorUtils.setAlphaComponent(palette.primaryContainer, subCardAlpha)
-            } else {
-                palette.primaryContainer
-            }
-            cardHomeSummary.setCardBackgroundColor(bg)
-            cardHomeSummary.strokeWidth = dp(1)
-            cardHomeSummary.strokeColor = ColorUtils.setAlphaComponent(palette.primary, 115)
+            cardHomeSummary.strokeColor = ColorUtils.blendARGB(palette.outlineVariant, palette.primary, 0.32f)
             ivHomeDeviceIcon.visibility = View.VISIBLE
             ivHomeDeviceIcon.setImageResource(
                 if (isDedicatedCamera) R.drawable.ic_photo_camera else R.drawable.ic_smartphone
             )
             ivHomeDeviceIcon.imageTintList = ColorStateList.valueOf(palette.primary)
-            tvHomeSummaryLine1.setTextColor(palette.onPrimaryContainer)
-            tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
-            tvHomeSummaryLine1.letterSpacing = 0.01f
-            val subTextColor = ColorUtils.setAlphaComponent(palette.onPrimaryContainer, 215)
-            tvHomeSummaryBrand.setTextColor(subTextColor)
-            tvHomeSummaryModel.setTextColor(subTextColor)
+            tvHomeSummaryLine1.setTextColor(palette.onSurface)
+            tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            tvHomeSummaryLine1.letterSpacing = -0.005f
+            tvHomeSummaryBrand.setTextColor(palette.onSurfaceVariant)
+            tvHomeSummaryModel.setTextColor(palette.onSurfaceVariant)
             tvHomeSummaryBrand.visibility = View.VISIBLE
             tvHomeSummaryModel.visibility = View.VISIBLE
         } else if (cfg.enabled) {
-            val bg = if (customBgGlass) {
-                ColorUtils.setAlphaComponent(palette.secondaryContainer, subCardAlpha)
-            } else {
-                palette.secondaryContainer
-            }
-            cardHomeSummary.setCardBackgroundColor(bg)
-            cardHomeSummary.strokeWidth = 0
+            cardHomeSummary.strokeColor = palette.outlineVariant
             ivHomeDeviceIcon.visibility = View.GONE
-            tvHomeSummaryLine1.setTextColor(palette.onSecondaryContainer)
+            tvHomeSummaryLine1.setTextColor(palette.onSurface)
             tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             tvHomeSummaryLine1.letterSpacing = 0f
             tvHomeSummaryBrand.visibility = View.GONE
             tvHomeSummaryModel.visibility = View.GONE
         } else {
-            val bg = if (customBgGlass) {
-                ColorUtils.setAlphaComponent(palette.surfaceContainerHigh, subCardAlpha)
-            } else {
-                palette.surfaceContainerHigh
-            }
-            cardHomeSummary.setCardBackgroundColor(bg)
-            cardHomeSummary.strokeWidth = 0
+            cardHomeSummary.strokeColor = palette.outlineVariant
             ivHomeDeviceIcon.visibility = View.GONE
             tvHomeSummaryLine1.setTextColor(palette.onSurfaceVariant)
             tvHomeSummaryLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
@@ -3907,11 +3954,14 @@ class MainActivity : AppCompatActivity() {
             null
         }
 
+        val activeBadgeStroke = ColorUtils.setAlphaComponent(palette.statusActiveFg, 72)
+        val inactiveBadgeStroke = ColorUtils.setAlphaComponent(palette.statusInactiveFg, 80)
+
         // 1. Fake Spoof Device (Phông bạt) card
         if (cfg.enabled) {
             tvHomeMasterBadge.text = getString(R.string.home_status_badge_on)
             tvHomeMasterBadge.setTextColor(palette.statusActiveFg)
-            tvHomeMasterBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+            tvHomeMasterBadge.background = stripeBadgeDrawable(palette.statusActiveBg, activeBadgeStroke)
             if (cfg.deviceSpoofEnabled) {
                 tvHomeSummaryLine1.text = getString(R.string.home_summary_active, wmName)
                 tvHomeSummaryBrand.text = getString(R.string.home_summary_brand_fmt, brandText)
@@ -3922,7 +3972,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             tvHomeMasterBadge.text = getString(R.string.home_status_badge_off)
             tvHomeMasterBadge.setTextColor(palette.statusInactiveFg)
-            tvHomeMasterBadge.background = pillDrawable(palette.statusInactiveBg, dp(999))
+            tvHomeMasterBadge.background = stripeBadgeDrawable(palette.statusInactiveBg, inactiveBadgeStroke)
             tvHomeSummaryLine1.text = getString(R.string.home_summary_inactive)
         }
         applyHomeSummaryAppearance(cfg, cameraBody != null)
@@ -3936,7 +3986,7 @@ class MainActivity : AppCompatActivity() {
         if (cfg.customOpticalEnabled) {
             tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_on)
             tvHomeOpticalBadge.setTextColor(palette.statusActiveFg)
-            tvHomeOpticalBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+            tvHomeOpticalBadge.background = stripeBadgeDrawable(palette.statusActiveBg, activeBadgeStroke)
 
             val parts = buildList {
                 cfg.focalLength35mm.takeIf { it.isNotEmpty() }?.let { add("${it}mm") }
@@ -3960,7 +4010,7 @@ class MainActivity : AppCompatActivity() {
         } else if (autoLensActive && cameraBody != null) {
             tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_auto_lens)
             tvHomeOpticalBadge.setTextColor(palette.statusActiveFg)
-            tvHomeOpticalBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+            tvHomeOpticalBadge.background = stripeBadgeDrawable(palette.statusActiveBg, activeBadgeStroke)
             val mountName = if (cameraBody.mount == CameraMount.FIXED_LENS) {
                 cameraBody.fixedLens?.lensModel ?: cameraBody.mount.displayLabel
             } else {
@@ -3979,12 +4029,12 @@ class MainActivity : AppCompatActivity() {
         } else if (cfg.hideWatermarkExif) {
             tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_wtm_hidden)
             tvHomeOpticalBadge.setTextColor(palette.statusActiveFg)
-            tvHomeOpticalBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+            tvHomeOpticalBadge.background = stripeBadgeDrawable(palette.statusActiveBg, activeBadgeStroke)
             tvHomeOpticalDetail.text = getString(R.string.home_optical_detail_wtm_hidden)
         } else {
             tvHomeOpticalBadge.text = getString(R.string.home_optical_badge_off)
             tvHomeOpticalBadge.setTextColor(palette.onSurfaceVariant)
-            tvHomeOpticalBadge.background = pillDrawable(palette.surfaceContainerHigh, dp(999))
+            tvHomeOpticalBadge.background = stripeBadgeDrawable(palette.surfaceContainerHigh, palette.outlineVariant)
             tvHomeOpticalDetail.text = getString(R.string.home_optical_detail_off)
         }
 
@@ -3993,13 +4043,13 @@ class MainActivity : AppCompatActivity() {
             cfg.stripGps -> {
                 tvHomeGpsBadge.text = getString(R.string.home_gps_badge_strip)
                 tvHomeGpsBadge.setTextColor(palette.statusActiveFg)
-                tvHomeGpsBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+                tvHomeGpsBadge.background = stripeBadgeDrawable(palette.statusActiveBg, activeBadgeStroke)
                 tvHomeGpsDetail.text = getString(R.string.home_gps_detail_strip)
             }
             cfg.gpsSpoofEnabled && cfg.hasValidSpoofGps() -> {
                 tvHomeGpsBadge.text = getString(R.string.home_gps_badge_spoof)
                 tvHomeGpsBadge.setTextColor(palette.statusActiveFg)
-                tvHomeGpsBadge.background = pillDrawable(palette.statusActiveBg, dp(999))
+                tvHomeGpsBadge.background = stripeBadgeDrawable(palette.statusActiveBg, activeBadgeStroke)
                 tvHomeGpsDetail.text = getString(
                     R.string.home_gps_detail_spoof_mode,
                     wmLocationModeLabel(cfg.resolvedWatermarkLocationMode())
@@ -4007,14 +4057,14 @@ class MainActivity : AppCompatActivity() {
             }
             cfg.gpsSpoofEnabled -> {
                 tvHomeGpsBadge.text = getString(R.string.home_gps_badge_spoof)
-                tvHomeGpsBadge.setTextColor(palette.onSecondaryContainer)
-                tvHomeGpsBadge.background = pillDrawable(palette.secondaryContainer, dp(999))
+                tvHomeGpsBadge.setTextColor(palette.onSurfaceVariant)
+                tvHomeGpsBadge.background = stripeBadgeDrawable(palette.secondaryContainer, palette.outlineVariant)
                 tvHomeGpsDetail.text = getString(R.string.home_gps_detail_spoof_pending)
             }
             else -> {
                 tvHomeGpsBadge.text = getString(R.string.home_gps_badge_keep)
-                tvHomeGpsBadge.setTextColor(palette.onSecondaryContainer)
-                tvHomeGpsBadge.background = pillDrawable(palette.secondaryContainer, dp(999))
+                tvHomeGpsBadge.setTextColor(palette.onSurfaceVariant)
+                tvHomeGpsBadge.background = stripeBadgeDrawable(palette.secondaryContainer, palette.outlineVariant)
                 tvHomeGpsDetail.text = getString(
                     R.string.home_gps_detail_keep_mode,
                     wmLocationModeLabel(cfg.resolvedWatermarkLocationMode())
