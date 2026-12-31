@@ -129,8 +129,8 @@
     <string name="privacy_wm_loc_dms_coords">Tọa độ (20°57\'54\"N 105°45\'24\"E)</string>
     <string name="privacy_wm_loc_custom">Tự nhập địa điểm riêng</string>
     <string name="privacy_wm_loc_detail_label">Chi tiết địa điểm</string>
-    <string name="privacy_wm_loc_detail_full">Đầy đủ (Quận, Thành phố)</string>
-    <string name="privacy_wm_loc_detail_short">Ngắn gọn (Thành phố)</string>
+    <string name="privacy_wm_loc_detail_full">Đầy đủ (Chi tiết)</string>
+    <string name="privacy_wm_loc_detail_short">Ngắn gọn (Phường/Xã, Tỉnh)</string>
     <string name="privacy_wm_loc_custom_hint">VD: Hanoi, Vietnam hoặc Hà Nội</string>
 
     <string name="gps_spoof_switch_title">Ghi đè tọa độ GPS tùy chỉnh</string>

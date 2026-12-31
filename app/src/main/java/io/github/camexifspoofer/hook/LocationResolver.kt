@@ -57,6 +57,7 @@ data class ResolvedWatermarkLocation(
 object LocationResolver {
     private const val TAG = "CamExifSpoofer"
     private const val CACHE_FILE_NAME = "camexif_location_cache.json"
+    private const val CACHE_SCHEMA_VERSION = 2
     private const val MAX_DISK_CACHE_BYTES = 262_144L
 
     private const val MAX_RAM_ENTRIES = 16
@@ -94,6 +95,68 @@ object LocationResolver {
     )
     private val DMS_FULL_REGEX = Regex(
         """(\d+)°\s*(\d+)['′]\s*(\d+(?:\.\d+)?)["″]\s*([NS])[\s,;]+(\d+)°\s*(\d+)['′]\s*(\d+(?:\.\d+)?)["″]\s*([EW])"""
+    )
+    private val PLUS_CODE_ONLY_REGEX = Regex(
+        "^[23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,3}$",
+        RegexOption.IGNORE_CASE
+    )
+    private val LEADING_PLUS_CODE_REGEX = Regex(
+        "^[23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,3}\\s+",
+        RegexOption.IGNORE_CASE
+    )
+    private val PURE_POSTAL_REGEX = Regex("^\\d{4,6}$")
+    private val TRAILING_POSTAL_REGEX = Regex("\\s+(?:\\d{5,6}|\\d{3}-\\d{4})$")
+    private val VIETNAM_COUNTRY_REGEX = Regex(
+        "^(?:việt\\s*nam|viet\\s*nam|vietnam)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val VN_HCMC_PROVINCE_REGEX = Regex(
+        "^(?:(?:thành\\s+phố\\s+|tp\\.?\\s*)?hồ\\s+chí\\s+minh|tp\\.?\\s*hcm)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val VN_PROVINCE_PREFIX_REGEX = Regex(
+        "^(?:tỉnh\\s+|thành\\s+phố\\s+|tp\\.\\s*|tp\\s+)",
+        RegexOption.IGNORE_CASE
+    )
+    private val EXPLICIT_WARD_PREFIX_REGEX = Regex(
+        "^(?:phường\\s+|xã\\s+|thị\\s+trấn\\s+|tt\\.\\s*|đặc\\s+khu\\s+|ward\\s+|commune\\s+|township\\s+)",
+        RegexOption.IGNORE_CASE
+    )
+    private val EXPLICIT_OLD_DISTRICT_PREFIX_REGEX = Regex(
+        "^(?:quận\\s+|q\\.\\s*|huyện\\s+|h\\.\\s*|thị\\s+xã\\s+|tx\\.\\s*)",
+        RegexOption.IGNORE_CASE
+    )
+    private val EXPLICIT_PHO_PREFIX_REGEX = Regex(
+        "^(?:phố\\s+|p\\.\\s*)",
+        RegexOption.IGNORE_CASE
+    )
+    private val HAMLET_OR_SUBWARD_PREFIX_REGEX = Regex(
+        "^(?:" +
+            "thôn\\s+|xóm\\s+|ấp\\s+|khóm\\s+|" +
+            "khu\\s+phố\\s+|kp\\.?\\s*\\d+|" +
+            "tổ\\s+dân\\s+phố\\s+|tdp\\.?\\s*|tổ\\s+\\d+|" +
+            "tiểu\\s+khu\\s+|cụm\\s+\\d+|đội\\s+\\d+|" +
+            "khu\\s+đô\\s+thị\\s+|kđt\\s+|khu\\s+công\\s+nghiệp\\s+|kcn\\s+" +
+            ")",
+        RegexOption.IGNORE_CASE
+    )
+    private val STREET_OR_HIGHWAY_REGEX = Regex(
+        "^(?:" +
+            "\\d+[\\p{L}\\d/.-]*\\s+|" +
+            "số\\s+\\d|" +
+            "đường(?:\\s+|$)|đ\\.\\s*|" +
+            "ngõ\\s+|ngách\\s+|hẻm\\s+|kiệt\\s+|" +
+            "quốc\\s+lộ\\s+|tỉnh\\s+lộ\\s+|cao\\s+tốc\\s+|đại\\s+lộ\\s+|" +
+            "(?:ql|đt|dt|tl|ct|ah)\\.?\\s*\\d+[\\p{L}\\d\\-]*$|" +
+            "(?:ql|đt|dt|tl|ct|ah)\\.?\\s*\\d+\\s+|" +
+            "unnamed\\s+road|đường\\s+không\\s+tên" +
+            ")",
+        RegexOption.IGNORE_CASE
+    )
+
+    private data class GmsAttempt(
+        val result: ResolvedWatermarkLocation,
+        val isBrief: Boolean
     )
 
     private data class SpatialCacheEntry(
@@ -497,7 +560,7 @@ object LocationResolver {
                 }
 
                 val effectiveCtx = appContextRef.get() ?: context
-                val resolved = fetchFromNetworkTiers(effectiveCtx, lat, lng, mode, detail, dms)
+                val resolved = fetchFromNetworkTiers(effectiveCtx, lat, lng, mode, dms)
                 if (resolved != null) {
                     negativeBackoffUntil.remove(flightKey)
                     putSpatialEntry(lat, lng, lang, detail, resolved)
@@ -521,16 +584,24 @@ object LocationResolver {
         lat: Double,
         lng: Double,
         mode: WatermarkLocationMode,
-        detail: WatermarkLocationDetail,
         dms: String
     ): ResolvedWatermarkLocation? {
         // Tier 1: Google Maps via android.location.Geocoder (auto-skipped for cooldown when CN Metok detected)
+        // Use the same quality gate for both SHORT and FULL so both modes always share the exact same provider.
+        var briefGmsFallback: ResolvedWatermarkLocation? = null
         if (context != null && shouldTryGmsGeocoder(mode)) {
-            resolveViaGmsGeocoder(context, lat, lng, mode, detail, dms)?.let { return it }
+            val attempt = resolveViaGmsGeocoder(context, lat, lng, mode, dms)
+            if (attempt != null) {
+                if (!attempt.isBrief) return attempt.result
+                briefGmsFallback = attempt.result
+            }
         }
 
         // Tier 2: OpenStreetMap Nominatim international fallback
-        return resolveViaNominatim(lat, lng, mode, dms)
+        resolveViaNominatim(lat, lng, mode, dms)?.let { return it }
+
+        // If Nominatim is unavailable/offline, keep a valid brief GMS result rather than degrading to DMS
+        return briefGmsFallback
     }
 
     private fun shouldTryGmsGeocoder(mode: WatermarkLocationMode): Boolean {
@@ -743,6 +814,7 @@ object LocationResolver {
         val raw = file.readText(Charsets.UTF_8)
         if (raw.isBlank()) return
         val root = JSONObject(raw)
+        if (root.optInt("v", 0) != CACHE_SCHEMA_VERSION) return
         val arr = root.optJSONArray("entries") ?: return
         val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -835,7 +907,7 @@ object LocationResolver {
                         })
                     }
                     val payload = JSONObject().apply {
-                        put("v", 1)
+                        put("v", CACHE_SCHEMA_VERSION)
                         put("entries", arr)
                     }.toString()
 
@@ -870,9 +942,8 @@ object LocationResolver {
         lat: Double,
         lng: Double,
         mode: WatermarkLocationMode,
-        detail: WatermarkLocationDetail,
         dms: String
-    ): ResolvedWatermarkLocation? {
+    ): GmsAttempt? {
         return runCatching {
             if (!Geocoder.isPresent()) return null
             val locale = if (mode == WatermarkLocationMode.AUTO_EN) Locale.ENGLISH else Locale("vi", "VN")
@@ -886,40 +957,41 @@ object LocationResolver {
                 return null
             }
 
-            val ward = address.subLocality?.trim()?.takeIf { it.isNotBlank() }
-            val district = address.subAdminArea?.trim()?.takeIf { it.isNotBlank() }
-                ?: address.locality?.trim()?.takeIf { it.isNotBlank() }
-                ?: ward
-            val city = address.adminArea?.trim()?.takeIf { it.isNotBlank() }
-                ?: address.locality?.trim()?.takeIf { it.isNotBlank() }
-            val short = listOfNotNull(district, city)
-                .distinct()
-                .joinToString(", ")
-                .ifBlank { full }
+            // Reject CN ROM / Baidu / Metok transliterated unaccented Latin (e.g. "Ha Noi, Viet Nam") in AUTO_VI.
+            // Check full (not short) so accented full addresses with unaccented localities (e.g. "Ia Pa, Gia Lai"
+            // or "Shibuya, Tokyo" inside "..., Nhật Bản") are never falsely blacklisted.
+            if (mode == WatermarkLocationMode.AUTO_VI && !hasVietnameseDiacritics(full)) {
+                skipGmsForViUntilElapsed.set(SystemClock.elapsedRealtime() + METOK_SKIP_DURATION_MS)
+                return null
+            }
+
+            val short = extractShortAddressFromFull(
+                full = full,
+                countryName = address.countryName,
+                countryCode = address.countryCode,
+                postalCode = address.postalCode,
+                adminArea = address.adminArea,
+                subAdminArea = address.subAdminArea,
+                locality = address.locality,
+                subLocality = address.subLocality,
+                thoroughfare = address.thoroughfare,
+                subThoroughfare = address.subThoroughfare,
+                featureName = address.featureName
+            ).ifBlank { full }
 
             if (containsCjk(short)) {
                 skipGmsForCjkUntilElapsed.set(SystemClock.elapsedRealtime() + METOK_SKIP_DURATION_MS)
                 return null
             }
 
-            // Reject CN ROM / Baidu / Metok transliterated unaccented Latin (e.g. "Ha Noi, Viet Nam") in AUTO_VI
-            if (mode == WatermarkLocationMode.AUTO_VI &&
-                (!hasVietnameseDiacritics(full) || !hasVietnameseDiacritics(short))
-            ) {
-                skipGmsForViUntilElapsed.set(SystemClock.elapsedRealtime() + METOK_SKIP_DURATION_MS)
-                return null
-            }
-
-            // Reject brief 1-2 segment results (missing street/district) when FULL detail is selected
-            if (detail == WatermarkLocationDetail.FULL && full.count { it == ',' } < 2) {
-                return null
-            }
-
-            ResolvedWatermarkLocation(
-                shortAddress = short,
-                fullAddress = full,
-                dmsCoords = dms,
-                source = "GMS"
+            GmsAttempt(
+                result = ResolvedWatermarkLocation(
+                    shortAddress = short,
+                    fullAddress = full,
+                    dmsCoords = dms,
+                    source = "GMS"
+                ),
+                isBrief = full.count { it == ',' } < 2
             )
         }.getOrNull()
     }
@@ -1053,13 +1125,11 @@ object LocationResolver {
                     .distinct()
                     .joinToString(", ")
                     .ifBlank { json.optNonBlank("display_name").orEmpty() }
-                short = listOfNotNull(district ?: ward, city)
-                    .distinct()
-                    .joinToString(", ")
+                short = extractShortAddressFromNominatim(addrObj, full, road)
                     .ifBlank { full }
             } else {
                 full = json.optNonBlank("display_name").orEmpty()
-                short = full
+                short = extractShortAddressFromFull(full = full).ifBlank { full }
             }
 
             if (full.isBlank() || containsCjk(full) || containsCjk(short)) return null
@@ -1119,6 +1189,322 @@ object LocationResolver {
         val firstLine = parts.subList(0, bestSplit).joinToString(", ") + ","
         val secondLine = parts.subList(bestSplit, parts.size).joinToString(", ")
         return "$firstLine\n$secondLine"
+    }
+
+    internal fun normalizeVietnamProvinceName(raw: String): String {
+        val trimmed = raw.trim().replace(Regex("\\s+"), " ")
+        if (trimmed.isEmpty()) return ""
+        if (VN_HCMC_PROVINCE_REGEX.matches(trimmed)) {
+            return "Tp. Hồ Chí Minh"
+        }
+        return trimmed.replaceFirst(VN_PROVINCE_PREFIX_REGEX, "").trim().ifBlank { trimmed }
+    }
+
+    internal fun extractShortAddressFromFull(
+        full: String,
+        countryName: String? = null,
+        countryCode: String? = null,
+        postalCode: String? = null,
+        adminArea: String? = null,
+        subAdminArea: String? = null,
+        locality: String? = null,
+        subLocality: String? = null,
+        thoroughfare: String? = null,
+        subThoroughfare: String? = null,
+        featureName: String? = null
+    ): String {
+        val rawTrimmed = full.trim()
+        if (rawTrimmed.isEmpty()) return ""
+
+        val isVietnam = isVietnamCountry(countryName, countryCode, rawTrimmed)
+        val rawParts = rawTrimmed.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+        if (rawParts.isEmpty()) return rawTrimmed
+
+        // 1. Drop trailing country / standalone postal segments
+        while (rawParts.size > 1) {
+            val tail = rawParts.last()
+            val tailNoPostal = cleanSegmentPostalAndPlusCode(tail, postalCode)
+            val isCountryTail = (!countryName.isNullOrBlank() &&
+                (tail.equals(countryName.trim(), ignoreCase = true) ||
+                    tailNoPostal.equals(countryName.trim(), ignoreCase = true))) ||
+                VIETNAM_COUNTRY_REGEX.matches(tailNoPostal)
+            if (isCountryTail || tailNoPostal.isEmpty()) {
+                rawParts.removeAt(rawParts.lastIndex)
+            } else {
+                break
+            }
+        }
+
+        // 2. Clean Plus Codes & postal codes from remaining segments and collapse adjacent duplicates
+        val segments = ArrayList<String>(rawParts.size)
+        for (part in rawParts) {
+            val cleaned = cleanSegmentPostalAndPlusCode(part, postalCode)
+            if (cleaned.isEmpty()) continue
+            if (segments.isEmpty() || !segments.last().equals(cleaned, ignoreCase = true)) {
+                segments.add(cleaned)
+            }
+        }
+        if (segments.isEmpty()) return rawTrimmed
+
+        val adminHints = listOfNotNull(adminArea, subAdminArea, locality, subLocality)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        // 3. Identify province / top-level administrative segment (rightmost non-street segment)
+        val provinceIdx = segments.indices.reversed().firstOrNull { idx ->
+            val seg = segments[idx]
+            !STREET_OR_HIGHWAY_REGEX.containsMatchIn(seg)
+        } ?: segments.lastIndex
+        val rawProvince = segments[provinceIdx]
+        val province = if (isVietnam) normalizeVietnamProvinceName(rawProvince) else rawProvince
+
+        fun isSameAsProvince(candidate: String): Boolean {
+            val normCand = if (isVietnam) normalizeVietnamProvinceName(candidate) else candidate
+            return candidate.equals(rawProvince, ignoreCase = true) ||
+                candidate.equals(province, ignoreCase = true) ||
+                normCand.equals(province, ignoreCase = true)
+        }
+
+        // 4. Filter clean administrative candidates before province
+        val beforeProvince = segments.subList(0, provinceIdx)
+        val tfTrimmed = thoroughfare?.trim().orEmpty()
+        val adminCandidates = beforeProvince.filterIndexed { idx, seg ->
+            if (isSameAsProvince(seg)) return@filterIndexed false
+            // If an earlier segment was already the numbered street containing thoroughfare
+            // (e.g. "10 Hàng Bông, Hàng Bông, Hà Nội"), the bare segment after it is the ward.
+            val precededBySameStreet = tfTrimmed.isNotEmpty() &&
+                seg.equals(tfTrimmed, ignoreCase = true) &&
+                beforeProvince.subList(0, idx).any { prev ->
+                    STREET_OR_HIGHWAY_REGEX.containsMatchIn(prev) &&
+                        prev.contains(tfTrimmed, ignoreCase = true)
+                }
+            if (precededBySameStreet) return@filterIndexed true
+            !isStreetOrPoiSegment(seg, thoroughfare, subThoroughfare, featureName, adminHints)
+        }
+
+        var ward: String? = null
+        if (adminCandidates.isNotEmpty()) {
+            if (isVietnam) {
+                val rightmost = adminCandidates.last()
+                val explicitWard = adminCandidates.lastOrNull { EXPLICIT_WARD_PREFIX_REGEX.containsMatchIn(it) }
+                ward = when {
+                    explicitWard != null -> explicitWard
+                    EXPLICIT_OLD_DISTRICT_PREFIX_REGEX.containsMatchIn(rightmost) && adminCandidates.size >= 2 ->
+                        adminCandidates.dropLast(1).lastOrNull {
+                            !EXPLICIT_OLD_DISTRICT_PREFIX_REGEX.containsMatchIn(it)
+                        } ?: rightmost
+                    else -> rightmost
+                }
+            } else {
+                ward = adminCandidates.last()
+            }
+        }
+
+        // 5. Structured fallback if full had no ward (e.g. "XX5W+WQ4, Hưng Yên, Việt Nam")
+        if (ward == null) {
+            val structuredCandidates = if (isVietnam) {
+                listOfNotNull(subLocality, locality, subAdminArea)
+            } else {
+                listOfNotNull(locality, subAdminArea, subLocality)
+            }
+            for (rawCand in structuredCandidates) {
+                val cand = cleanSegmentPostalAndPlusCode(rawCand, postalCode)
+                if (cand.isEmpty() || containsCjk(cand)) continue
+                if (!countryName.isNullOrBlank() && cand.equals(countryName.trim(), ignoreCase = true)) continue
+                if (VIETNAM_COUNTRY_REGEX.matches(cand)) continue
+                if (isSameAsProvince(cand)) continue
+                if (STREET_OR_HIGHWAY_REGEX.containsMatchIn(cand)) continue
+                if (HAMLET_OR_SUBWARD_PREFIX_REGEX.containsMatchIn(cand)) continue
+                if (!thoroughfare.isNullOrBlank() && cand.equals(thoroughfare.trim(), ignoreCase = true)) continue
+                if (isVietnam && EXPLICIT_OLD_DISTRICT_PREFIX_REGEX.containsMatchIn(cand)) continue
+                ward = cand
+                break
+            }
+        }
+
+        // 6. Keep "Phố ..." / "P. ..." segment if it was the only locality before province (e.g. "Phố Hàng Bông, Hà Nội")
+        if (ward == null && isVietnam) {
+            ward = beforeProvince.lastOrNull { seg ->
+                !isSameAsProvince(seg) &&
+                    EXPLICIT_PHO_PREFIX_REGEX.containsMatchIn(seg) &&
+                    !STREET_OR_HIGHWAY_REGEX.containsMatchIn(seg) &&
+                    !HAMLET_OR_SUBWARD_PREFIX_REGEX.containsMatchIn(seg)
+            }
+        }
+
+        // 7. International city-only fallback: pair city with adminArea when distinct (e.g. "Wetzlar, Hesse")
+        if (ward == null && !isVietnam) {
+            val admin = adminArea?.trim()?.let { cleanSegmentPostalAndPlusCode(it, postalCode) }.orEmpty()
+            if (admin.isNotEmpty() && !containsCjk(admin) && !isSameAsProvince(admin)) {
+                return "$province, $admin"
+            }
+        }
+
+        return joinDistinctIgnoreCase(ward, province).ifBlank { rawTrimmed }
+    }
+
+    internal fun extractShortAddressFromNominatim(
+        addrObj: JSONObject,
+        full: String,
+        road: String? = null
+    ): String {
+        val country = addrObj.optNonBlank("country")
+        val countryCode = addrObj.optNonBlank("country_code")
+        val postalCode = addrObj.optNonBlank("postcode")
+        val isVietnam = isVietnamCountry(country, countryCode, full)
+
+        if (!isVietnam) {
+            return extractShortAddressFromFull(
+                full = full,
+                countryName = country,
+                countryCode = countryCode,
+                postalCode = postalCode,
+                adminArea = addrObj.optNonBlank("state") ?: addrObj.optNonBlank("province"),
+                subAdminArea = addrObj.optNonBlank("city_district") ?: addrObj.optNonBlank("county"),
+                locality = addrObj.optNonBlank("city") ?: addrObj.optNonBlank("town"),
+                subLocality = addrObj.optNonBlank("suburb") ?: addrObj.optNonBlank("quarter"),
+                thoroughfare = road,
+                subThoroughfare = addrObj.optNonBlank("house_number")
+            )
+        }
+
+        val rawProvince = listOfNotNull(
+            addrObj.optNonBlank("province"),
+            addrObj.optNonBlank("state"),
+            addrObj.optNonBlank("city")
+        ).firstOrNull { cand ->
+            (country == null || !cand.equals(country, ignoreCase = true)) &&
+                !VIETNAM_COUNTRY_REGEX.matches(cand)
+        }
+
+        val province = rawProvince?.let { normalizeVietnamProvinceName(it) }
+        if (province.isNullOrBlank()) {
+            return extractShortAddressFromFull(
+                full = full,
+                countryName = country,
+                countryCode = countryCode,
+                postalCode = postalCode,
+                thoroughfare = road,
+                subThoroughfare = addrObj.optNonBlank("house_number")
+            )
+        }
+
+        fun isSameAsProvince(candidate: String): Boolean {
+            val norm = normalizeVietnamProvinceName(candidate)
+            return candidate.equals(rawProvince, ignoreCase = true) ||
+                candidate.equals(province, ignoreCase = true) ||
+                norm.equals(province, ignoreCase = true)
+        }
+
+        val wardKeys = listOf("suburb", "village", "town", "municipality", "quarter", "city_district")
+        val wardCandidates = wardKeys.mapNotNull { key ->
+            addrObj.optNonBlank(key)?.let { cleanSegmentPostalAndPlusCode(it, postalCode) }
+                ?.takeIf { it.isNotEmpty() && !containsCjk(it) }
+        }.filter { cand ->
+            !isSameAsProvince(cand) &&
+                !HAMLET_OR_SUBWARD_PREFIX_REGEX.containsMatchIn(cand) &&
+                !STREET_OR_HIGHWAY_REGEX.containsMatchIn(cand) &&
+                (road == null || !cand.equals(road, ignoreCase = true))
+        }
+
+        val ward = wardCandidates.firstOrNull { EXPLICIT_WARD_PREFIX_REGEX.containsMatchIn(it) }
+            ?: wardCandidates.firstOrNull { !EXPLICIT_OLD_DISTRICT_PREFIX_REGEX.containsMatchIn(it) }
+            ?: run {
+                val fromFull = extractShortAddressFromFull(
+                    full = full,
+                    countryName = country,
+                    countryCode = countryCode,
+                    postalCode = postalCode,
+                    adminArea = rawProvince,
+                    thoroughfare = road,
+                    subThoroughfare = addrObj.optNonBlank("house_number")
+                )
+                val parts = fromFull.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                if (parts.size >= 2 && !isSameAsProvince(parts.first())) parts.first() else null
+            }
+            ?: addrObj.optNonBlank("county")
+                ?.let { cleanSegmentPostalAndPlusCode(it, postalCode) }
+                ?.takeIf { it.isNotEmpty() && !containsCjk(it) && !isSameAsProvince(it) }
+
+        return joinDistinctIgnoreCase(ward, province).ifBlank { full }
+    }
+
+    private fun isVietnamCountry(countryName: String?, countryCode: String?, full: String): Boolean {
+        if (countryCode.equals("VN", ignoreCase = true)) return true
+        if (!countryName.isNullOrBlank() && VIETNAM_COUNTRY_REGEX.matches(countryName.trim())) return true
+        val lastSeg = full.split(',', '，').lastOrNull()?.trim().orEmpty()
+        val strippedLast = lastSeg.replaceFirst(TRAILING_POSTAL_REGEX, "").trim()
+        return VIETNAM_COUNTRY_REGEX.matches(strippedLast)
+    }
+
+    private fun cleanSegmentPostalAndPlusCode(raw: String, postalCode: String?): String {
+        var s = raw.trim().replace(Regex("\\s+"), " ")
+        if (s.isEmpty() || PLUS_CODE_ONLY_REGEX.matches(s)) return ""
+        s = s.replaceFirst(LEADING_PLUS_CODE_REGEX, "").trim()
+        if (s.isEmpty() || PURE_POSTAL_REGEX.matches(s)) return ""
+
+        val pc = postalCode?.trim().orEmpty()
+        if (pc.length >= 4) {
+            if (s.equals(pc, ignoreCase = true)) return ""
+            val escapedPc = Regex.escape(pc)
+            s = s.replaceFirst(Regex("^$escapedPc\\s+", RegexOption.IGNORE_CASE), "")
+                .replaceFirst(Regex("\\s+$escapedPc$", RegexOption.IGNORE_CASE), "")
+                .trim()
+        }
+        s = s.replaceFirst(TRAILING_POSTAL_REGEX, "").trim()
+        if (s.isEmpty() || PURE_POSTAL_REGEX.matches(s) || PLUS_CODE_ONLY_REGEX.matches(s)) {
+            return ""
+        }
+        return s
+    }
+
+    private fun isStreetOrPoiSegment(
+        seg: String,
+        thoroughfare: String?,
+        subThoroughfare: String?,
+        featureName: String?,
+        adminHints: Set<String>
+    ): Boolean {
+        if (STREET_OR_HIGHWAY_REGEX.containsMatchIn(seg)) return true
+        if (HAMLET_OR_SUBWARD_PREFIX_REGEX.containsMatchIn(seg)) return true
+
+        val isKnownAdmin = adminHints.any { it.equals(seg, ignoreCase = true) }
+        val tf = thoroughfare?.trim().orEmpty()
+        if (tf.isNotEmpty() && !isKnownAdmin) {
+            if (seg.equals(tf, ignoreCase = true)) return true
+            val stf = subThoroughfare?.trim().orEmpty()
+            if (stf.isNotEmpty() &&
+                (seg.equals("$stf $tf", ignoreCase = true) || seg.equals("$tf $stf", ignoreCase = true))
+            ) {
+                return true
+            }
+            if (tf.length >= 4 &&
+                seg.any { it.isDigit() } &&
+                seg.contains(tf, ignoreCase = true) &&
+                !EXPLICIT_WARD_PREFIX_REGEX.containsMatchIn(seg)
+            ) {
+                return true
+            }
+        }
+
+        val fn = featureName?.trim().orEmpty()
+        if (fn.isNotEmpty() && seg.equals(fn, ignoreCase = true) && !isKnownAdmin) {
+            return true
+        }
+        return false
+    }
+
+    private fun joinDistinctIgnoreCase(first: String?, second: String?): String {
+        val parts = ArrayList<String>(2)
+        for (raw in listOf(first, second)) {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) continue
+            if (parts.none { it.equals(clean, ignoreCase = true) }) {
+                parts.add(clean)
+            }
+        }
+        return parts.joinToString(", ")
     }
 
     private fun JSONObject.optNonBlank(key: String): String? =

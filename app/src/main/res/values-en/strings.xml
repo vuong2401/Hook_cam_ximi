@@ -129,8 +129,8 @@
     <string name="privacy_wm_loc_dms_coords">Coordinates (20°57\'54\"N 105°45\'24\"E)</string>
     <string name="privacy_wm_loc_custom">Custom Location Text</string>
     <string name="privacy_wm_loc_detail_label">Address Detail</string>
-    <string name="privacy_wm_loc_detail_full">Full (District, City)</string>
-    <string name="privacy_wm_loc_detail_short">Short (City)</string>
+    <string name="privacy_wm_loc_detail_full">Full (Detailed)</string>
+    <string name="privacy_wm_loc_detail_short">Short (Ward, Province)</string>
     <string name="privacy_wm_loc_custom_hint">e.g. Hanoi, Vietnam or San Francisco</string>
 
     <string name="gps_spoof_switch_title">Override Custom GPS Coordinates</string>

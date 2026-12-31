@@ -31,8 +31,8 @@ enum class WatermarkLocationMode(val key: String) {
 }
 
 enum class WatermarkLocationDetail(val key: String) {
-    SHORT("SHORT"), // Gọn: "Thanh Xuân, Hà Nội"
-    FULL("FULL");   // Chi tiết như ROM Quốc tế: "1/21 P. Lê Văn Thiêm, Thanh Xuân, Hà Nội, Việt Nam"
+    SHORT("SHORT"), // Gọn (Phường/Xã, Tỉnh): "Như Quỳnh, Hưng Yên", "Phường 1, Tp. Hồ Chí Minh"
+    FULL("FULL");   // Chi tiết đầy đủ: "XX5W+WQ4, QL5, Như Quỳnh, Hưng Yên, Việt Nam"
 
     companion object {
         fun fromKey(key: String?): WatermarkLocationDetail =
