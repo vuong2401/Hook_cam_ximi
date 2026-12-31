@@ -3106,6 +3106,7 @@ class MainActivity : AppCompatActivity() {
                 dlg.dismiss()
                 if (!chosen.equals(cur, ignoreCase = true)) {
                     uiPrefs.edit().putString(CamExifApp.KEY_LANGUAGE, chosen).apply()
+                    (application as? CamExifApp)?.syncLanguageToConfigPrefs(chosen)
                     CamExifApp.applyLanguage(chosen)
                 }
             }
@@ -3778,6 +3779,10 @@ class MainActivity : AppCompatActivity() {
             customOpticalEnabled = swCustomOptical.isChecked,
             hideWatermarkExif = switchHideWtmExif.isChecked,
             unlockMediaEditorWatermarks = swUnlockMediaEditorWm.isChecked,
+            appLanguage = CamExifApp.getUiPrefs(this)
+                .getString(CamExifApp.KEY_LANGUAGE, CamExifApp.LANG_VI)
+                .orEmpty()
+                .ifBlank { CamExifApp.LANG_VI },
             focalLength35mm = etFocal35.text?.toString().orEmpty().trim(),
             focalCalcMode = selectedFocalCalcMode,
             fNumber = etFNumber.text?.toString().orEmpty().trim(),

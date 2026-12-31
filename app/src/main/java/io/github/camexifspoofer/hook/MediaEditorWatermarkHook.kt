@@ -4,9 +4,14 @@
 package io.github.camexifspoofer.hook
 
 import android.app.Application
+import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.RectF
+import android.graphics.text.LineBreaker
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.Log
 import android.util.TypedValue
 import android.view.View
@@ -22,7 +27,12 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Collections
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.WeakHashMap
 import kotlin.math.abs
 
@@ -33,7 +43,7 @@ object MediaEditorWatermarkHook {
     private const val TAG = "CamExifSpoofer"
     private const val FASTPATH_LEICA11_DRAWABLE_ID = 0x7f080d6a
 
-    private const val K_FP = "me_dex_fp_v3"
+    private const val K_FP = "me_dex_fp_v4"
     private const val K_AUX_CLS = "me_dex_aux_cls"
     private const val K_AUX_VERIFY = "me_dex_aux_verify"
     private const val K_EXIF_UTILS_CLS = "me_dex_exif_utils_cls"
@@ -86,13 +96,66 @@ object MediaEditorWatermarkHook {
     private const val K_VERIFY_OK_CLS = "me_dex_verify_ok_cls"
     private const val K_VERIFY_OK_FLD = "me_dex_verify_ok_fld"
 
+    // Check-in / Punch-card Cloud Watermark wrap & localization targets cache keys
+    private const val K_CI_ITEM_CLS = "me_dex_ci_item_cls"
+    private const val K_CI_ITEM_CFG_MTH = "me_dex_ci_item_cfg_mth"
+    private const val K_CI_ITEM_SET_LOC_MTH = "me_dex_ci_item_set_loc_mth"
+    private const val K_CI_ITEM_SET_LOC_TYPE_MTH = "me_dex_ci_item_set_loc_type_mth"
+    private const val K_CI_RENDERER_CLS = "me_dex_ci_renderer_cls"
+    private const val K_CI_RENDERER_DRAW_MTH = "me_dex_ci_renderer_draw_mth"
+    private const val K_CI_DATA_CLS = "me_dex_ci_data_cls"
+    private const val K_CI_DATA_MAP_FLD = "me_dex_ci_data_map_fld"
+    private const val K_CI_WRAP_CLS = "me_dex_ci_wrap_cls"
+    private const val K_CI_WRAP_LAYOUT_FLD = "me_dex_ci_wrap_layout_fld"
+    private const val K_CI_LAYOUT_CLS = "me_dex_ci_layout_cls"
+    private const val K_CI_LAYOUT_CHILDREN_FLD = "me_dex_ci_layout_children_fld"
+    private const val K_CI_TEXT_BASE_CLS = "me_dex_ci_text_base_cls"
+    private const val K_CI_TEXT_VAL_FLD = "me_dex_ci_text_val_fld"
+    private const val K_CI_TEXT_FONT_FLD = "me_dex_ci_text_font_fld"
+    private const val K_CI_TEXT_SCALE_FLD = "me_dex_ci_text_scale_fld"
+    private const val K_CI_LOC_CLS = "me_dex_ci_loc_cls"
+    private const val K_CI_LOC_WRAP_MTH = "me_dex_ci_loc_wrap_mth"
+    private const val K_CI_LOC_LIMIT_FLD = "me_dex_ci_loc_limit_fld"
+    private const val K_CI_LOC_MAXLINES_FLD = "me_dex_ci_loc_maxlines_fld"
+    private const val K_CI_TIME_CLS = "me_dex_ci_time_cls"
+    private const val K_CI_TIME_UPD_MTH = "me_dex_ci_time_upd_mth"
+    private const val K_CI_TIME_FMT_FLD = "me_dex_ci_time_fmt_fld"
+    private const val K_CI_TIME_LUNAR_FLD = "me_dex_ci_time_lunar_fld"
+    private const val K_CI_PAINT_CLS = "me_dex_ci_paint_cls"
+    private const val K_CI_PAINT_MTH = "me_dex_ci_paint_mth"
+
     private val DISPLAY_APP_TOKENS = setOf("ALL", "EDITOR", "CAMERA")
+    private val MULTI_SPACE_REGEX = Regex("[ \\t]+")
+
+    private val VI_WEEKDAYS_FULL = arrayOf(
+        "Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"
+    )
+    private val VI_WEEKDAYS_SHORT = arrayOf("CN", "T2", "T3", "T4", "T5", "T6", "T7")
+    private val EN_WEEKDAYS_FULL = arrayOf(
+        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
+    )
+    private val EN_WEEKDAYS_SHORT = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    private val EN_MONTHS_SHORT = arrayOf(
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    )
 
     private val baseModelScaleMap: MutableMap<Any, Float> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val baseCheckInScaleMap: MutableMap<Any, Float> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val lastTimeArgsMap: MutableMap<Any, Pair<Long, Boolean>> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val originalCheckInTextMap: MutableMap<Any, String> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val lastAppliedCheckInTextMap: MutableMap<Any, String> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val modifiedTimeViews: MutableMap<Any, Boolean> =
         Collections.synchronizedMap(WeakHashMap())
 
     private val localLoadDepth = ThreadLocal<Int>()
     private val cloudMakerInitDepth = ThreadLocal<Int>()
+    private val checkInLocDepth = ThreadLocal<Int>()
     private val strippedLocalLogoContainer = ThreadLocal<WeakReference<ViewGroup>?>()
 
     @Volatile
@@ -168,9 +231,42 @@ object MediaEditorWatermarkHook {
                 verifySupportMethod != null
     }
 
+    private data class CheckInTargets(
+        val wmItemCls: Class<*>,
+        val wmItemGetConfigMethod: Method,
+        val wmItemSetLocMethod: Method?,
+        val wmItemSetLocTypeMethod: Method?,
+        val wmRendererDrawMethod: Method,
+        val wmDataCls: Class<*>,
+        val wmDataMapField: Field,
+        val layoutWrapCls: Class<*>,
+        val layoutWrapField: Field,
+        val wmLayoutCls: Class<*>,
+        val wmLayoutChildrenField: Field,
+        val wmTextBaseCls: Class<*>,
+        val wmTextValField: Field,
+        val wmTextFontField: Field,
+        val wmTextScaleField: Field?,
+        val wmLocCls: Class<*>,
+        val wmLocWrapMethod: Method,
+        val wmLocLimitField: Field,
+        val wmLocMaxLinesField: Field,
+        val wmTimeCls: Class<*>,
+        val wmTimeUpdateMethod: Method,
+        val wmTimeFormatField: Field,
+        val wmTimeLunarField: Field,
+        val textPaintMethod: Method
+    )
+
+    private data class LocalizedText(
+        val text: String,
+        val scaleFactor: Float = 1.0f
+    )
+
     private data class ResolvedMediaEditorTargets(
         val core: CoreTargets?,
-        val unlock: UnlockTargets?
+        val unlock: UnlockTargets?,
+        val checkIn: CheckInTargets?
     )
 
     fun install(
@@ -187,7 +283,8 @@ object MediaEditorWatermarkHook {
         val resolved = resolveTargets(apkPath, identity, cl, cachePrefs)
         val core = resolved.core
         val unlock = resolved.unlock
-        if (core == null && (unlock == null || !unlock.hasAnyHook())) {
+        val checkIn = resolved.checkIn
+        if (core == null && (unlock == null || !unlock.hasAnyHook()) && checkIn == null) {
             Log.w(TAG, "MediaEditor targets not resolved (fp=${identity.fingerprint})")
             return
         }
@@ -419,13 +516,19 @@ object MediaEditorWatermarkHook {
             "none"
         }
 
+        val checkInStats = if (checkIn != null) {
+            installCheckInHooks(checkIn, readConfig, tryHook)
+        } else {
+            "none"
+        }
+
         Log.i(
             TAG,
             "MediaEditor hooks installed (fp=${identity.fingerprint}, " +
                 "auxVerify=$hookedAuxVerify, logo=$hookedLogo, name=$hookedName, " +
                 "full=$hookedFull, wmModel=$hookedWmModel, " +
                 "localImgLogo=$hookedLocalImgLogo, localTextModel=$hookedLocalTextModel, " +
-                "unlock=[$unlockStats])"
+                "unlock=[$unlockStats], checkIn=[$checkInStats])"
         )
     }
 
@@ -835,19 +938,21 @@ object MediaEditorWatermarkHook {
         // Tier 2: Strict verified reflection fast-path
         val fastCore = tryFastPathCore(cl)
         val fastUnlock = tryFastPathUnlock(cl)
-        if (fastCore != null && fastUnlock != null) {
-            val resolved = ResolvedMediaEditorTargets(fastCore, fastUnlock)
+        val fastCheckIn = tryFastPathCheckIn(cl)
+        if (fastCore != null && fastUnlock != null && fastCheckIn != null) {
+            val resolved = ResolvedMediaEditorTargets(fastCore, fastUnlock, fastCheckIn)
             saveToCache(cachePrefs, identity, resolved)
             return resolved
         }
 
         // Tier 3: DexKit dynamic fallback
-        val scanned = scanWithDexKit(apkPath, cl, fastCore, fastUnlock)
+        val scanned = scanWithDexKit(apkPath, cl, fastCore, fastUnlock, fastCheckIn)
         val finalResolved = ResolvedMediaEditorTargets(
             core = fastCore ?: scanned.core,
-            unlock = fastUnlock ?: scanned.unlock
+            unlock = fastUnlock ?: scanned.unlock,
+            checkIn = fastCheckIn ?: scanned.checkIn
         )
-        if (finalResolved.core != null || finalResolved.unlock?.hasAnyHook() == true) {
+        if (finalResolved.core != null || finalResolved.unlock?.hasAnyHook() == true || finalResolved.checkIn != null) {
             saveToCache(cachePrefs, identity, finalResolved)
         }
         return finalResolved
@@ -859,8 +964,9 @@ object MediaEditorWatermarkHook {
     ): ResolvedMediaEditorTargets? {
         val core = loadCoreFromCache(prefs, cl)
         val unlock = loadUnlockFromCache(prefs, cl)
-        if (core == null && (unlock == null || !unlock.hasAnyHook())) return null
-        return ResolvedMediaEditorTargets(core, unlock)
+        val checkIn = loadCheckInFromCache(prefs, cl)
+        if (core == null && (unlock == null || !unlock.hasAnyHook()) && checkIn == null) return null
+        return ResolvedMediaEditorTargets(core, unlock, checkIn)
     }
 
     private fun loadCoreFromCache(
@@ -1297,19 +1403,21 @@ object MediaEditorWatermarkHook {
         apkPath: String,
         cl: ClassLoader,
         existingCore: CoreTargets?,
-        existingUnlock: UnlockTargets?
+        existingUnlock: UnlockTargets?,
+        existingCheckIn: CheckInTargets?
     ): ResolvedMediaEditorTargets {
         return runCatching {
             System.loadLibrary("dexkit")
             DexKitBridge.create(apkPath).use { bridge ->
                 val core = existingCore ?: runCatching { scanCoreWithDexKit(bridge, cl) }.getOrNull()
                 val unlock = existingUnlock ?: runCatching { scanUnlockWithDexKit(bridge, cl) }.getOrNull()
-                ResolvedMediaEditorTargets(core, unlock)
+                val checkIn = existingCheckIn ?: runCatching { scanCheckInWithDexKit(bridge, cl) }.getOrNull()
+                ResolvedMediaEditorTargets(core, unlock, checkIn)
             }
         }.onFailure {
             Log.e(TAG, "MediaEditor DexKit scan failed", it)
         }.getOrElse {
-            ResolvedMediaEditorTargets(existingCore, existingUnlock)
+            ResolvedMediaEditorTargets(existingCore, existingUnlock, existingCheckIn)
         }
     }
 
@@ -1847,6 +1955,35 @@ object MediaEditorWatermarkHook {
                     .putString(K_VERIFY_OK_CLS, u.verifySuccessCls?.name ?: "")
                     .putString(K_VERIFY_OK_FLD, u.verifySuccessField?.name ?: "")
             }
+            val ci = targets.checkIn
+            if (ci != null) {
+                ed.putString(K_CI_ITEM_CLS, ci.wmItemCls.name)
+                    .putString(K_CI_ITEM_CFG_MTH, ci.wmItemGetConfigMethod.name)
+                    .putString(K_CI_ITEM_SET_LOC_MTH, ci.wmItemSetLocMethod?.name ?: "")
+                    .putString(K_CI_ITEM_SET_LOC_TYPE_MTH, ci.wmItemSetLocTypeMethod?.name ?: "")
+                    .putString(K_CI_RENDERER_CLS, ci.wmRendererDrawMethod.declaringClass.name)
+                    .putString(K_CI_RENDERER_DRAW_MTH, ci.wmRendererDrawMethod.name)
+                    .putString(K_CI_DATA_CLS, ci.wmDataCls.name)
+                    .putString(K_CI_DATA_MAP_FLD, ci.wmDataMapField.name)
+                    .putString(K_CI_WRAP_CLS, ci.layoutWrapCls.name)
+                    .putString(K_CI_WRAP_LAYOUT_FLD, ci.layoutWrapField.name)
+                    .putString(K_CI_LAYOUT_CLS, ci.wmLayoutCls.name)
+                    .putString(K_CI_LAYOUT_CHILDREN_FLD, ci.wmLayoutChildrenField.name)
+                    .putString(K_CI_TEXT_BASE_CLS, ci.wmTextBaseCls.name)
+                    .putString(K_CI_TEXT_VAL_FLD, ci.wmTextValField.name)
+                    .putString(K_CI_TEXT_FONT_FLD, ci.wmTextFontField.name)
+                    .putString(K_CI_TEXT_SCALE_FLD, ci.wmTextScaleField?.name ?: "")
+                    .putString(K_CI_LOC_CLS, ci.wmLocCls.name)
+                    .putString(K_CI_LOC_WRAP_MTH, ci.wmLocWrapMethod.name)
+                    .putString(K_CI_LOC_LIMIT_FLD, ci.wmLocLimitField.name)
+                    .putString(K_CI_LOC_MAXLINES_FLD, ci.wmLocMaxLinesField.name)
+                    .putString(K_CI_TIME_CLS, ci.wmTimeCls.name)
+                    .putString(K_CI_TIME_UPD_MTH, ci.wmTimeUpdateMethod.name)
+                    .putString(K_CI_TIME_FMT_FLD, ci.wmTimeFormatField.name)
+                    .putString(K_CI_TIME_LUNAR_FLD, ci.wmTimeLunarField.name)
+                    .putString(K_CI_PAINT_CLS, ci.textPaintMethod.declaringClass.name)
+                    .putString(K_CI_PAINT_MTH, ci.textPaintMethod.name)
+            }
             ed.apply()
         }
     }
@@ -2274,5 +2411,926 @@ object MediaEditorWatermarkHook {
             ?: candidates.firstOrNull { it.name == "f" }
             ?: candidates.singleOrNull())
             ?.apply { isAccessible = true }
+    }
+
+    // ==================== Check-in / Punch-card Cloud Watermark Fixes ====================
+
+    private fun installCheckInHooks(
+        ci: CheckInTargets,
+        readConfig: () -> SpoofConfig,
+        tryHook: (Method, (XposedInterface.Chain) -> Any?) -> Boolean
+    ): String {
+        val hookedSetLoc = ci.wmItemSetLocMethod?.let { m ->
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                val wmData = if (cfg.enabled) {
+                    runCatching { ci.wmItemGetConfigMethod.invoke(chain.thisObject) }.getOrNull()
+                } else {
+                    null
+                }
+                if (wmData == null || !isTargetCheckInWatermark(wmData, ci)) {
+                    return@tryHook chain.proceed()
+                }
+                val prev = checkInLocDepth.get() ?: 0
+                checkInLocDepth.set(prev + 1)
+                try {
+                    chain.proceed()
+                } finally {
+                    if (prev == 0) checkInLocDepth.remove() else checkInLocDepth.set(prev)
+                }
+            }
+        } ?: false
+
+        val hookedSetLocType = ci.wmItemSetLocTypeMethod?.let { m ->
+            tryHook(m) { chain ->
+                val cfg = readConfig()
+                val wmData = if (cfg.enabled) {
+                    runCatching { ci.wmItemGetConfigMethod.invoke(chain.thisObject) }.getOrNull()
+                } else {
+                    null
+                }
+                if (wmData == null || !isTargetCheckInWatermark(wmData, ci)) {
+                    return@tryHook chain.proceed()
+                }
+                val prev = checkInLocDepth.get() ?: 0
+                checkInLocDepth.set(prev + 1)
+                try {
+                    chain.proceed()
+                } finally {
+                    if (prev == 0) checkInLocDepth.remove() else checkInLocDepth.set(prev)
+                }
+            }
+        } ?: false
+
+        val hookedLocWrap = tryHook(ci.wmLocWrapMethod) { chain ->
+            if ((checkInLocDepth.get() ?: 0) > 0 && readConfig().enabled) {
+                val wrapped = runCatching {
+                    wrapCheckInLocationAddress(
+                        locView = chain.thisObject ?: return@runCatching null,
+                        context = chain.args.getOrNull(0) as? Context ?: return@runCatching null,
+                        rawAddress = chain.args.getOrNull(1) as? String ?: return@runCatching null,
+                        fontsMap = chain.args.getOrNull(2) as? Map<*, *> ?: return@runCatching null,
+                        theme = chain.args.getOrNull(3),
+                        folderPath = chain.args.getOrNull(4) as? String,
+                        ci = ci
+                    )
+                }.getOrNull()
+                if (wrapped != null) {
+                    return@tryHook wrapped
+                }
+            }
+            chain.proceed()
+        }
+
+        val hookedTimeTrack = tryHook(ci.wmTimeUpdateMethod) { chain ->
+            val obj = chain.thisObject
+            if (obj != null) {
+                val rawTs = (chain.args.getOrNull(0) as? Long) ?: 0L
+                val effectiveTs = if (rawTs > 0L) rawTs else System.currentTimeMillis()
+                val isLocal = (chain.args.getOrNull(1) as? Boolean) ?: true
+                lastTimeArgsMap[obj] = effectiveTs to isLocal
+            }
+            chain.proceed()
+        }
+
+        val hookedRenderer = tryHook(ci.wmRendererDrawMethod) { chain ->
+            val wmData = chain.args.getOrNull(3)
+            if (wmData != null && isTargetCheckInWatermark(wmData, ci)) {
+                val cfg = readConfig()
+                runCatching {
+                    if (cfg.enabled) {
+                        val isEnglish = cfg.appLanguage.equals("en", ignoreCase = true)
+                        applyCheckInLocalization(wmData, ci, isEnglish)
+                    } else {
+                        restoreCheckInLocalization(wmData, ci)
+                    }
+                }.onFailure {
+                    Log.w(TAG, "Check-in localization step skipped", it)
+                }
+            }
+            chain.proceed()
+        }
+
+        return "setLoc=$hookedSetLoc, setLocType=$hookedSetLocType, wrap=$hookedLocWrap, " +
+            "timeTrack=$hookedTimeTrack, render=$hookedRenderer"
+    }
+
+    private fun collectViewsFromWmData(wmData: Any, ci: CheckInTargets): List<Any> {
+        val map = runCatching { ci.wmDataMapField.get(wmData) as? Map<*, *> }.getOrNull() ?: return emptyList()
+        val result = ArrayList<Any>(24)
+        val queue = ArrayDeque<Any>()
+        for (wrapper in map.values) {
+            if (wrapper == null) continue
+            val rootLayout = runCatching { ci.layoutWrapField.get(wrapper) }.getOrNull() ?: continue
+            queue.addLast(rootLayout)
+        }
+        var guard = 0
+        while (queue.isNotEmpty() && guard < 512) {
+            guard++
+            val node = queue.removeFirst()
+            if (ci.wmLayoutCls.isInstance(node)) {
+                val children = runCatching { ci.wmLayoutChildrenField.get(node) as? List<*> }.getOrNull()
+                if (children != null) {
+                    for (child in children) {
+                        if (child != null) queue.addLast(child)
+                    }
+                }
+            } else {
+                result.add(node)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Strictly matches ONLY the 3 Check-in / Punch-card Cloud Watermarks (Red Calendar Card,
+     * Blue Check-in Card, Clean Clock): requires BOTH a WmLocationView AND either a non-lunar
+     * WmTimeView with Chinese month/weekday pattern (`月` or unquoted `E`) or a check-in title
+     * containing `打卡`. Never matches Leica, Film, Holidays/Lunar, Sports, Car, Disney, etc.
+     */
+    private fun isTargetCheckInWatermark(wmData: Any?, ci: CheckInTargets): Boolean {
+        if (wmData == null) return false
+        val views = collectViewsFromWmData(wmData, ci)
+        if (views.isEmpty()) return false
+
+        var hasLocationView = false
+        var hasCheckInSignal = false
+
+        for (v in views) {
+            if (ci.wmLocCls.isInstance(v)) {
+                hasLocationView = true
+            } else if (ci.wmTimeCls.isInstance(v)) {
+                val isLunar = runCatching { ci.wmTimeLunarField.getBoolean(v) }.getOrDefault(false)
+                if (!isLunar) {
+                    val pattern = runCatching { ci.wmTimeFormatField.get(v) as? String }.getOrNull()
+                    if (!pattern.isNullOrEmpty() && hasUnquotedWeekdayToken(pattern)) {
+                        hasCheckInSignal = true
+                    }
+                }
+            } else if (ci.wmTextBaseCls.isInstance(v)) {
+                val orig = originalCheckInTextMap[v]
+                val cur = runCatching { ci.wmTextValField.get(v) as? String }.getOrNull()
+                if ((orig != null && orig.contains("打卡")) || (cur != null && cur.contains("打卡"))) {
+                    hasCheckInSignal = true
+                }
+            }
+            if (hasLocationView && hasCheckInSignal) return true
+        }
+        return false
+    }
+
+    private fun wrapCheckInLocationAddress(
+        locView: Any,
+        context: Context,
+        rawAddress: String,
+        fontsMap: Map<*, *>,
+        theme: Any?,
+        folderPath: String?,
+        ci: CheckInTargets
+    ): String? {
+        if (rawAddress.isEmpty()) return rawAddress
+        val flat = rawAddress
+            .replace("\r\n", " ")
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim()
+        if (flat.isEmpty()) return ""
+
+        val limitRatio = ci.wmLocLimitField.getFloat(locView)
+        if (!limitRatio.isFinite() || limitRatio <= 0f) return flat
+
+        val fontKey = ci.wmTextFontField.get(locView) as? String ?: return null
+        val fontObj = fontsMap[fontKey] ?: return null
+        val paint = ci.textPaintMethod.invoke(null, context, fontObj, theme, folderPath) as? TextPaint
+            ?: return null
+
+        val maxWidthF = limitRatio * 1080f
+        val maxWidthPx = maxWidthF.toInt().coerceAtLeast(1)
+        val maxLines = ci.wmLocMaxLinesField.getInt(locView).coerceAtLeast(1)
+
+        val layout = StaticLayout.Builder
+            .obtain(flat, 0, flat.length, paint, maxWidthPx)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+            .setBreakStrategy(LineBreaker.BREAK_STRATEGY_SIMPLE)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+            .build()
+
+        val takeCount = minOf(layout.lineCount, maxLines)
+        if (takeCount <= 0) return flat
+
+        val lines = ArrayList<String>(takeCount)
+        for (i in 0 until takeCount) {
+            val start = layout.getLineStart(i).coerceIn(0, flat.length)
+            val end = layout.getLineEnd(i).coerceIn(start, flat.length)
+            val line = flat.substring(start, end).trim()
+            if (line.isNotEmpty()) lines.add(line)
+        }
+        if (lines.isEmpty()) return flat
+
+        if (layout.lineCount > maxLines) {
+            lines[lines.lastIndex] = ellipsizeLineCleanly(lines.last(), paint, maxWidthF)
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun ellipsizeLineCleanly(line: String, paint: TextPaint, maxWidthF: Float): String {
+        val ellipsis = "..."
+        var candidate = line.trimEnd(' ', ',', '،', '、', ';', '-')
+        if (candidate.isEmpty()) return ellipsis
+        if (paint.measureText(candidate + ellipsis) <= maxWidthF) {
+            return candidate + ellipsis
+        }
+        // First try trimming by word boundaries so Vietnamese words are never split mid-word
+        while (candidate.isNotEmpty()) {
+            val lastSpace = candidate.lastIndexOf(' ')
+            if (lastSpace <= 0) break
+            val shorter = candidate.substring(0, lastSpace).trimEnd(' ', ',', '،', '、', ';', '-')
+            if (shorter.isEmpty()) break
+            if (paint.measureText(shorter + ellipsis) <= maxWidthF) {
+                return shorter + ellipsis
+            }
+            candidate = shorter
+        }
+        // Fallback: single unbroken token wider than line -> trim by code point
+        val sb = StringBuilder(candidate)
+        while (sb.isNotEmpty() && paint.measureText(sb.toString() + ellipsis) > maxWidthF) {
+            val cp = sb.codePointBefore(sb.length)
+            sb.delete(sb.length - Character.charCount(cp), sb.length)
+        }
+        return sb.toString().trimEnd() + ellipsis
+    }
+
+    private fun applyCheckInLocalization(wmData: Any, ci: CheckInTargets, isEnglish: Boolean) {
+        val views = collectViewsFromWmData(wmData, ci)
+        for (v in views) {
+            if (ci.wmTimeCls.isInstance(v)) {
+                val isLunar = runCatching { ci.wmTimeLunarField.getBoolean(v) }.getOrDefault(false)
+                if (isLunar) continue
+                val pattern = runCatching { ci.wmTimeFormatField.get(v) as? String }.getOrNull() ?: continue
+                if (!needsCheckInTimeLocalization(pattern)) continue
+
+                val (ts, isLocal) = lastTimeArgsMap[v] ?: (System.currentTimeMillis() to true)
+                val localized = formatCheckInTime(pattern, ts, isLocal, isEnglish) ?: continue
+                runCatching {
+                    ci.wmTextValField.set(v, localized.text)
+                    applyCheckInScale(v, ci.wmTextScaleField, localized.scaleFactor)
+                    modifiedTimeViews[v] = true
+                }
+            } else if (ci.wmTextBaseCls.isInstance(v) && !ci.wmLocCls.isInstance(v)) {
+                val cur = runCatching { ci.wmTextValField.get(v) as? String }.getOrNull()?.trim().orEmpty()
+                if (cur.isEmpty()) continue
+
+                val trackedOrig = originalCheckInTextMap[v]
+                val lastApplied = lastAppliedCheckInTextMap[v]
+                val sourceText = if (trackedOrig != null) {
+                    if (cur != trackedOrig && cur != lastApplied) {
+                        // User manually customized this text: respect user input and stop overriding
+                        originalCheckInTextMap.remove(v)
+                        lastAppliedCheckInTextMap.remove(v)
+                        restoreCheckInScale(v, ci.wmTextScaleField)
+                        continue
+                    }
+                    trackedOrig
+                } else if (cur.contains("打卡")) {
+                    originalCheckInTextMap[v] = cur
+                    cur
+                } else {
+                    continue
+                }
+
+                val translated = translateCheckInLabel(sourceText, isEnglish) ?: continue
+                runCatching {
+                    ci.wmTextValField.set(v, translated.text)
+                    lastAppliedCheckInTextMap[v] = translated.text
+                    applyCheckInScale(v, ci.wmTextScaleField, translated.scaleFactor)
+                }
+            }
+        }
+    }
+
+    private fun restoreCheckInLocalization(wmData: Any, ci: CheckInTargets) {
+        val views = collectViewsFromWmData(wmData, ci)
+        for (v in views) {
+            if (ci.wmTimeCls.isInstance(v) && modifiedTimeViews.remove(v) == true) {
+                val pattern = runCatching { ci.wmTimeFormatField.get(v) as? String }.getOrNull()
+                if (!pattern.isNullOrEmpty()) {
+                    val (ts, isLocal) = lastTimeArgsMap[v] ?: (System.currentTimeMillis() to true)
+                    runCatching {
+                        val sdf = SimpleDateFormat(pattern, Locale.CHINA)
+                        if (!isLocal) sdf.timeZone = TimeZone.getTimeZone("UTC")
+                        ci.wmTextValField.set(v, sdf.format(Date(ts)))
+                        restoreCheckInScale(v, ci.wmTextScaleField)
+                    }
+                }
+            } else if (ci.wmTextBaseCls.isInstance(v) && !ci.wmLocCls.isInstance(v)) {
+                val orig = originalCheckInTextMap.remove(v) ?: continue
+                val lastApplied = lastAppliedCheckInTextMap.remove(v)
+                val cur = runCatching { ci.wmTextValField.get(v) as? String }.getOrNull()?.trim()
+                if (cur == null || cur == lastApplied) {
+                    runCatching {
+                        ci.wmTextValField.set(v, orig)
+                        restoreCheckInScale(v, ci.wmTextScaleField)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyCheckInScale(view: Any, scaleField: Field?, factor: Float) {
+        if (scaleField == null) return
+        val base = baseCheckInScaleMap[view]
+            ?: runCatching { scaleField.getFloat(view) }
+                .getOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.also { baseCheckInScaleMap[view] = it }
+            ?: 1.0f
+        val target = base * factor
+        val cur = runCatching { scaleField.getFloat(view) }.getOrDefault(target)
+        if (abs(cur - target) > 1e-4f) {
+            runCatching { scaleField.setFloat(view, target) }
+        }
+    }
+
+    private fun restoreCheckInScale(view: Any, scaleField: Field?) {
+        if (scaleField == null) return
+        val base = baseCheckInScaleMap.remove(view) ?: return
+        runCatching {
+            val cur = scaleField.getFloat(view)
+            if (abs(cur - base) > 1e-4f) {
+                scaleField.setFloat(view, base)
+            }
+        }
+    }
+
+    private fun hasUnquotedWeekdayToken(pattern: String): Boolean {
+        var inQuote = false
+        for (ch in pattern) {
+            if (ch == '\'') {
+                inQuote = !inQuote
+            } else if (!inQuote && ch == 'E') {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun needsCheckInTimeLocalization(pattern: String): Boolean {
+        if (pattern.contains('月')) return true
+        var inQuote = false
+        var i = 0
+        while (i < pattern.length) {
+            val ch = pattern[i]
+            if (ch == '\'') {
+                inQuote = !inQuote
+                i++
+                continue
+            }
+            if (!inQuote) {
+                if (ch == 'E') return true
+                if (ch == 'M') {
+                    val start = i
+                    while (i < pattern.length && pattern[i] == 'M') i++
+                    if (i - start >= 3) return true
+                    continue
+                }
+            }
+            i++
+        }
+        return false
+    }
+
+    private fun formatCheckInTime(
+        pattern: String,
+        timestamp: Long,
+        isLocal: Boolean,
+        isEnglish: Boolean
+    ): LocalizedText? {
+        val tz = if (isLocal) TimeZone.getDefault() else TimeZone.getTimeZone("UTC")
+        val cal = Calendar.getInstance(tz).apply { timeInMillis = timestamp }
+        val monthIdx = cal.get(Calendar.MONTH).coerceIn(0, 11)
+        val monthNum = monthIdx + 1
+        val dowIdx = (cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY).coerceIn(0, 6)
+
+        val trimmed = pattern.trim()
+        if (trimmed == "M月" ||
+            trimmed == "MM月" ||
+            trimmed == "M'月'" ||
+            trimmed == "MM'月'" ||
+            trimmed == "MMM" ||
+            trimmed == "MMMM"
+        ) {
+            return if (isEnglish) {
+                LocalizedText(EN_MONTHS_SHORT[monthIdx], 1.0f)
+            } else {
+                LocalizedText("Tháng $monthNum", if (monthNum >= 10) 0.80f else 0.85f)
+            }
+        }
+
+        val sb = StringBuilder(pattern.length + 16)
+        var i = 0
+        var inQuote = false
+        var changed = false
+        while (i < pattern.length) {
+            val ch = pattern[i]
+            if (ch == '\'') {
+                inQuote = !inQuote
+                sb.append(ch)
+                i++
+                continue
+            }
+            if (!inQuote && ch == 'E') {
+                val start = i
+                while (i < pattern.length && pattern[i] == 'E') i++
+                val count = i - start
+                val weekday = when {
+                    isEnglish && count >= 4 -> EN_WEEKDAYS_FULL[dowIdx]
+                    isEnglish -> EN_WEEKDAYS_SHORT[dowIdx]
+                    count >= 4 -> VI_WEEKDAYS_FULL[dowIdx]
+                    else -> VI_WEEKDAYS_SHORT[dowIdx]
+                }
+                sb.append('\'').append(weekday.replace("'", "''")).append('\'')
+                changed = true
+                continue
+            }
+            if (!inQuote && ch == 'M') {
+                val start = i
+                while (i < pattern.length && pattern[i] == 'M') i++
+                val count = i - start
+                val hasTrailingCjkMonth = i < pattern.length && pattern[i] == '月'
+                if (hasTrailingCjkMonth || count >= 3) {
+                    if (hasTrailingCjkMonth) i++
+                    val monthStr = if (isEnglish) EN_MONTHS_SHORT[monthIdx] else "Tháng $monthNum"
+                    sb.append('\'').append(monthStr.replace("'", "''")).append('\'')
+                    changed = true
+                    continue
+                }
+                sb.append(pattern, start, i)
+                continue
+            }
+            sb.append(ch)
+            i++
+        }
+        if (!changed) return null
+
+        val formatted = runCatching {
+            val sdf = SimpleDateFormat(sb.toString(), Locale.US)
+            sdf.timeZone = tz
+            sdf.format(Date(timestamp))
+        }.getOrNull() ?: return null
+
+        return LocalizedText(formatted, 1.0f)
+    }
+
+    private fun translateCheckInLabel(source: String, isEnglish: Boolean): LocalizedText? {
+        return when (source.trim()) {
+            "打卡记录" -> if (isEnglish) LocalizedText("Check-in", 0.95f) else LocalizedText("Điểm danh", 0.90f)
+            "上班打卡" -> if (isEnglish) LocalizedText("Clock in", 0.95f) else LocalizedText("Vào ca", 0.95f)
+            "下班打卡" -> if (isEnglish) LocalizedText("Clock out", 0.95f) else LocalizedText("Tan ca", 0.95f)
+            "打卡" -> if (isEnglish) LocalizedText("Check-in", 0.95f) else LocalizedText("Điểm danh", 0.90f)
+            else -> {
+                if (!source.contains("打卡")) return null
+                val replaced = if (isEnglish) {
+                    source.replace("打卡记录", "Check-in").replace("打卡", "Check-in")
+                } else {
+                    source.replace("打卡记录", "Điểm danh").replace("打卡", "Điểm danh")
+                }
+                LocalizedText(replaced, 0.90f)
+            }
+        }
+    }
+
+    private fun loadCheckInFromCache(
+        prefs: SharedPreferences,
+        cl: ClassLoader
+    ): CheckInTargets? {
+        return runCatching {
+            val itemClsName = prefs.getString(K_CI_ITEM_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val itemCfgMthName = prefs.getString(K_CI_ITEM_CFG_MTH, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val itemSetLocMthName = prefs.getString(K_CI_ITEM_SET_LOC_MTH, null)?.takeIf { it.isNotEmpty() }
+            val itemSetLocTypeMthName = prefs.getString(K_CI_ITEM_SET_LOC_TYPE_MTH, null)?.takeIf { it.isNotEmpty() }
+            val rendererClsName = prefs.getString(K_CI_RENDERER_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val rendererDrawMthName = prefs.getString(K_CI_RENDERER_DRAW_MTH, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val dataClsName = prefs.getString(K_CI_DATA_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val dataMapFldName = prefs.getString(K_CI_DATA_MAP_FLD, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val wrapClsName = prefs.getString(K_CI_WRAP_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val wrapLayoutFldName = prefs.getString(K_CI_WRAP_LAYOUT_FLD, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val layoutClsName = prefs.getString(K_CI_LAYOUT_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val layoutChildrenFldName = prefs.getString(K_CI_LAYOUT_CHILDREN_FLD, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val textBaseClsName = prefs.getString(K_CI_TEXT_BASE_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val textValFldName = prefs.getString(K_CI_TEXT_VAL_FLD, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val textFontFldName = prefs.getString(K_CI_TEXT_FONT_FLD, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val textScaleFldName = prefs.getString(K_CI_TEXT_SCALE_FLD, null)?.takeIf { it.isNotEmpty() }
+            val locClsName = prefs.getString(K_CI_LOC_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val locWrapMthName = prefs.getString(K_CI_LOC_WRAP_MTH, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val locLimitFldName = prefs.getString(K_CI_LOC_LIMIT_FLD, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val locMaxLinesFldName = prefs.getString(K_CI_LOC_MAXLINES_FLD, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val timeClsName = prefs.getString(K_CI_TIME_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val timeUpdMthName = prefs.getString(K_CI_TIME_UPD_MTH, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val timeFmtFldName = prefs.getString(K_CI_TIME_FMT_FLD, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val timeLunarFldName = prefs.getString(K_CI_TIME_LUNAR_FLD, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val paintClsName = prefs.getString(K_CI_PAINT_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val paintMthName = prefs.getString(K_CI_PAINT_MTH, null)?.takeIf { it.isNotEmpty() } ?: return null
+
+            val itemCls = cl.loadClass(itemClsName)
+            val dataCls = cl.loadClass(dataClsName)
+            val wrapCls = cl.loadClass(wrapClsName)
+            val layoutCls = cl.loadClass(layoutClsName)
+            val textBaseCls = cl.loadClass(textBaseClsName)
+            val locCls = cl.loadClass(locClsName)
+            val timeCls = cl.loadClass(timeClsName)
+            val rendererCls = cl.loadClass(rendererClsName)
+            val paintCls = cl.loadClass(paintClsName)
+
+            val itemGetCfgMethod = itemCls.getDeclaredMethod(itemCfgMthName)
+                .takeIf { !Modifier.isStatic(it.modifiers) && it.returnType == dataCls }
+                ?.apply { isAccessible = true } ?: return null
+
+            val itemSetLocMethod = itemSetLocMthName?.let { n ->
+                runCatching {
+                    itemCls.getDeclaredMethod(n, Context::class.java, String::class.java, String::class.java)
+                        .takeIf { !Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE }
+                        ?.apply { isAccessible = true }
+                }.getOrNull()
+            }
+            val itemSetLocTypeMethod = itemSetLocTypeMthName?.let { n ->
+                runCatching {
+                    itemCls.getDeclaredMethod(n, Context::class.java, Int::class.javaPrimitiveType, String::class.java)
+                        .takeIf { !Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE }
+                        ?.apply { isAccessible = true }
+                }.getOrNull()
+            }
+            val rendererDrawMethod = rendererCls.declaredMethods.firstOrNull { m ->
+                !Modifier.isStatic(m.modifiers) &&
+                    m.name == rendererDrawMthName &&
+                    m.returnType == Bitmap::class.java &&
+                    m.parameterTypes.size >= 4 &&
+                    m.parameterTypes[0] == Context::class.java &&
+                    m.parameterTypes[1] == Bitmap::class.java &&
+                    m.parameterTypes[3] == dataCls
+            }?.apply { isAccessible = true } ?: return null
+
+            val dataMapField = dataCls.declaredFields.firstOrNull {
+                !Modifier.isStatic(it.modifiers) && it.name == dataMapFldName && Map::class.java.isAssignableFrom(it.type)
+            }?.apply { isAccessible = true } ?: return null
+            val wrapLayoutField = wrapCls.findDeclaredFieldOfType(wrapLayoutFldName, layoutCls) ?: return null
+            val layoutChildrenField = layoutCls.declaredFields.firstOrNull {
+                !Modifier.isStatic(it.modifiers) && it.name == layoutChildrenFldName && List::class.java.isAssignableFrom(it.type)
+            }?.apply { isAccessible = true } ?: return null
+
+            val textValField = textBaseCls.findDeclaredFieldOfType(textValFldName, String::class.java) ?: return null
+            val textFontField = textBaseCls.findDeclaredFieldOfType(textFontFldName, String::class.java) ?: return null
+            val textScaleField = textScaleFldName?.let {
+                textBaseCls.findDeclaredFieldOfType(it, Float::class.javaPrimitiveType!!)
+            } ?: resolveWmTextScaleField(textBaseCls, null)
+
+            val locWrapMethod = locCls.declaredMethods.firstOrNull { m ->
+                !Modifier.isStatic(m.modifiers) &&
+                    m.name == locWrapMthName &&
+                    m.returnType == String::class.java &&
+                    m.parameterTypes.size == 5 &&
+                    m.parameterTypes[0] == Context::class.java &&
+                    m.parameterTypes[1] == String::class.java &&
+                    Map::class.java.isAssignableFrom(m.parameterTypes[2]) &&
+                    m.parameterTypes[4] == String::class.java
+            }?.apply { isAccessible = true } ?: return null
+            val locLimitField = locCls.findDeclaredFieldOfType(locLimitFldName, Float::class.javaPrimitiveType!!) ?: return null
+            val locMaxLinesField = locCls.findDeclaredFieldOfType(locMaxLinesFldName, Int::class.javaPrimitiveType!!) ?: return null
+
+            val timeUpdMethod = timeCls.getDeclaredMethod(
+                timeUpdMthName,
+                Long::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType
+            ).takeIf { !Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE }
+                ?.apply { isAccessible = true } ?: return null
+            val timeFmtField = timeCls.findDeclaredFieldOfType(timeFmtFldName, String::class.java) ?: return null
+            val timeLunarField = timeCls.findDeclaredFieldOfType(timeLunarFldName, Boolean::class.javaPrimitiveType!!) ?: return null
+
+            val paintMethod = paintCls.declaredMethods.firstOrNull { m ->
+                Modifier.isStatic(m.modifiers) &&
+                    m.name == paintMthName &&
+                    m.returnType == TextPaint::class.java &&
+                    m.parameterTypes.size == 4 &&
+                    m.parameterTypes[0] == Context::class.java &&
+                    m.parameterTypes[3] == String::class.java
+            }?.apply { isAccessible = true } ?: return null
+
+            CheckInTargets(
+                wmItemCls = itemCls,
+                wmItemGetConfigMethod = itemGetCfgMethod,
+                wmItemSetLocMethod = itemSetLocMethod,
+                wmItemSetLocTypeMethod = itemSetLocTypeMethod,
+                wmRendererDrawMethod = rendererDrawMethod,
+                wmDataCls = dataCls,
+                wmDataMapField = dataMapField,
+                layoutWrapCls = wrapCls,
+                layoutWrapField = wrapLayoutField,
+                wmLayoutCls = layoutCls,
+                wmLayoutChildrenField = layoutChildrenField,
+                wmTextBaseCls = textBaseCls,
+                wmTextValField = textValField,
+                wmTextFontField = textFontField,
+                wmTextScaleField = textScaleField,
+                wmLocCls = locCls,
+                wmLocWrapMethod = locWrapMethod,
+                wmLocLimitField = locLimitField,
+                wmLocMaxLinesField = locMaxLinesField,
+                wmTimeCls = timeCls,
+                wmTimeUpdateMethod = timeUpdMethod,
+                wmTimeFormatField = timeFmtField,
+                wmTimeLunarField = timeLunarField,
+                textPaintMethod = paintMethod
+            )
+        }.getOrNull()
+    }
+
+    private fun tryFastPathCheckIn(cl: ClassLoader): CheckInTargets? {
+        return runCatching {
+            val itemCls = cl.loadClass("com.xiaomi.cam.watermark.a")
+            val rendererCls = cl.loadClass("com.xiaomi.cam.watermark.b")
+            val dataCls = cl.loadClass("om0.a")
+            val wrapCls = cl.loadClass("rm0.b")
+            val layoutCls = cl.loadClass("um0.h")
+            val textBaseCls = cl.loadClass("um0.n")
+            val locCls = cl.loadClass("um0.i")
+            val timeCls = cl.loadClass("um0.o")
+            val paintCls = cl.loadClass("wm0.b\$a")
+
+            if (locCls.superclass != textBaseCls || timeCls.superclass != textBaseCls) return null
+
+            val itemGetCfgMethod = itemCls.getDeclaredMethod("o")
+                .takeIf { !Modifier.isStatic(it.modifiers) && it.returnType == dataCls }
+                ?.apply { isAccessible = true } ?: return null
+            val itemSetLocMethod = itemCls.getDeclaredMethod("a0", Context::class.java, String::class.java, String::class.java)
+                .takeIf { !Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE }
+                ?.apply { isAccessible = true } ?: return null
+            val itemSetLocTypeMethod = itemCls.getDeclaredMethod("Z", Context::class.java, Int::class.javaPrimitiveType, String::class.java)
+                .takeIf { !Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE }
+                ?.apply { isAccessible = true } ?: return null
+
+            val rendererDrawMethod = rendererCls.declaredMethods.firstOrNull { m ->
+                !Modifier.isStatic(m.modifiers) &&
+                    m.name == "c" &&
+                    m.returnType == Bitmap::class.java &&
+                    m.parameterTypes.size == 9 &&
+                    m.parameterTypes[0] == Context::class.java &&
+                    m.parameterTypes[1] == Bitmap::class.java &&
+                    m.parameterTypes[3] == dataCls
+            }?.apply { isAccessible = true } ?: return null
+
+            val dataMapField = dataCls.declaredFields.firstOrNull {
+                !Modifier.isStatic(it.modifiers) && it.name == "i" && Map::class.java.isAssignableFrom(it.type)
+            }?.apply { isAccessible = true } ?: return null
+            val wrapLayoutField = wrapCls.findDeclaredFieldOfType("a", layoutCls) ?: return null
+            val layoutChildrenField = layoutCls.declaredFields.firstOrNull {
+                !Modifier.isStatic(it.modifiers) && it.name == "k" && List::class.java.isAssignableFrom(it.type)
+            }?.apply { isAccessible = true } ?: return null
+
+            val textValField = textBaseCls.findDeclaredFieldOfType("p", String::class.java) ?: return null
+            val textFontField = textBaseCls.findDeclaredFieldOfType("q", String::class.java) ?: return null
+            val textScaleField = textBaseCls.findDeclaredFieldOfType("r", Float::class.javaPrimitiveType!!)
+
+            val locWrapMethod = locCls.declaredMethods.firstOrNull { m ->
+                !Modifier.isStatic(m.modifiers) &&
+                    m.name == "q" &&
+                    m.returnType == String::class.java &&
+                    m.parameterTypes.size == 5 &&
+                    m.parameterTypes[0] == Context::class.java &&
+                    m.parameterTypes[1] == String::class.java &&
+                    Map::class.java.isAssignableFrom(m.parameterTypes[2]) &&
+                    m.parameterTypes[4] == String::class.java
+            }?.apply { isAccessible = true } ?: return null
+            val locFloatFields = locCls.declaredFields.filter {
+                !Modifier.isStatic(it.modifiers) && it.type == Float::class.javaPrimitiveType
+            }
+            val locIntFields = locCls.declaredFields.filter {
+                !Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType
+            }
+            if (locFloatFields.size != 1 || locIntFields.size != 1) return null
+            val locLimitField = locFloatFields[0].takeIf { it.name == "E" }?.apply { isAccessible = true } ?: return null
+            val locMaxLinesField = locIntFields[0].takeIf { it.name == "F" }?.apply { isAccessible = true } ?: return null
+
+            val timeUpdMethod = timeCls.getDeclaredMethod("o", Long::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                .takeIf { !Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE }
+                ?.apply { isAccessible = true } ?: return null
+            val timeBoolFields = timeCls.declaredFields.filter {
+                !Modifier.isStatic(it.modifiers) && it.type == Boolean::class.javaPrimitiveType
+            }
+            if (timeBoolFields.size != 1) return null
+            val timeLunarField = timeBoolFields[0].takeIf { it.name == "D" }?.apply { isAccessible = true } ?: return null
+            val timeFmtField = timeCls.findDeclaredFieldOfType("A", String::class.java) ?: return null
+
+            val paintMethod = paintCls.declaredMethods.firstOrNull { m ->
+                Modifier.isStatic(m.modifiers) &&
+                    m.name == "d" &&
+                    m.returnType == TextPaint::class.java &&
+                    m.parameterTypes.size == 4 &&
+                    m.parameterTypes[0] == Context::class.java &&
+                    m.parameterTypes[3] == String::class.java
+            }?.apply { isAccessible = true } ?: return null
+
+            CheckInTargets(
+                wmItemCls = itemCls,
+                wmItemGetConfigMethod = itemGetCfgMethod,
+                wmItemSetLocMethod = itemSetLocMethod,
+                wmItemSetLocTypeMethod = itemSetLocTypeMethod,
+                wmRendererDrawMethod = rendererDrawMethod,
+                wmDataCls = dataCls,
+                wmDataMapField = dataMapField,
+                layoutWrapCls = wrapCls,
+                layoutWrapField = wrapLayoutField,
+                wmLayoutCls = layoutCls,
+                wmLayoutChildrenField = layoutChildrenField,
+                wmTextBaseCls = textBaseCls,
+                wmTextValField = textValField,
+                wmTextFontField = textFontField,
+                wmTextScaleField = textScaleField,
+                wmLocCls = locCls,
+                wmLocWrapMethod = locWrapMethod,
+                wmLocLimitField = locLimitField,
+                wmLocMaxLinesField = locMaxLinesField,
+                wmTimeCls = timeCls,
+                wmTimeUpdateMethod = timeUpdMethod,
+                wmTimeFormatField = timeFmtField,
+                wmTimeLunarField = timeLunarField,
+                textPaintMethod = paintMethod
+            )
+        }.getOrNull()
+    }
+
+    private fun scanCheckInWithDexKit(bridge: DexKitBridge, cl: ClassLoader): CheckInTargets? {
+        // 1. WmLocationView.q (Lum0/i;->q) & TextPaint helper (Lwm0/b$a;->d)
+        val locWrapData = bridge.findMethod {
+            matcher {
+                usingStrings("toChars(codePoint)")
+                paramCount = 5
+                returnType = "java.lang.String"
+            }
+        }.firstOrNull() ?: return null
+        val locWrapMethod = runCatching { locWrapData.getMethodInstance(cl).apply { isAccessible = true } }.getOrNull()
+            ?: return null
+        val locCls = locWrapMethod.declaringClass
+        val textBaseCls = locCls.superclass?.takeIf { it != Any::class.java } ?: return null
+
+        val locLimitField = locCls.declaredFields.singleOrNull {
+            !Modifier.isStatic(it.modifiers) && it.type == Float::class.javaPrimitiveType
+        }?.apply { isAccessible = true } ?: return null
+        val locMaxLinesField = locCls.declaredFields.singleOrNull {
+            !Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType
+        }?.apply { isAccessible = true } ?: return null
+
+        val textFontFieldName = runCatching {
+            locWrapData.usingFields.firstOrNull { uf ->
+                uf.field.declaredClassName == textBaseCls.name && uf.field.typeName == "java.lang.String"
+            }?.field?.name
+        }.getOrNull()
+        val textFontField = textFontFieldName?.let { textBaseCls.findDeclaredFieldOfType(it, String::class.java) }
+            ?: textBaseCls.findDeclaredFieldOfType("q", String::class.java)
+            ?: return null
+
+        val paintMethod = runCatching {
+            locWrapData.invokes.firstOrNull { inv ->
+                inv.returnTypeName == "android.text.TextPaint" && inv.paramCount == 4
+            }?.getMethodInstance(cl)?.takeIf { Modifier.isStatic(it.modifiers) }?.apply { isAccessible = true }
+        }.getOrNull() ?: return null
+
+        // 2. WmTimeView.o (Lum0/o;->o(JZ)V) & Lum0/n;->p
+        val timeUpdData = bridge.findMethod {
+            matcher {
+                usingStrings("Illegal time format pattern: ")
+                paramTypes("long", "boolean")
+                returnType = "void"
+            }
+        }.firstOrNull() ?: return null
+        val timeUpdMethod = runCatching { timeUpdData.getMethodInstance(cl).apply { isAccessible = true } }.getOrNull()
+            ?: return null
+        val timeCls = timeUpdMethod.declaringClass
+        val timeLunarField = timeCls.declaredFields.singleOrNull {
+            !Modifier.isStatic(it.modifiers) && it.type == Boolean::class.javaPrimitiveType
+        }?.apply { isAccessible = true } ?: return null
+
+        val timeFmtFieldName = runCatching {
+            timeUpdData.usingFields
+                .filter { it.field.declaredClassName == timeCls.name && it.field.typeName == "java.lang.String" }
+                .groupBy { it.field.name }
+                .maxByOrNull { it.value.size }
+                ?.key
+        }.getOrNull()
+        val timeFmtField = timeFmtFieldName?.let { timeCls.findDeclaredFieldOfType(it, String::class.java) }
+            ?: timeCls.findDeclaredFieldOfType("A", String::class.java)
+            ?: return null
+
+        val textValFieldName = runCatching {
+            timeUpdData.usingFields.firstOrNull { uf ->
+                uf.field.declaredClassName == textBaseCls.name && uf.field.typeName == "java.lang.String"
+            }?.field?.name
+        }.getOrNull()
+        val textValField = textValFieldName?.let { textBaseCls.findDeclaredFieldOfType(it, String::class.java) }
+            ?: resolveWmTextField(textBaseCls)
+            ?: return null
+        val textScaleField = resolveWmTextScaleField(textBaseCls, null)
+
+        // 3. WatermarkProcessor.createWaterBitmap (Lcom/xiaomi/cam/watermark/b;->c)
+        val rendererDrawData = bridge.findMethod {
+            matcher {
+                usingStrings(" createWaterBitmap start with layer ")
+                returnType = "android.graphics.Bitmap"
+            }
+        }.firstOrNull() ?: return null
+        val rendererDrawMethod = runCatching {
+            rendererDrawData.getMethodInstance(cl).apply { isAccessible = true }
+        }.getOrNull() ?: return null
+        val dataCls = rendererDrawMethod.parameterTypes.getOrNull(3) ?: return null
+
+        // 4. WaterMarkConfig (Lom0/a), layout wrapper (Lrm0/b), WatermarkLayout (Lum0/h)
+        val getLayoutCfgData = bridge.findMethod {
+            matcher {
+                declaredClass = dataCls.name
+                usingStrings("getLayoutConfig: ")
+                paramCount = 0
+            }
+        }.firstOrNull() ?: return null
+        val getLayoutCfgMethod = runCatching { getLayoutCfgData.getMethodInstance(cl) }.getOrNull() ?: return null
+        val wrapCls = getLayoutCfgMethod.returnType
+        val dataMapFieldName = runCatching {
+            getLayoutCfgData.usingFields.firstOrNull { uf ->
+                uf.field.declaredClassName == dataCls.name &&
+                    (uf.field.typeName == "java.util.LinkedHashMap" || uf.field.typeName == "java.util.Map")
+            }?.field?.name
+        }.getOrNull()
+        val dataMapField = (dataMapFieldName?.let { n ->
+            dataCls.declaredFields.firstOrNull {
+                !Modifier.isStatic(it.modifiers) && it.name == n && Map::class.java.isAssignableFrom(it.type)
+            }
+        } ?: dataCls.declaredFields.firstOrNull {
+            !Modifier.isStatic(it.modifiers) && it.name == "i" && Map::class.java.isAssignableFrom(it.type)
+        })?.apply { isAccessible = true } ?: return null
+
+        val wrapLayoutField = wrapCls.declaredFields.singleOrNull { !Modifier.isStatic(it.modifiers) }
+            ?.apply { isAccessible = true } ?: return null
+        val layoutCls = wrapLayoutField.type
+        val layoutChildrenField = layoutCls.declaredFields.singleOrNull {
+            !Modifier.isStatic(it.modifiers) && List::class.java.isAssignableFrom(it.type)
+        }?.apply { isAccessible = true } ?: return null
+
+        // 5. WatermarkItem (Lcom/xiaomi/cam/watermark/a): Z, a0, o
+        val setLocTypeData = bridge.findMethod {
+            matcher {
+                usingStrings("setLocationAddressType: ")
+                paramTypes("android.content.Context", "int", "java.lang.String")
+                returnType = "void"
+            }
+        }.firstOrNull() ?: return null
+        val itemSetLocTypeMethod = runCatching {
+            setLocTypeData.getMethodInstance(cl).apply { isAccessible = true }
+        }.getOrNull() ?: return null
+        val itemCls = itemSetLocTypeMethod.declaringClass
+
+        val itemGetCfgMethod = itemCls.declaredMethods.firstOrNull { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                !m.isSynthetic &&
+                !m.isBridge &&
+                m.parameterTypes.isEmpty() &&
+                m.returnType == dataCls
+        }?.apply { isAccessible = true } ?: return null
+
+        val itemSetLocMethod = runCatching {
+            bridge.findMethod {
+                matcher {
+                    declaredClass = itemCls.name
+                    usingStrings("locationLatlng", "locationAddress")
+                    paramTypes("android.content.Context", "java.lang.String", "java.lang.String")
+                    returnType = "void"
+                }
+            }.firstOrNull()?.getMethodInstance(cl)?.apply { isAccessible = true }
+        }.getOrNull()
+
+        return CheckInTargets(
+            wmItemCls = itemCls,
+            wmItemGetConfigMethod = itemGetCfgMethod,
+            wmItemSetLocMethod = itemSetLocMethod,
+            wmItemSetLocTypeMethod = itemSetLocTypeMethod,
+            wmRendererDrawMethod = rendererDrawMethod,
+            wmDataCls = dataCls,
+            wmDataMapField = dataMapField,
+            layoutWrapCls = wrapCls,
+            layoutWrapField = wrapLayoutField,
+            wmLayoutCls = layoutCls,
+            wmLayoutChildrenField = layoutChildrenField,
+            wmTextBaseCls = textBaseCls,
+            wmTextValField = textValField,
+            wmTextFontField = textFontField,
+            wmTextScaleField = textScaleField,
+            wmLocCls = locCls,
+            wmLocWrapMethod = locWrapMethod,
+            wmLocLimitField = locLimitField,
+            wmLocMaxLinesField = locMaxLinesField,
+            wmTimeCls = timeCls,
+            wmTimeUpdateMethod = timeUpdMethod,
+            wmTimeFormatField = timeFmtField,
+            wmTimeLunarField = timeLunarField,
+            textPaintMethod = paintMethod
+        )
     }
 }

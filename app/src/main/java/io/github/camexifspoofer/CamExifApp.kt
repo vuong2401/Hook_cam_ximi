@@ -169,8 +169,35 @@ class CamExifApp : Application() {
                     remote.edit().putString(SpoofConfig.KEY_HW_CAMERA_PROFILE_JSON, hwJson).commit()
                 }
             }
+            val uiLang = getUiPrefs(this).getString(KEY_LANGUAGE, LANG_VI) ?: LANG_VI
+            val normalizedLang = if (uiLang.equals(LANG_EN, ignoreCase = true)) LANG_EN else LANG_VI
+            if (remote.getString(SpoofConfig.KEY_APP_LANGUAGE, null) != normalizedLang) {
+                remote.edit().putString(SpoofConfig.KEY_APP_LANGUAGE, normalizedLang).commit()
+            }
+            if (local.getString(SpoofConfig.KEY_APP_LANGUAGE, null) != normalizedLang) {
+                local.edit().putString(SpoofConfig.KEY_APP_LANGUAGE, normalizedLang).commit()
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Skip initial local->remote sync", t)
+        }
+    }
+
+    fun syncLanguageToConfigPrefs(langTag: String) {
+        val normalized = if (langTag.equals(LANG_EN, ignoreCase = true)) LANG_EN else LANG_VI
+        runCatching {
+            createDeviceProtectedStorageContext()
+                .getSharedPreferences(PREF_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(SpoofConfig.KEY_APP_LANGUAGE, normalized)
+                .commit()
+        }
+        xposedService?.let { svc ->
+            runCatching {
+                svc.getRemotePreferences(PREF_NAME)
+                    .edit()
+                    .putString(SpoofConfig.KEY_APP_LANGUAGE, normalized)
+                    .commit()
+            }
         }
     }
 

@@ -82,6 +82,7 @@ data class SpoofConfig(
     val customOpticalEnabled: Boolean = false,
     val hideWatermarkExif: Boolean = false,
     val unlockMediaEditorWatermarks: Boolean = false,
+    val appLanguage: String = "vi",
     val focalLength35mm: String = "",
     val focalCalcMode: FocalCalcMode = FocalCalcMode.AUTO_PHONE,
     val fNumber: String = "",
@@ -286,6 +287,7 @@ data class SpoofConfig(
             .putBoolean(KEY_CUSTOM_OPTICAL, customOpticalEnabled)
             .putBoolean(KEY_HIDE_WM_EXIF, hideWatermarkExif)
             .putBoolean(KEY_UNLOCK_MEDIA_EDITOR_WM, unlockMediaEditorWatermarks)
+            .putString(KEY_APP_LANGUAGE, appLanguage.ifBlank { "vi" })
             .putString(KEY_FOCAL_35MM, focalLength35mm)
             .putString(KEY_FOCAL_CALC_MODE, focalCalcMode.key)
             .putString(KEY_FNUMBER, fNumber)
@@ -417,6 +419,7 @@ data class SpoofConfig(
         const val KEY_CUSTOM_OPTICAL = "custom_optical_enabled"
         const val KEY_HIDE_WM_EXIF = "hide_watermark_exif"
         const val KEY_UNLOCK_MEDIA_EDITOR_WM = "unlock_media_editor_wm"
+        const val KEY_APP_LANGUAGE = "app_language"
         const val KEY_FOCAL_35MM = "focal_35mm"
         const val KEY_FOCAL_CALC_MODE = "focal_calc_mode"
         const val KEY_FNUMBER = "fnumber"
@@ -577,6 +580,7 @@ data class SpoofConfig(
                 customOpticalEnabled = prefs.getBoolean(KEY_CUSTOM_OPTICAL, false),
                 hideWatermarkExif = prefs.getBoolean(KEY_HIDE_WM_EXIF, false),
                 unlockMediaEditorWatermarks = prefs.getBoolean(KEY_UNLOCK_MEDIA_EDITOR_WM, false),
+                appLanguage = prefs.getString(KEY_APP_LANGUAGE, "vi").orEmpty().ifBlank { "vi" },
                 focalLength35mm = prefs.getString(KEY_FOCAL_35MM, "").orEmpty(),
                 focalCalcMode = FocalCalcMode.fromKey(prefs.getString(KEY_FOCAL_CALC_MODE, null)),
                 fNumber = prefs.getString(KEY_FNUMBER, "").orEmpty(),
