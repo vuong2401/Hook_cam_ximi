@@ -5,11 +5,19 @@ package io.github.camexifspoofer.hook
 
 import android.app.Application
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.RectF
 import android.util.Log
+import android.util.TypedValue
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
 import io.github.camexifspoofer.model.SpoofConfig
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
+import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -25,7 +33,7 @@ object MediaEditorWatermarkHook {
     private const val TAG = "CamExifSpoofer"
     private const val FASTPATH_LEICA11_DRAWABLE_ID = 0x7f080d6a
 
-    private const val K_FP = "me_dex_fp_v2"
+    private const val K_FP = "me_dex_fp_v3"
     private const val K_AUX_CLS = "me_dex_aux_cls"
     private const val K_AUX_VERIFY = "me_dex_aux_verify"
     private const val K_EXIF_UTILS_CLS = "me_dex_exif_utils_cls"
@@ -36,6 +44,24 @@ object MediaEditorWatermarkHook {
     private const val K_WM_MODEL_UPD = "me_dex_wm_model_upd"
     private const val K_WM_SCALE_FLD = "me_dex_wm_scale_fld"
     private const val K_WM_TEXT_FLD = "me_dex_wm_text_fld"
+
+    // Local Pendant Leica logo strip targets cache keys
+    private const val K_EXIF_CLS = "me_dex_exif_cls"
+    private const val K_EXIF_GET_MTH = "me_dex_exif_get_mth"
+    private const val K_IMG_ELEM_CLS = "me_dex_img_elem_cls"
+    private const val K_IMG_ELEM_RENDER_MTH = "me_dex_img_elem_render_mth"
+    private const val K_IMG_ELEM_UPDATE_MTH = "me_dex_img_elem_update_mth"
+    private const val K_IMG_SRC_FLD = "me_dex_img_src_fld"
+    private const val K_IMG_DARK_SRC_FLD = "me_dex_img_dark_src_fld"
+    private const val K_IMG_ACTIVE_FLD = "me_dex_img_active_fld"
+    private const val K_TEXT_ELEM_CLS = "me_dex_text_elem_cls"
+    private const val K_TEXT_ELEM_RENDER_MTH = "me_dex_text_elem_render_mth"
+    private const val K_ELEM_VIEW_FLD = "me_dex_elem_view_fld"
+    private const val K_RENDER_DATA_CLS = "me_dex_rd_cls"
+    private const val K_RD_AUX_FLD = "me_dex_rd_aux_fld"
+    private const val K_RD_EXIF_FLD = "me_dex_rd_exif_fld"
+    private const val K_RD_TPL_FLD = "me_dex_rd_tpl_fld"
+    private const val K_TPL_NAME_FLD = "me_dex_tpl_name_fld"
 
     // Unlock watermark targets cache keys
     private const val K_CLOUD_FILTER_CLS = "me_dex_cloud_filter_cls"
@@ -67,6 +93,7 @@ object MediaEditorWatermarkHook {
 
     private val localLoadDepth = ThreadLocal<Int>()
     private val cloudMakerInitDepth = ThreadLocal<Int>()
+    private val strippedLocalLogoContainer = ThreadLocal<WeakReference<ViewGroup>?>()
 
     @Volatile
     private var dynamicCloudItemIdField: Field? = null
@@ -81,6 +108,25 @@ object MediaEditorWatermarkHook {
         val version: Field
     )
 
+    private data class LocalLogoTargets(
+        val exifCls: Class<*>,
+        val exifGetAttrMethod: Method?,
+        val imgElemCls: Class<*>,
+        val imgElemRenderMethod: Method,
+        val imgElemUpdateMethod: Method?,
+        val imgElemSrcField: Field,
+        val imgElemDarkSrcField: Field?,
+        val imgElemActiveField: Field?,
+        val textElemCls: Class<*>?,
+        val textElemRenderMethod: Method?,
+        val elementViewField: Field?,
+        val renderDataCls: Class<*>,
+        val renderDataAuxField: Field?,
+        val renderDataExifField: Field?,
+        val renderDataTemplateField: Field?,
+        val templateNameField: Field?
+    )
+
     private data class CoreTargets(
         val auxCls: Class<*>,
         val auxFields: AuxFields,
@@ -92,7 +138,8 @@ object MediaEditorWatermarkHook {
         val wmModelCls: Class<*>?,
         val wmModelUpdateMethod: Method?,
         val wmTextField: Field?,
-        val wmScaleField: Field?
+        val wmScaleField: Field?,
+        val localLogo: LocalLogoTargets?
     )
 
     private data class UnlockTargets(
@@ -150,6 +197,8 @@ object MediaEditorWatermarkHook {
         var hookedName = false
         var hookedFull = false
         var hookedWmModel = false
+        var hookedLocalImgLogo = false
+        var hookedLocalTextModel = false
 
         if (core != null) {
             val auxFields = core.auxFields
@@ -254,6 +303,114 @@ object MediaEditorWatermarkHook {
                     ret
                 }
             } ?: false
+
+            // Hook E & F (optional): Strip hardcoded XIAOMI drawable logo in Local Pendant Leica templates
+            // (leica_2, leica_3, leica_7, leica_8, leica_9, leica_10) and clean up adjacent model TextElement
+            core.localLogo?.let { localLogo ->
+                hookedLocalImgLogo = tryHook(localLogo.imgElemRenderMethod) { chain ->
+                    val thisObj = chain.thisObject
+                    val renderData = chain.args.getOrNull(3)
+                    if (thisObj != null &&
+                        readConfig().enabled &&
+                        isXiaomiFrameLogoElement(thisObj, localLogo.imgElemSrcField, localLogo.imgElemDarkSrcField) &&
+                        shouldStripLocalXiaomiLogo(renderData, localLogo, auxFields)
+                    ) {
+                        localLogo.imgElemActiveField?.let { f -> runCatching { f.setBoolean(thisObj, false) } }
+                        localLogo.elementViewField?.let { f -> runCatching { f.set(thisObj, null) } }
+                        (chain.args.getOrNull(0) as? ViewGroup)?.let { container ->
+                            strippedLocalLogoContainer.set(WeakReference(container))
+                        }
+                        return@tryHook null
+                    }
+                    chain.proceed()
+                }
+
+                localLogo.imgElemUpdateMethod?.let { updMethod ->
+                    tryHook(updMethod) { chain ->
+                        val thisObj = chain.thisObject
+                        val renderData = chain.args.getOrNull(2)
+                        if (thisObj != null &&
+                            readConfig().enabled &&
+                            isXiaomiFrameLogoElement(thisObj, localLogo.imgElemSrcField, localLogo.imgElemDarkSrcField) &&
+                            shouldStripLocalXiaomiLogo(renderData, localLogo, auxFields)
+                        ) {
+                            localLogo.imgElemActiveField?.let { f -> runCatching { f.setBoolean(thisObj, false) } }
+                            localLogo.elementViewField?.let { f ->
+                                runCatching { (f.get(thisObj) as? View)?.visibility = View.GONE }
+                            }
+                            return@tryHook null
+                        }
+                        chain.proceed()
+                    }
+                }
+
+                hookedLocalTextModel = localLogo.textElemRenderMethod?.let { textRenderMethod ->
+                    tryHook(textRenderMethod) { chain ->
+                        val ret = chain.proceed()
+                        val container = chain.args.getOrNull(0) as? ViewGroup ?: return@tryHook ret
+                        val tracked = strippedLocalLogoContainer.get()?.get()
+                        if (tracked !== container) {
+                            return@tryHook ret
+                        }
+                        strippedLocalLogoContainer.remove()
+                        if (!readConfig().enabled) return@tryHook ret
+
+                        val thisObj = chain.thisObject ?: return@tryHook ret
+                        val tv = localLogo.elementViewField?.let {
+                            runCatching { it.get(thisObj) as? TextView }.getOrNull()
+                        } ?: return@tryHook ret
+                        val lp = tv.layoutParams as? ViewGroup.MarginLayoutParams ?: return@tryHook ret
+
+                        runCatching {
+                            lp.leftMargin = 0
+
+                            val renderData = chain.args.getOrNull(3)
+                            val auxObj = renderData?.let { rd ->
+                                localLogo.renderDataAuxField?.let { f -> runCatching { f.get(rd) }.getOrNull() }
+                            }
+                            val spoofedName = extractSpoofedWaterName(auxObj, auxFields)
+                            val rawText = tv.text?.toString()?.trim().orEmpty()
+                            val nameForScale = spoofedName?.takeIf { it.isNotEmpty() }
+                                ?: rawText.removeSuffix("|").trim()
+
+                            var factor = SpoofConfig.computeDeviceNameTextScale(nameForScale)
+                            val scale = (chain.args.getOrNull(4) as? Float) ?: 1.0f
+                            val templateId = renderData?.let { rd ->
+                                val tpl = localLogo.renderDataTemplateField?.let { f ->
+                                    runCatching { f.get(rd) }.getOrNull()
+                                }
+                                tpl?.let { t ->
+                                    localLogo.templateNameField?.let { f ->
+                                        runCatching { f.get(t) as? String }.getOrNull()
+                                    }
+                                }
+                            }
+
+                            val curWidth = tv.measuredWidth.takeIf { it > 0 } ?: lp.width
+                            if (curWidth > 0 && scale.isFinite() && scale > 0f) {
+                                val maxWidthPx = when (templateId) {
+                                    "leica_8" -> 252f * scale
+                                    "leica_2" -> 490f * scale
+                                    else -> null
+                                }
+                                if (maxWidthPx != null && curWidth * factor > maxWidthPx) {
+                                    factor = minOf(factor, (maxWidthPx / curWidth).coerceAtLeast(0.55f))
+                                }
+                            }
+
+                            if (factor < 0.999f) {
+                                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, tv.textSize * factor)
+                                val unspec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                                tv.measure(unspec, unspec)
+                                lp.width = tv.measuredWidth
+                                lp.height = tv.measuredHeight
+                            }
+                            tv.layoutParams = lp
+                        }
+                        ret
+                    }
+                } ?: false
+            }
         }
 
         val unlockStats = if (unlock != null && unlock.hasAnyHook()) {
@@ -266,7 +423,9 @@ object MediaEditorWatermarkHook {
             TAG,
             "MediaEditor hooks installed (fp=${identity.fingerprint}, " +
                 "auxVerify=$hookedAuxVerify, logo=$hookedLogo, name=$hookedName, " +
-                "full=$hookedFull, wmModel=$hookedWmModel, unlock=[$unlockStats])"
+                "full=$hookedFull, wmModel=$hookedWmModel, " +
+                "localImgLogo=$hookedLocalImgLogo, localTextModel=$hookedLocalTextModel, " +
+                "unlock=[$unlockStats])"
         )
     }
 
@@ -614,6 +773,51 @@ object MediaEditorWatermarkHook {
         return waterName
     }
 
+    private fun isXiaomiFrameLogoElement(
+        imgElem: Any,
+        srcField: Field,
+        darkSrcField: Field?
+    ): Boolean {
+        val src = runCatching { srcField.get(imgElem) as? String }.getOrNull().orEmpty()
+        if (src.contains("xiaomi_logo", ignoreCase = true)) return true
+        val darkSrc = darkSrcField?.let { runCatching { it.get(imgElem) as? String }.getOrNull() }.orEmpty()
+        return darkSrc.contains("xiaomi_logo", ignoreCase = true)
+    }
+
+    private fun shouldStripLocalXiaomiLogo(
+        renderData: Any?,
+        localLogo: LocalLogoTargets,
+        auxFields: AuxFields
+    ): Boolean {
+        if (renderData == null) return false
+        val auxObj = localLogo.renderDataAuxField?.let { runCatching { it.get(renderData) }.getOrNull() }
+        if (extractSpoofedWaterName(auxObj, auxFields) != null) {
+            return true
+        }
+        if (auxObj != null) {
+            val waterLogo = runCatching { auxFields.waterLogo.get(auxObj) as? String }.getOrNull().orEmpty()
+            if (waterLogo.isNotEmpty()) return false
+        }
+        val exifObj = localLogo.renderDataExifField?.let { runCatching { it.get(renderData) }.getOrNull() }
+        val getAttr = localLogo.exifGetAttrMethod
+        if (exifObj != null && getAttr != null) {
+            val make = runCatching { getAttr.invoke(exifObj, "Make") as? String }
+                .getOrNull()?.trim().orEmpty()
+            if (make.isNotEmpty() && !isXiaomiBrand(make)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isXiaomiBrand(make: String): Boolean {
+        val lower = make.lowercase()
+        return lower == "mi" ||
+            lower.contains("xiaomi") ||
+            lower.contains("redmi") ||
+            lower.contains("poco")
+    }
+
     private fun resolveTargets(
         apkPath: String,
         identity: ApkIdentity,
@@ -727,6 +931,16 @@ object MediaEditorWatermarkHook {
                 resolveWmTextField(wmTextBaseCls)
             }
 
+            val exifCls = prefs.getString(K_EXIF_CLS, null)
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+                ?: logoMethod.parameterTypes.firstOrNull()
+            val localLogo = if (exifCls != null) {
+                loadLocalLogoFromCache(prefs, cl, exifCls, auxCls)
+            } else {
+                null
+            }
+
             CoreTargets(
                 auxCls = auxCls,
                 auxFields = auxFields,
@@ -738,7 +952,8 @@ object MediaEditorWatermarkHook {
                 wmModelCls = wmModelCls,
                 wmModelUpdateMethod = wmModelUpdateMethod,
                 wmTextField = wmTextField,
-                wmScaleField = wmScaleField
+                wmScaleField = wmScaleField,
+                localLogo = localLogo
             )
         }.getOrNull()
     }
@@ -974,6 +1189,8 @@ object MediaEditorWatermarkHook {
                 ?.apply { isAccessible = true }
                 ?: return null
 
+            val localLogo = tryFastPathLocalLogo(cl, exifCls, auxCls) ?: return null
+
             CoreTargets(
                 auxCls = auxCls,
                 auxFields = auxFields,
@@ -985,7 +1202,8 @@ object MediaEditorWatermarkHook {
                 wmModelCls = wmModelCls,
                 wmModelUpdateMethod = wmModelUpdateMethod,
                 wmTextField = wmTextField,
-                wmScaleField = wmScaleField
+                wmScaleField = wmScaleField,
+                localLogo = localLogo
             )
         }.getOrNull()
     }
@@ -1201,6 +1419,9 @@ object MediaEditorWatermarkHook {
         val wmTextField = resolveWmTextField(wmTextBaseCls)
         val wmScaleField = resolveWmTextScaleField(wmTextBaseCls, wmModelCls)
 
+        // 4. Optional Local Pendant Leica logo strip (ImageElement + TextElement + WatermarkRenderData)
+        val localLogo = runCatching { scanLocalLogoWithDexKit(bridge, cl, exifCls, auxCls) }.getOrNull()
+
         return CoreTargets(
             auxCls = auxCls,
             auxFields = auxFields,
@@ -1212,7 +1433,8 @@ object MediaEditorWatermarkHook {
             wmModelCls = wmModelCls,
             wmModelUpdateMethod = wmModelUpdateMethod,
             wmTextField = wmTextField,
-            wmScaleField = wmScaleField
+            wmScaleField = wmScaleField,
+            localLogo = localLogo
         )
     }
 
@@ -1578,6 +1800,23 @@ object MediaEditorWatermarkHook {
                     .putString(K_WM_MODEL_UPD, core.wmModelUpdateMethod?.name ?: "")
                     .putString(K_WM_SCALE_FLD, core.wmScaleField?.name ?: "")
                     .putString(K_WM_TEXT_FLD, core.wmTextField?.name ?: "")
+                val ll = core.localLogo
+                ed.putString(K_EXIF_CLS, ll?.exifCls?.name ?: "")
+                    .putString(K_EXIF_GET_MTH, ll?.exifGetAttrMethod?.name ?: "")
+                    .putString(K_IMG_ELEM_CLS, ll?.imgElemCls?.name ?: "")
+                    .putString(K_IMG_ELEM_RENDER_MTH, ll?.imgElemRenderMethod?.name ?: "")
+                    .putString(K_IMG_ELEM_UPDATE_MTH, ll?.imgElemUpdateMethod?.name ?: "")
+                    .putString(K_IMG_SRC_FLD, ll?.imgElemSrcField?.name ?: "")
+                    .putString(K_IMG_DARK_SRC_FLD, ll?.imgElemDarkSrcField?.name ?: "")
+                    .putString(K_IMG_ACTIVE_FLD, ll?.imgElemActiveField?.name ?: "")
+                    .putString(K_TEXT_ELEM_CLS, ll?.textElemCls?.name ?: "")
+                    .putString(K_TEXT_ELEM_RENDER_MTH, ll?.textElemRenderMethod?.name ?: "")
+                    .putString(K_ELEM_VIEW_FLD, ll?.elementViewField?.name ?: "")
+                    .putString(K_RENDER_DATA_CLS, ll?.renderDataCls?.name ?: "")
+                    .putString(K_RD_AUX_FLD, ll?.renderDataAuxField?.name ?: "")
+                    .putString(K_RD_EXIF_FLD, ll?.renderDataExifField?.name ?: "")
+                    .putString(K_RD_TPL_FLD, ll?.renderDataTemplateField?.name ?: "")
+                    .putString(K_TPL_NAME_FLD, ll?.templateNameField?.name ?: "")
             }
             val u = targets.unlock
             if (u != null) {
@@ -1707,5 +1946,333 @@ object MediaEditorWatermarkHook {
                 .takeIf { !Modifier.isStatic(it.modifiers) && it.type == expectedType }
                 ?.apply { isAccessible = true }
         }.getOrNull()
+    }
+
+    private fun loadLocalLogoFromCache(
+        prefs: SharedPreferences,
+        cl: ClassLoader,
+        exifCls: Class<*>,
+        auxCls: Class<*>
+    ): LocalLogoTargets? {
+        return runCatching {
+            val imgElemClsName = prefs.getString(K_IMG_ELEM_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val imgRenderMthName = prefs.getString(K_IMG_ELEM_RENDER_MTH, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val imgUpdateMthName = prefs.getString(K_IMG_ELEM_UPDATE_MTH, null)?.takeIf { it.isNotEmpty() }
+            val imgSrcFldName = prefs.getString(K_IMG_SRC_FLD, null)?.takeIf { it.isNotEmpty() }
+            val imgDarkSrcFldName = prefs.getString(K_IMG_DARK_SRC_FLD, null)?.takeIf { it.isNotEmpty() }
+            val imgActiveFldName = prefs.getString(K_IMG_ACTIVE_FLD, null)?.takeIf { it.isNotEmpty() }
+            val textElemClsName = prefs.getString(K_TEXT_ELEM_CLS, null)?.takeIf { it.isNotEmpty() }
+            val textRenderMthName = prefs.getString(K_TEXT_ELEM_RENDER_MTH, null)?.takeIf { it.isNotEmpty() }
+            val elemViewFldName = prefs.getString(K_ELEM_VIEW_FLD, null)?.takeIf { it.isNotEmpty() }
+            val renderDataClsName = prefs.getString(K_RENDER_DATA_CLS, null)?.takeIf { it.isNotEmpty() } ?: return null
+            val exifGetMthName = prefs.getString(K_EXIF_GET_MTH, null)?.takeIf { it.isNotEmpty() }
+            val rdAuxFldName = prefs.getString(K_RD_AUX_FLD, null)?.takeIf { it.isNotEmpty() }
+            val rdExifFldName = prefs.getString(K_RD_EXIF_FLD, null)?.takeIf { it.isNotEmpty() }
+            val rdTplFldName = prefs.getString(K_RD_TPL_FLD, null)?.takeIf { it.isNotEmpty() }
+            val tplNameFldName = prefs.getString(K_TPL_NAME_FLD, null)?.takeIf { it.isNotEmpty() }
+
+            val imgElemCls = cl.loadClass(imgElemClsName)
+            val renderDataCls = cl.loadClass(renderDataClsName)
+            val textElemCls = textElemClsName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+
+            buildLocalLogoTargets(
+                exifCls = exifCls,
+                auxCls = auxCls,
+                imgElemCls = imgElemCls,
+                textElemCls = textElemCls,
+                renderDataCls = renderDataCls,
+                preferredExifGetName = exifGetMthName,
+                preferredImgRenderName = imgRenderMthName,
+                preferredImgUpdateName = imgUpdateMthName,
+                preferredImgSrcName = imgSrcFldName,
+                preferredImgDarkSrcName = imgDarkSrcFldName,
+                preferredImgActiveName = imgActiveFldName,
+                preferredTextRenderName = textRenderMthName,
+                preferredElemViewName = elemViewFldName,
+                preferredRdAuxName = rdAuxFldName,
+                preferredRdExifName = rdExifFldName,
+                preferredRdTplName = rdTplFldName,
+                preferredTplNameField = tplNameFldName
+            )
+        }.getOrNull()
+    }
+
+    private fun tryFastPathLocalLogo(
+        cl: ClassLoader,
+        exifCls: Class<*>,
+        auxCls: Class<*>
+    ): LocalLogoTargets? {
+        return runCatching {
+            val imgElemCls = cl.loadClass("com.miui.mediaeditor.photo.watermark.element.c")
+            val textElemCls = cl.loadClass("com.miui.mediaeditor.photo.watermark.element.TextElement")
+            val renderDataCls = cl.loadClass("com.miui.mediaeditor.photo.watermark.model.render.WatermarkRenderData")
+
+            val elemBase = imgElemCls.superclass
+            if (elemBase == null || elemBase == Any::class.java || elemBase != textElemCls.superclass) {
+                return null
+            }
+            val hasScaleTypeField = imgElemCls.declaredFields.any {
+                !Modifier.isStatic(it.modifiers) && it.type == ImageView.ScaleType::class.java
+            }
+            if (!hasScaleTypeField) return null
+
+            val targets = buildLocalLogoTargets(
+                exifCls = exifCls,
+                auxCls = auxCls,
+                imgElemCls = imgElemCls,
+                textElemCls = textElemCls,
+                renderDataCls = renderDataCls,
+                preferredExifGetName = "f",
+                preferredImgRenderName = "d",
+                preferredImgUpdateName = "e",
+                preferredImgSrcName = "j",
+                preferredImgDarkSrcName = "n",
+                preferredImgActiveName = "o",
+                preferredTextRenderName = "d",
+                preferredElemViewName = "i",
+                preferredRdAuxName = "o",
+                preferredRdExifName = "n",
+                preferredRdTplName = "a",
+                preferredTplNameField = "a"
+            ) ?: return null
+
+            if (targets.imgElemActiveField == null ||
+                targets.textElemRenderMethod == null ||
+                targets.elementViewField == null ||
+                targets.renderDataAuxField == null
+            ) {
+                return null
+            }
+            targets
+        }.getOrNull()
+    }
+
+    private fun scanLocalLogoWithDexKit(
+        bridge: DexKitBridge,
+        cl: ClassLoader,
+        exifCls: Class<*>,
+        auxCls: Class<*>
+    ): LocalLogoTargets? {
+        val textElemCls = runCatching {
+            cl.loadClass("com.miui.mediaeditor.photo.watermark.element.TextElement")
+        }.getOrNull() ?: runCatching {
+            bridge.findMethod {
+                matcher {
+                    usingStrings("MODEL_NO_CASE")
+                    returnType = "void"
+                }
+            }.firstOrNull()?.declaredClassName?.substringBefore('$')?.let { cl.loadClass(it) }
+        }.getOrNull()
+
+        val renderDataCls = runCatching {
+            cl.loadClass("com.miui.mediaeditor.photo.watermark.model.render.WatermarkRenderData")
+        }.getOrNull() ?: runCatching {
+            bridge.findMethod {
+                matcher {
+                    usingStrings("previewOriginalSize", "originPhotoSize")
+                    name = "<init>"
+                }
+            }.firstOrNull()?.declaredClassName?.let { cl.loadClass(it) }
+        }.getOrNull() ?: return null
+
+        val imgElemCls = runCatching {
+            bridge.findMethod {
+                matcher {
+                    usingStrings("darkSrc", "scaleType")
+                    name = "<init>"
+                }
+            }.firstOrNull()?.declaredClassName?.let { cl.loadClass(it) }
+        }.getOrNull() ?: runCatching {
+            cl.loadClass("com.miui.mediaeditor.photo.watermark.element.c")
+        }.getOrNull() ?: return null
+
+        return buildLocalLogoTargets(
+            exifCls = exifCls,
+            auxCls = auxCls,
+            imgElemCls = imgElemCls,
+            textElemCls = textElemCls,
+            renderDataCls = renderDataCls
+        )
+    }
+
+    private fun buildLocalLogoTargets(
+        exifCls: Class<*>,
+        auxCls: Class<*>,
+        imgElemCls: Class<*>,
+        textElemCls: Class<*>?,
+        renderDataCls: Class<*>,
+        preferredExifGetName: String? = null,
+        preferredImgRenderName: String? = null,
+        preferredImgUpdateName: String? = null,
+        preferredImgSrcName: String? = null,
+        preferredImgDarkSrcName: String? = null,
+        preferredImgActiveName: String? = null,
+        preferredTextRenderName: String? = null,
+        preferredElemViewName: String? = null,
+        preferredRdAuxName: String? = null,
+        preferredRdExifName: String? = null,
+        preferredRdTplName: String? = null,
+        preferredTplNameField: String? = null
+    ): LocalLogoTargets? {
+        val imgRenderMethod = findElementRenderMethod(imgElemCls, renderDataCls, preferredImgRenderName)
+            ?: return null
+        val imgUpdateMethod = findElementUpdateMethod(imgElemCls, renderDataCls, preferredImgUpdateName)
+
+        val imgStringFields = imgElemCls.declaredFields.filter {
+            !Modifier.isStatic(it.modifiers) && it.type == String::class.java
+        }.onEach { it.isAccessible = true }
+        val imgSrcField = preferredImgSrcName?.let { n -> imgStringFields.firstOrNull { it.name == n } }
+            ?: imgStringFields.firstOrNull { it.name == "j" }
+            ?: imgStringFields.firstOrNull()
+            ?: return null
+        val imgDarkSrcField = preferredImgDarkSrcName?.let { n -> imgStringFields.firstOrNull { it.name == n } }
+            ?: imgStringFields.firstOrNull { it.name == "n" && it != imgSrcField }
+            ?: imgStringFields.firstOrNull { it != imgSrcField }
+
+        val imgBoolFields = imgElemCls.declaredFields.filter {
+            !Modifier.isStatic(it.modifiers) && it.type == Boolean::class.javaPrimitiveType
+        }.onEach { it.isAccessible = true }
+        val imgActiveField = preferredImgActiveName?.let { n -> imgBoolFields.firstOrNull { it.name == n } }
+            ?: imgBoolFields.singleOrNull()
+            ?: imgBoolFields.firstOrNull { it.name == "o" }
+
+        val textRenderMethod = textElemCls?.let { findElementRenderMethod(it, renderDataCls, preferredTextRenderName) }
+
+        val elemBaseCls = imgElemCls.superclass?.takeIf { it != Any::class.java }
+            ?: textElemCls?.superclass?.takeIf { it != Any::class.java }
+        val elementViewField = elemBaseCls?.let { base ->
+            val viewFields = base.declaredFields.filter {
+                !Modifier.isStatic(it.modifiers) && it.type == View::class.java
+            }.onEach { it.isAccessible = true }
+            preferredElemViewName?.let { n -> viewFields.firstOrNull { it.name == n } }
+                ?: viewFields.singleOrNull()
+                ?: viewFields.firstOrNull { it.name == "i" }
+        }
+
+        val rdAuxField = preferredRdAuxName?.let { renderDataCls.findDeclaredFieldOfType(it, auxCls) }
+            ?: renderDataCls.declaredFields.firstOrNull {
+                !Modifier.isStatic(it.modifiers) && it.type == auxCls
+            }?.apply { isAccessible = true }
+        val rdExifField = preferredRdExifName?.let { renderDataCls.findDeclaredFieldOfType(it, exifCls) }
+            ?: renderDataCls.declaredFields.firstOrNull {
+                !Modifier.isStatic(it.modifiers) && it.type == exifCls
+            }?.apply { isAccessible = true }
+
+        val rdTplField = findRenderDataTemplateField(renderDataCls, preferredRdTplName)
+        val tplNameField = rdTplField?.type?.let { tplCls ->
+            preferredTplNameField?.let { tplCls.findDeclaredFieldOfType(it, String::class.java) }
+                ?: tplCls.findDeclaredFieldOfType("a", String::class.java)
+        }
+
+        val exifGetAttrMethod = findExifStringGetterMethod(exifCls, preferredExifGetName)
+
+        return LocalLogoTargets(
+            exifCls = exifCls,
+            exifGetAttrMethod = exifGetAttrMethod,
+            imgElemCls = imgElemCls,
+            imgElemRenderMethod = imgRenderMethod,
+            imgElemUpdateMethod = imgUpdateMethod,
+            imgElemSrcField = imgSrcField,
+            imgElemDarkSrcField = imgDarkSrcField,
+            imgElemActiveField = imgActiveField,
+            textElemCls = textElemCls,
+            textElemRenderMethod = textRenderMethod,
+            elementViewField = elementViewField,
+            renderDataCls = renderDataCls,
+            renderDataAuxField = rdAuxField,
+            renderDataExifField = rdExifField,
+            renderDataTemplateField = rdTplField,
+            templateNameField = tplNameField
+        )
+    }
+
+    private fun findElementRenderMethod(
+        cls: Class<*>,
+        renderDataCls: Class<*>,
+        preferredName: String?
+    ): Method? {
+        val candidates = cls.declaredMethods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                !m.isSynthetic &&
+                !m.isBridge &&
+                m.returnType == Void.TYPE &&
+                m.parameterTypes.size == 7 &&
+                m.parameterTypes[0] == ViewGroup::class.java &&
+                m.parameterTypes[1] == RectF::class.java &&
+                m.parameterTypes[2] == Bitmap::class.java &&
+                m.parameterTypes[3] == renderDataCls &&
+                m.parameterTypes[4] == Float::class.javaPrimitiveType &&
+                m.parameterTypes[5] == Boolean::class.javaPrimitiveType &&
+                m.parameterTypes[6] == Boolean::class.javaPrimitiveType
+        }
+        return (preferredName?.let { n -> candidates.firstOrNull { it.name == n } }
+            ?: candidates.singleOrNull()
+            ?: candidates.firstOrNull { it.name == "d" })
+            ?.apply { isAccessible = true }
+    }
+
+    private fun findElementUpdateMethod(
+        cls: Class<*>,
+        renderDataCls: Class<*>,
+        preferredName: String?
+    ): Method? {
+        val candidates = cls.declaredMethods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                !m.isSynthetic &&
+                !m.isBridge &&
+                m.returnType == Void.TYPE &&
+                m.parameterTypes.size == 4 &&
+                m.parameterTypes[0] == RectF::class.java &&
+                m.parameterTypes[1] == Bitmap::class.java &&
+                m.parameterTypes[2] == renderDataCls &&
+                m.parameterTypes[3] == Float::class.javaPrimitiveType
+        }
+        return (preferredName?.let { n -> candidates.firstOrNull { it.name == n } }
+            ?: candidates.singleOrNull()
+            ?: candidates.firstOrNull { it.name == "e" })
+            ?.apply { isAccessible = true }
+    }
+
+    private fun findRenderDataTemplateField(
+        renderDataCls: Class<*>,
+        preferredName: String?
+    ): Field? {
+        fun isTemplateClass(c: Class<*>): Boolean {
+            if (c.isPrimitive || c == String::class.java || c.name.startsWith("android.") || c.name.startsWith("java.")) {
+                return false
+            }
+            return runCatching {
+                c.declaredMethods.any { m ->
+                    !Modifier.isStatic(m.modifiers) &&
+                        m.returnType == Bitmap::class.java &&
+                        m.parameterTypes.size == 3 &&
+                        m.parameterTypes[1] == Bitmap::class.java &&
+                        m.parameterTypes[2] == renderDataCls
+                }
+            }.getOrDefault(false)
+        }
+
+        val fields = renderDataCls.declaredFields.filter { !Modifier.isStatic(it.modifiers) }
+        preferredName?.let { n ->
+            fields.firstOrNull { it.name == n && isTemplateClass(it.type) }
+                ?.apply { isAccessible = true }
+                ?.let { return it }
+        }
+        return fields.firstOrNull { isTemplateClass(it.type) }?.apply { isAccessible = true }
+    }
+
+    private fun findExifStringGetterMethod(exifCls: Class<*>, preferredName: String?): Method? {
+        val candidates = exifCls.declaredMethods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                !m.isSynthetic &&
+                !m.isBridge &&
+                m.returnType == String::class.java &&
+                m.parameterTypes.size == 1 &&
+                m.parameterTypes[0] == String::class.java
+        }
+        return (preferredName?.let { n -> candidates.firstOrNull { it.name == n } }
+            ?: candidates.firstOrNull { it.name == "f" }
+            ?: candidates.singleOrNull())
+            ?.apply { isAccessible = true }
     }
 }

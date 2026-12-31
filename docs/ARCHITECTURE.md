@@ -76,8 +76,8 @@ app/src/main/
 flowchart TD
     A["Khởi động target process"] --> B["CamExifModule.onPackageReady"]
     B -- "com.miui.mediaeditor" --> ME["MediaEditorWatermarkHook.install"]
-    ME --> ME1["3 tầng resolve: me_dex_fp_v1 -> Fast-path -> DexKit plain-text"]
-    ME1 --> ME2["Đọc 0x889E XiaomiAuxiliaryInfo.waterName & trim/scale WmModelView"]
+    ME --> ME1["3 tầng resolve: me_dex_fp_v3 -> Fast-path -> DexKit plain-text"]
+    ME1 --> ME2["Đọc 0x889E waterName, ẩn logo XIAOMI cục bộ & trim/scale tên máy"]
 
     B -- "com.android.camera" --> C["Đọc SpoofConfig từ RemotePreferences (Listener + TTL 2000ms)"]
     B -- "com.android.camera" --> D["DexResolver.resolve + Thread nền CamExifExtraInit"]
@@ -155,7 +155,7 @@ flowchart LR
 
 ### 4.2. Bảng Hook `com.miui.mediaeditor` (`MediaEditorWatermarkHook.kt`)
 
-- **Chiến lược resolve 3 tầng:** Cache `RemotePreferences(cam_exif_dex_cache)` theo fingerprint với prefix riêng `me_dex_*` (`me_dex_fp_v2`) → Fast-path reflection xác minh chặt chữ ký → DexKit fallback chỉ dùng chuỗi plain-text (tránh các chuỗi bị mã hóa XOR `0xB7FC` qua `Ldw/b;->a(String)` trong `Lq80/j`, `Ly60/s0`, `Ly60/x0`, `Lnt/b`). Nhóm hook lõi (`CoreTargets`) và nhóm mở khóa Watermark (`UnlockTargets`) resolve & cài độc lập.
+- **Chiến lược resolve 3 tầng:** Cache `RemotePreferences(cam_exif_dex_cache)` theo fingerprint với prefix riêng `me_dex_*` (`me_dex_fp_v3`) → Fast-path reflection xác minh chặt chữ ký → DexKit fallback chỉ dùng chuỗi plain-text (tránh các chuỗi bị mã hóa XOR `0xB7FC` qua `Ldw/b;->a(String)` trong `Lq80/j`, `Ly60/s0`, `Ly60/x0`, `Lnt/b`). Nhóm hook lõi (`CoreTargets`) và nhóm mở khóa Watermark (`UnlockTargets`) resolve & cài độc lập.
 - **Dấu hiệu nhận diện ảnh đã spoof (bảo vệ tuyệt đối ảnh gốc):** `aux != null`, `buildDevice` (`a`) khác rỗng, `waterLogo` (`c`) rỗng (`""`), `waterName` (`d`) khác rỗng và `version` (`h`) `!= -1`.
 - **Mở khóa Watermark ẩn (`unlock_media_editor_wm`, mặc định `false`):** Chỉ chạy khi `enabled && unlockMediaEditorWatermarks`, mở khóa toàn bộ mẫu Cloud & Local (Leica độc quyền `lcc_*`/`xuanyuan`/`aurora`/`ishtar`, Ngày lễ, Julián Alvarez, Disney, Victoria...) trong `com.miui.mediaeditor` mà vẫn giữ check tương thích `minWmVer` & `supportDisplayApp`.
 
@@ -165,6 +165,7 @@ flowchart LR
 | **Lấy `deviceLogo`** | `Lq80/j;->e(Lpc/b;Lq80/h;Z)String` | Neo `"check info, product = "` (static method còn lại không gọi `String.format`/`String.hashCode`); trả `""` cho ảnh spoof để bỏ logo Xiaomi thừa. |
 | **Lấy `deviceName` & `fullDeviceName`** | `Lq80/j;->o(...)String` & `Lq80/j;->l(...)String` | Phân biệt bằng `addInvoke` tới `String.hashCode` (`o`) và `String.format` (`l`); trả `waterName` từ `0x889E` thay vì `XiaomiProduct`. |
 | **Trim & Auto-scale `WmModelView` (tùy chọn)** | `Lum0/l;->o(String,String,Z,Z)V`, `Lum0/n;->p:String`, `Lum0/n;->r:F` | Neo `"updateModelString: "`; xóa khoảng trắng đầu chuỗi khi `logo == ""` và áp `SpoofConfig.computeDeviceNameTextScale` qua `WeakHashMap` chống nhân lặp. |
+| **Ẩn ảnh logo `XIAOMI` hardcode trên 6 mẫu Local Pendant Leica (`leica_2/3/7/8/9/10`)** | `element/c;->d/e(...)V`, `TextElement;->d(...)V`, `WatermarkRenderData`, `Lk70/c;->a:String` | Neo 1-hit `"darkSrc"` + `"scaleType"`; ẩn `ImageElement` mang `photo_editor_gallery_frame_dark/white_xiaomi_logo` trên ảnh spoof (`0x889E`) hoặc ảnh có `Make` không thuộc Xiaomi/Redmi/POCO (giữ nguyên ảnh Xiaomi gốc), xóa `leftMargin` thừa trên `TextElement` liền kề và auto-fit cỡ chữ cho cột hẹp `leica_8` (`252f * scale`) & `leica_2` (`490f * scale`) cho cả Preview lẫn Export. |
 | **U1. Mở khóa Cloud Watermark (`watermark_config_v3`)** | `Ly60/s0;->a(Le70/c;List)Le70/c` | Neo `"get time form network done, result = "`; bổ sung mọi `watermarkId` hỗ trợ `"ALL"`/`"EDITOR"` vào `exceptFilterWatermarkIds` rồi `chain.proceed` để vượt toàn bộ lọc máy/vùng/ngày/độ dài tên mà vẫn giữ check `minWmVer` gốc. |
 | **U2–U4. Mở khóa Local Watermark (`LocalXml`) & Engine Leica** | `Ly60/l;->d(...)LinkedHashMap`, `Lr70/h;-><init>()V`, `CloudWatermarkMaker;->l(Z)Z`, `Lnt/b;->b/g/h/i()Z`, `Lrt/a;->b/h/i()Z` | Bọc `ThreadLocal` bật cờ Leica/Xiaomi/Victoria/Disney 1-2-3 & tắt `miui_lite` chỉ trong phạm vi `Ly60/l;->d` và `CloudWatermarkMaker;->l`, đồng thời chèn `Lr70/h` (`leica_11`) vào tab `"leica"` nếu chưa có. |
 | **U5. Chặn `PhotoWmManager` xóa mẫu đã tải** | `Lml0/n0;->b(Z)V` | Neo `"filterData: E "` + `"filterByDevice: currentDeviceName = "`; bỏ qua `chain.proceed()` để `LimitationUtil` không lọc/xóa gói watermark độc quyền khỏi RAM/bộ nhớ. |
@@ -224,7 +225,7 @@ Hiểu đúng cấu trúc các segment trong file JPEG xuất từ `MiuiCamera` 
 
 ### 6.3. File `cam_exif_dex_cache` (`CamExifApp.CACHE_PREF_NAME` — `RemotePreferences` + local)
 - `com.android.camera`: `dex_cache_fingerprint_v10`, `dex_extra_wm_fp_v3` cùng các key `dex_*` của `DexResolver`.
-- `com.miui.mediaeditor`: `me_dex_fp_v1` cùng 10 key `me_dex_*` của `MediaEditorWatermarkHook`.
+- `com.miui.mediaeditor`: `me_dex_fp_v3` cùng các key `me_dex_*` của `MediaEditorWatermarkHook` (`CoreTargets` gồm `LocalLogoTargets` + `UnlockTargets`).
 
 ---
 
