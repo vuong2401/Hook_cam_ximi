@@ -576,6 +576,7 @@ class CamExifModule : XposedModule() {
         if (mode == WatermarkLocationMode.DEFAULT_ROM) return null
 
         recordContext(ctxCandidate)
+        LocationResolver.syncCacheEpoch(resolveAppContext(ctxCandidate), cfg.locationCacheEpoch)
         val spoofedLoc = cfg.toSpoofedAndroidLocation()
         if (spoofedLoc == null) {
             recordLocation(locCandidate)
@@ -592,7 +593,7 @@ class CamExifModule : XposedModule() {
             fallbackLatlng
         }
         val effectiveFallbackAddr = if (spoofedLoc != null) null else fallbackAddr
-        val cacheKey = "${mode.key}|${detail.key}|${cfg.customLocationText}|$latE4|$lngE4|" +
+        val cacheKey = "${cfg.locationCacheEpoch}|${mode.key}|${detail.key}|${cfg.customLocationText}|$latE4|$lngE4|" +
             "${effectiveFallbackLatlng.orEmpty()}|${effectiveFallbackAddr.orEmpty()}"
         val now = SystemClock.elapsedRealtime()
         cachedLocReplacement?.let { cached ->
@@ -1856,9 +1857,10 @@ class CamExifModule : XposedModule() {
                     val ret = chain.proceed()
                     if (cameraCls.isInstance(chain.thisObject)) {
                         val ctx = resolveAppContext(chain.thisObject)
+                        val cfg = readConfig()
+                        LocationResolver.syncCacheEpoch(ctx, cfg.locationCacheEpoch)
                         LocationResolver.initDiskCacheAsync(ctx)
                         ensureInProcessHardwareProfileAsync(ctx)
-                        val cfg = readConfig()
                         if (cfg.enabled && !cfg.stripGps) {
                             val mode = effectiveWatermarkLocationMode(cfg)
                             if (mode == WatermarkLocationMode.AUTO_VI || mode == WatermarkLocationMode.AUTO_EN) {

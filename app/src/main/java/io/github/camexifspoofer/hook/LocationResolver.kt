@@ -46,18 +46,20 @@ data class ResolvedWatermarkLocation(
 }
 
 /**
- * Zero-blocking 3-tier international watermark location resolver:
- * 0. Spatial RAM Cache (LRU 16, TTL 30m, 50m FULL / 250m SHORT) + Persistent Disk Cache (24h, max 10)
+ * Zero-blocking 4-tier international watermark location resolver:
+ * 0. Spatial RAM Cache (LRU 16, TTL 30m, 50m FULL / 250m SHORT) + Persistent Disk Cache (24h, max 10, epoch-synced)
  * 1. Google Maps via android.location.Geocoder (explicit vi_VN / en locale; auto-bypasses CN Metok)
- * 2. OpenStreetMap Nominatim reverse geocoding (zoom=18 & strict accept-language)
- * 3. Offline DMS coordinates fallback (guarantees zero UI freeze and zero CJK leakage)
+ * 2. ArcGIS World Geocoder (free, no key; street + 2-tier 2025 Vietnam admin accuracy)
+ * 3. OpenStreetMap Nominatim reverse geocoding (zoom=18 & strict Vietnam ISO3166-2-lvl4/state validation)
+ * 4. BigDataCloud Free Reverse Geocode (fast admin-level safety net)
+ * 5. Offline DMS coordinates fallback (guarantees zero UI freeze and zero CJK leakage)
  *
  * Security rule: Never log raw lat/lng, URLs with coordinates, or real street addresses.
  */
 object LocationResolver {
     private const val TAG = "CamExifSpoofer"
     private const val CACHE_FILE_NAME = "camexif_location_cache.json"
-    private const val CACHE_SCHEMA_VERSION = 2
+    private const val CACHE_SCHEMA_VERSION = 3
     private const val MAX_DISK_CACHE_BYTES = 262_144L
 
     private const val MAX_RAM_ENTRIES = 16
@@ -72,13 +74,13 @@ object LocationResolver {
     private const val FLIGHT_STEP_FULL_M = 50.0
     private const val FLIGHT_STEP_SHORT_M = 200.0
 
-    private const val BG_WAIT_TIMEOUT_MS = 1500L
-    private const val GMS_TIMEOUT_MS = 650L
-    private const val NOMINATIM_CONNECT_TIMEOUT_MS = 1000
-    private const val NOMINATIM_READ_TIMEOUT_MS = 1200
+    private const val BG_WAIT_TIMEOUT_MS = 2200L
+    private const val GMS_TIMEOUT_MS = 1300L
+    private const val HTTP_CONNECT_TIMEOUT_MS = 1000
+    private const val HTTP_READ_TIMEOUT_MS = 1200
     private const val METOK_SKIP_DURATION_MS = 10 * 60_000L
     private const val NEGATIVE_RETRY_BACKOFF_MS = 5_000L
-    private const val NOMINATIM_429_BACKOFF_MS = 10_000L
+    private const val PROVIDER_429_BACKOFF_MS = 10_000L
 
     private const val OUTDOOR_ACCURACY_THRESHOLD_M = 35f
     private const val OUTDOOR_COOLDOWN_MS = 4_000L
@@ -203,7 +205,10 @@ object LocationResolver {
 
     private val skipGmsForCjkUntilElapsed = AtomicLong(0L)
     private val skipGmsForViUntilElapsed = AtomicLong(0L)
+    private val arcGisRateLimitedUntilElapsed = AtomicLong(0L)
     private val nominatimRateLimitedUntilElapsed = AtomicLong(0L)
+    private val bigDataCloudRateLimitedUntilElapsed = AtomicLong(0L)
+    private val activeCacheEpoch = AtomicLong(-1L)
 
     private val locationExecutor = Executors.newCachedThreadPool { r ->
         Thread(r, "CamExifLocWorker").apply { isDaemon = true }
@@ -260,6 +265,45 @@ object LocationResolver {
 
     fun setCameraForeground(foreground: Boolean) {
         isCameraForeground.set(foreground)
+    }
+
+    /**
+     * Synchronizes with [SpoofConfig.locationCacheEpoch]. When the user taps "Save & Apply"
+     * in CamExifSpoofer, the epoch bumps and this immediately wipes stale RAM/Disk entries
+     * and resets provider backoff timers so the next geocode fetches fresh results.
+     */
+    fun syncCacheEpoch(context: Context?, epoch: Long) {
+        rememberContext(context)
+        if (epoch <= 0L) return
+        val prev = activeCacheEpoch.get()
+        if (prev == epoch) return
+        if (!activeCacheEpoch.compareAndSet(prev, epoch)) return
+        // Only perform an active clear when transitioning from a previous live epoch in this process,
+        // OR when disk cache was already loaded from an older epoch.
+        val shouldClear = prev > 0L || diskLoadStarted.get()
+        if (!shouldClear) return
+        synchronized(cacheLock) {
+            spatialCache.clear()
+        }
+        negativeBackoffUntil.clear()
+        skipGmsForCjkUntilElapsed.set(0L)
+        skipGmsForViUntilElapsed.set(0L)
+        arcGisRateLimitedUntilElapsed.set(0L)
+        nominatimRateLimitedUntilElapsed.set(0L)
+        bigDataCloudRateLimitedUntilElapsed.set(0L)
+        synchronized(passiveTriggerLock) {
+            lastPassiveTrigger = null
+        }
+        lastSavedJsonPayload = ""
+        val dir = appCacheDirRef.get()
+        if (dir != null) {
+            locationExecutor.execute {
+                synchronized(diskWriteLock) {
+                    runCatching { File(dir, CACHE_FILE_NAME).delete() }
+                    runCatching { File(dir, "$CACHE_FILE_NAME.tmp").delete() }
+                }
+            }
+        }
     }
 
     fun initDiskCacheAsync(context: Context?) {
@@ -597,11 +641,22 @@ object LocationResolver {
             }
         }
 
-        // Tier 2: OpenStreetMap Nominatim international fallback
+        // Tier 2: ArcGIS World Geocoder (street-level + accurate 2-tier 2025 Vietnam boundaries)
+        var briefArcGisFallback: ResolvedWatermarkLocation? = null
+        val arcAttempt = resolveViaArcGis(lat, lng, mode, dms)
+        if (arcAttempt != null) {
+            if (!arcAttempt.isBrief) return arcAttempt.result
+            briefArcGisFallback = arcAttempt.result
+        }
+
+        // Tier 3: OpenStreetMap Nominatim (strict Vietnam ISO3166-2-lvl4/state integrity validation)
         resolveViaNominatim(lat, lng, mode, dms)?.let { return it }
 
-        // If Nominatim is unavailable/offline, keep a valid brief GMS result rather than degrading to DMS
-        return briefGmsFallback
+        // Tier 4: BigDataCloud Free Reverse Geocode (fast admin-level safety net)
+        resolveViaBigDataCloud(lat, lng, mode, dms)?.let { return it }
+
+        // Tier 5: Valid brief network result before degrading to raw DMS
+        return briefArcGisFallback ?: briefGmsFallback
     }
 
     private fun shouldTryGmsGeocoder(mode: WatermarkLocationMode): Boolean {
@@ -753,7 +808,9 @@ object LocationResolver {
                 if (entry.lang != lang) continue
                 if (entry.detail != detail && entry.detail != WatermarkLocationDetail.FULL) continue
 
-                val needsRefresh = entry.fromDisk && (nowWall - entry.savedWallMs) > RAM_TTL_MS
+                // Any entry loaded from disk triggers a silent background refresh on fresh Camera launch
+                // (e.g. after force-stop), while keeping Main Thread instant (0ms) on the first frame.
+                val needsRefresh = entry.fromDisk
                 if (!allowDiskStale && needsRefresh) continue
 
                 val dist = approxDistanceMeters(lat, lng, entry.lat, entry.lng)
@@ -814,7 +871,16 @@ object LocationResolver {
         val raw = file.readText(Charsets.UTF_8)
         if (raw.isBlank()) return
         val root = JSONObject(raw)
-        if (root.optInt("v", 0) != CACHE_SCHEMA_VERSION) return
+        if (root.optInt("v", 0) != CACHE_SCHEMA_VERSION) {
+            runCatching { file.delete() }
+            return
+        }
+        val expectedEpoch = activeCacheEpoch.get()
+        val fileEpoch = root.optLong("epoch", 0L)
+        if (expectedEpoch > 0L && fileEpoch != expectedEpoch) {
+            runCatching { file.delete() }
+            return
+        }
         val arr = root.optJSONArray("entries") ?: return
         val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -836,7 +902,9 @@ object LocationResolver {
             val fullAddr = obj.optString("full", "").trim()
             val dms = obj.optString("dms", "").trim().ifEmpty { formatDms(lat, lng) }
             val source = obj.optString("source", "").trim()
-            if (shortAddr.isEmpty() || fullAddr.isEmpty() || (source != "GMS" && source != "Nominatim")) continue
+            if (shortAddr.isEmpty() || fullAddr.isEmpty() ||
+                (source != "GMS" && source != "ArcGIS" && source != "Nominatim" && source != "BigDataCloud")
+            ) continue
             if (containsCjk(shortAddr) || containsCjk(fullAddr)) continue
 
             val key = buildCacheEntryKey(lat, lng, lang, detail)
@@ -855,6 +923,11 @@ object LocationResolver {
         if (parsed.isEmpty()) return
 
         synchronized(cacheLock) {
+            val latestEpoch = activeCacheEpoch.get()
+            if (latestEpoch > 0L && fileEpoch != latestEpoch) {
+                runCatching { file.delete() }
+                return
+            }
             for ((key, entry) in parsed) {
                 if (!spatialCache.containsKey(key)) {
                     spatialCache[key] = entry
@@ -908,6 +981,7 @@ object LocationResolver {
                     }
                     val payload = JSONObject().apply {
                         put("v", CACHE_SCHEMA_VERSION)
+                        put("epoch", activeCacheEpoch.get().coerceAtLeast(0L))
                         put("entries", arr)
                     }.toString()
 
@@ -1050,6 +1124,219 @@ object LocationResolver {
         ).distinct().joinToString(", ")
     }
 
+    private fun resolveViaArcGis(
+        lat: Double,
+        lng: Double,
+        mode: WatermarkLocationMode,
+        dms: String
+    ): GmsAttempt? {
+        if (SystemClock.elapsedRealtime() < arcGisRateLimitedUntilElapsed.get()) {
+            return null
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            val latStr = String.format(Locale.US, "%.6f", lat)
+            val lngStr = String.format(Locale.US, "%.6f", lng)
+            val langCode = if (mode == WatermarkLocationMode.AUTO_EN) "en" else "vi"
+            val url = URL(
+                "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode" +
+                    "?location=$lngStr,$latStr&langCode=$langCode" +
+                    "&featureTypes=PointAddress,StreetAddress,StreetName,Locality&f=json"
+            )
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = HTTP_CONNECT_TIMEOUT_MS
+                readTimeout = HTTP_READ_TIMEOUT_MS
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            if (code == 429) {
+                arcGisRateLimitedUntilElapsed.set(SystemClock.elapsedRealtime() + PROVIDER_429_BACKOFF_MS)
+                return null
+            }
+            if (code != HttpURLConnection.HTTP_OK) return null
+
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (body.isBlank()) return null
+
+            val root = JSONObject(body)
+            val addr = root.optJSONObject("address") ?: return null
+            val street = addr.optNonBlank("Address")
+            val neighborhood = addr.optNonBlank("Neighborhood")
+            val district = addr.optNonBlank("District")
+            val city = addr.optNonBlank("City")
+            val region = addr.optNonBlank("Region")
+            val postal = addr.optNonBlank("Postal")
+            val countryName = addr.optNonBlank("CntryName")
+            val countryCode = addr.optNonBlank("CountryCode")
+
+            if (region == null && city == null) return null
+            val isVietnam = countryCode.equals("VNM", ignoreCase = true) ||
+                countryCode.equals("VN", ignoreCase = true) ||
+                (!countryName.isNullOrBlank() && VIETNAM_COUNTRY_REGEX.matches(countryName))
+
+            val fullParts = ArrayList<String>(5)
+            fun addUnique(v: String?) {
+                val clean = v?.trim().orEmpty()
+                if (clean.isEmpty()) return
+                if (fullParts.none { it.equals(clean, ignoreCase = true) }) {
+                    fullParts.add(clean)
+                }
+            }
+
+            if (isVietnam) {
+                addUnique(street)
+                // In 2025 Vietnam ArcGIS data, City holds the updated 2-tier ward/commune (e.g. "Như Quỳnh",
+                // "Hoàn Kiếm", "Xuân Hương-Đà Lạt") while Region holds the province/municipality.
+                // Skip Neighborhood when City is already distinct from Region to avoid duplicate/legacy prefixes.
+                val hasDistinctCity = !city.isNullOrBlank() &&
+                    (region == null || !normalizeVietnamProvinceName(city).equals(normalizeVietnamProvinceName(region), ignoreCase = true))
+                if (hasDistinctCity) {
+                    addUnique(city)
+                } else {
+                    addUnique(neighborhood)
+                    addUnique(district)
+                    addUnique(city)
+                }
+                addUnique(region)
+                addUnique(countryName)
+            } else {
+                addUnique(street)
+                addUnique(district)
+                addUnique(city)
+                addUnique(region)
+                addUnique(countryName)
+            }
+
+            val full = fullParts.joinToString(", ")
+            if (full.isBlank() || containsCjk(full)) return null
+            if (mode == WatermarkLocationMode.AUTO_VI && isVietnam && !hasVietnameseDiacritics(full)) {
+                return null
+            }
+
+            val short = extractShortAddressFromFull(
+                full = full,
+                countryName = countryName,
+                countryCode = if (isVietnam) "VN" else countryCode,
+                postalCode = postal,
+                adminArea = region,
+                subAdminArea = district,
+                locality = city,
+                subLocality = neighborhood,
+                thoroughfare = street
+            ).ifBlank { full }
+
+            if (containsCjk(short)) return null
+
+            // On Vietnam points where ArcGIS lacks the ward (City == Region, e.g. HCMC Cathedral),
+            // mark as brief so Nominatim/BigDataCloud can supply the ward name first.
+            val missingVnWard = isVietnam && !short.contains(',')
+            GmsAttempt(
+                result = ResolvedWatermarkLocation(
+                    shortAddress = short,
+                    fullAddress = full,
+                    dmsCoords = dms,
+                    source = "ArcGIS"
+                ),
+                isBrief = missingVnWard || full.count { it == ',' } < 2
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun resolveViaBigDataCloud(
+        lat: Double,
+        lng: Double,
+        mode: WatermarkLocationMode,
+        dms: String
+    ): ResolvedWatermarkLocation? {
+        if (SystemClock.elapsedRealtime() < bigDataCloudRateLimitedUntilElapsed.get()) {
+            return null
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            val latStr = String.format(Locale.US, "%.6f", lat)
+            val lngStr = String.format(Locale.US, "%.6f", lng)
+            val lang = if (mode == WatermarkLocationMode.AUTO_EN) "en" else "vi"
+            val url = URL(
+                "https://api.bigdatacloud.net/data/reverse-geocode-client" +
+                    "?latitude=$latStr&longitude=$lngStr&localityLanguage=$lang"
+            )
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = HTTP_CONNECT_TIMEOUT_MS
+                readTimeout = HTTP_READ_TIMEOUT_MS
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            if (code == 429) {
+                bigDataCloudRateLimitedUntilElapsed.set(SystemClock.elapsedRealtime() + PROVIDER_429_BACKOFF_MS)
+                return null
+            }
+            if (code != HttpURLConnection.HTTP_OK) return null
+
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (body.isBlank()) return null
+
+            val json = JSONObject(body)
+            val locality = json.optNonBlank("locality")
+            val city = json.optNonBlank("city")
+            val subdiv = json.optNonBlank("principalSubdivision")
+            val country = json.optNonBlank("countryName")
+            val countryCode = json.optNonBlank("countryCode")
+            val isVietnam = countryCode.equals("VN", ignoreCase = true) ||
+                (!country.isNullOrBlank() && VIETNAM_COUNTRY_REGEX.matches(country))
+
+            val rawProvince = subdiv ?: city
+            if (rawProvince.isNullOrBlank() && locality.isNullOrBlank()) return null
+
+            val fullParts = ArrayList<String>(4)
+            fun addUnique(v: String?) {
+                val clean = v?.trim().orEmpty()
+                if (clean.isEmpty()) return
+                if (fullParts.none { it.equals(clean, ignoreCase = true) }) {
+                    fullParts.add(clean)
+                }
+            }
+            addUnique(locality)
+            if (city != null && subdiv != null && !city.equals(subdiv, ignoreCase = true)) {
+                addUnique(city)
+            }
+            addUnique(rawProvince)
+            addUnique(country)
+
+            val full = fullParts.joinToString(", ")
+            if (full.isBlank() || containsCjk(full)) return null
+
+            val province = rawProvince?.let { if (isVietnam) normalizeVietnamProvinceName(it) else it }
+            val ward = locality?.takeIf { cand ->
+                val normCand = if (isVietnam) normalizeVietnamProvinceName(cand) else cand
+                province == null || (!cand.equals(province, ignoreCase = true) && !normCand.equals(province, ignoreCase = true))
+            } ?: city?.takeIf { cand ->
+                val normCand = if (isVietnam) normalizeVietnamProvinceName(cand) else cand
+                province == null || (!cand.equals(province, ignoreCase = true) && !normCand.equals(province, ignoreCase = true))
+            }
+            val short = joinDistinctIgnoreCase(ward, province).ifBlank { full }
+            if (containsCjk(short)) return null
+
+            ResolvedWatermarkLocation(
+                shortAddress = short,
+                fullAddress = full,
+                dmsCoords = dms,
+                source = "BigDataCloud"
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     private fun resolveViaNominatim(
         lat: Double,
         lng: Double,
@@ -1075,15 +1362,15 @@ object LocationResolver {
             )
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = NOMINATIM_CONNECT_TIMEOUT_MS
-                readTimeout = NOMINATIM_READ_TIMEOUT_MS
+                connectTimeout = HTTP_CONNECT_TIMEOUT_MS
+                readTimeout = HTTP_READ_TIMEOUT_MS
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Accept-Language", acceptLang)
             }
             val code = conn.responseCode
             if (code == 429) {
-                nominatimRateLimitedUntilElapsed.set(SystemClock.elapsedRealtime() + NOMINATIM_429_BACKOFF_MS)
+                nominatimRateLimitedUntilElapsed.set(SystemClock.elapsedRealtime() + PROVIDER_429_BACKOFF_MS)
                 return null
             }
             if (code != HttpURLConnection.HTTP_OK) return null
@@ -1096,6 +1383,21 @@ object LocationResolver {
             val full: String
             val short: String
             if (addrObj != null) {
+                val country = addrObj.optNonBlank("country")
+                val countryCode = addrObj.optNonBlank("country_code")
+                val isVietnam = countryCode.equals("vn", ignoreCase = true) ||
+                    (!country.isNullOrBlank() && VIETNAM_COUNTRY_REGEX.matches(country))
+                // Guard against broken OSM Vietnam province boundaries (missing admin_level=4):
+                // valid VN responses (including all 6 centrally-governed cities) always carry ISO3166-2-lvl4,
+                // state, or province; responses lacking all 3 hallucinate neighboring city/village nodes
+                // (e.g. "QL5, Đồng Tỉnh, Thuận Thành, Việt Nam").
+                if (isVietnam) {
+                    val hasValidAdmin4 = addrObj.optNonBlank("ISO3166-2-lvl4") != null ||
+                        addrObj.optNonBlank("state") != null ||
+                        addrObj.optNonBlank("province") != null
+                    if (!hasValidAdmin4) return null
+                }
+
                 val houseNumber = addrObj.optNonBlank("house_number")
                 val road = addrObj.optNonBlank("road")
                     ?: addrObj.optNonBlank("pedestrian")
@@ -1119,7 +1421,6 @@ object LocationResolver {
                 val city = addrObj.optNonBlank("city")
                     ?: addrObj.optNonBlank("province")
                     ?: addrObj.optNonBlank("state")
-                val country = addrObj.optNonBlank("country")
 
                 full = listOfNotNull(streetPart, ward, district, city, country)
                     .distinct()

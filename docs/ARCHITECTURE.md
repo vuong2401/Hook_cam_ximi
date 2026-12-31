@@ -50,7 +50,7 @@ app/src/main/
     │   ├── CamExifModule.kt                 # Entry XposedModule API 102 (onPackageReady): điều phối com.android.camera & com.miui.mediaeditor, 7 nhóm hook & chống jank
     │   ├── DexResolver.kt                   # Đọc ApkIdentity (AXML + CRC), fast-path 6.8.002230.0, cache fingerprint & quét động DexKit
     │   ├── ExifAntiCheckEngine.kt           # Ghi đè tag EXIF IFD0/ExifIFD trên Lvf/b, đăng ký động 0xA435, tính APEX/SRATIONAL/UTC, tôn trọng extRemove* & vùng cấm GainMap
-    │   ├── LocationResolver.kt              # Reverse-geocode zero-blocking 0ms Main Thread (Spatial RAM/Disk Cache, Single-Flight, GMS -> Nominatim -> DMS, ngắt 2 dòng)
+    │   ├── LocationResolver.kt              # Reverse-geocode zero-blocking 0ms Main Thread (Spatial RAM/Disk Cache v3, Single-Flight, GMS -> ArcGIS -> Nominatim -> BigDataCloud -> DMS, rút gọn Phường/Xã + Tỉnh, ngắt 2 dòng)
     │   └── MediaEditorWatermarkHook.kt      # Hook riêng com.miui.mediaeditor (3 tầng cache me_dex_* -> fast-path -> DexKit) đọc 0x889E waterName & thu nhỏ tên dài
     ├── ui/                                  # [TẦNG 3: GIAO DIỆN 4 TAB — STRIPE 60-30-10 & LIQUID GLASS, SONG NGỮ VI/EN]
     │   ├── MainActivity.kt                  # Controller 4 tab (Home / Spoof / Extended / Settings), Pre-flight check LSPosed/Root, auto-restart Camera
@@ -206,7 +206,7 @@ Hiểu đúng cấu trúc các segment trong file JPEG xuất từ `MiuiCamera` 
 | :--- | :--- | :--- |
 | **Lõi & Thiết bị (Tab 2)** | `enabled` (`true`), `device_spoof_enabled` (`true`), `make` (`"Apple Inc."`), `model` (`"iPhone 18 Pro Max"`), `custom_wm_text` (`""`), `strip_xiaomi_tags` (`false`) | `effectiveWatermarkDeviceName()` tôn trọng `custom_wm_text` kể cả khi tắt `device_spoof_enabled`. |
 | **Quang học chính (Tab 2)** | `custom_optical_enabled` (`false`), `hide_watermark_exif` (`false`), `focal_35mm` (`""`), `focal_calc_mode` (`"AUTO_PHONE"`), `fnumber` (`""`), `exposure_time` (`""`), `iso` (`""`) | Để trống = Pass-through cảm biến; `ISO` kẹp `1–65535`; `hide_watermark_exif` độc lập với `custom_optical_enabled`. |
-| **GPS & Địa chỉ (Tab 2)** | `strip_gps` (`false`), `watermark_location_mode` (`"AUTO_VI"`), `watermark_location_detail` (`"FULL"`), `custom_location_text` (`""`), `gps_spoof_enabled` (`false`), `gps_latitude`, `gps_longitude`, `gps_altitude`, `gps_processing_method` (`"KEEP"`), `gps_sync_utc_time` (`true`), `gps_zero_speed` (`true`) | `strip_gps` ưu tiên cao nhất (xóa EXIF + Watermark + `CLOUD_WATER`). |
+| **GPS & Địa chỉ (Tab 2)** | `strip_gps` (`false`), `watermark_location_mode` (`"AUTO_VI"`), `watermark_location_detail` (`"FULL"`), `custom_location_text` (`""`), `gps_spoof_enabled` (`false`), `gps_latitude`, `gps_longitude`, `gps_altitude`, `gps_processing_method` (`"KEEP"`), `gps_sync_utc_time` (`true`), `gps_zero_speed` (`true`), `location_cache_epoch` (`0L`) | `strip_gps` ưu tiên cao nhất (xóa EXIF + Watermark + `CLOUD_WATER`); `location_cache_epoch` tăng khi bấm Lưu & Áp dụng để xóa cache địa chỉ cũ. |
 | **Cache dữ liệu & Preset** | `hw_camera_profile_json`, `custom_presets_json` | Cache `DeviceCameraProfile` theo `Build.FINGERPRINT` & danh sách Preset tự tạo (`PresetRepository`). |
 | **Tab 3 — Nhóm 1 (Lens/Body)** | `ext_auto_flagship_lens` (`true`), `ext_apply_front_camera` (`false`), `ext_watermark_focal_mode` (`"PHYSICAL"`), `ext_lens_make`, `ext_lens_model`, `ext_lens_spec`, `ext_lens_serial`, `ext_body_serial`, `ext_software` | `ext_auto_flagship_lens` chỉ chạy khi `deviceSpoofEnabled = true`, preset là **Máy ảnh** và ô `ext_lens_make`/`ext_lens_model` để trống. |
 | **Tab 3 — Nhóm 2 (Tác giả)** | `ext_artist`, `ext_copyright`, `ext_camera_owner`, `ext_image_description`, `ext_user_comment` | Rỗng = giữ nguyên (trừ khi có cờ migrate `*_remove = true`). |
@@ -236,8 +236,8 @@ Mọi cộng tác viên hoặc người port sang APK/ROM **tuyệt đối khôn
    - `OpticsResolver`: LRU `64` mục với key chứa `round(targetFNumber * 100)` an toàn cho khẩu biến thiên / Portrait Mode.
    - `verifiedCloudZipKey` (khóa theo `size + CRC32 + configSig`) tránh giải nén/nén ZIP `CLOUD_WATER` trùng lặp.
 6. **Location Zero-Blocking (`LocationResolver.kt`):**
-   - **Main Thread `0ms`:** Hit Spatial RAM Cache (LRU `16`, TTL `30m`, bán kính `50m` `FULL` / `250m` `SHORT`) hoặc Disk Cache (`camexif_location_cache.json`, tối đa `10` mục, TTL `24h`); miss trả fallback gần nhất/DMS ngay và đẩy Single-Flight nền.
-   - **Background Thread:** Chờ tối đa `1500ms` (GMS `650ms` -> Nominatim connect `1000ms` / read `1200ms` -> DMS), tự skip Metok `10m` khi gặp CJK/VI không dấu, lọc adaptive ngoài trời (`<= 35m`: `4s`/`50m`) & trong nhà (`> 35m`: `12s`/`150m`), tuyệt đối không ghi tọa độ/địa chỉ thật ra Logcat.
+   - **Main Thread `0ms`:** Hit Spatial RAM Cache (LRU `16`, TTL `30m`, bán kính `50m` `FULL` / `250m` `SHORT`) hoặc Disk Cache v3 (`camexif_location_cache.json`, tối đa `10` mục, TTL `24h`, đồng bộ `location_cache_epoch` & tự background-refresh sau buộc dừng Camera); miss trả fallback gần nhất/DMS ngay và đẩy Single-Flight nền.
+   - **Background Thread:** Chờ tối đa `2200ms` (GMS `1300ms` -> ArcGIS World Geocoder -> Nominatim có kiểm duyệt `ISO3166-2-lvl4`/`state`/`province` chống lỗi biên giới VN -> BigDataCloud -> DMS; HTTP connect `1000ms` / read `1200ms`), tự skip Metok `10m` khi gặp CJK/VI không dấu, lọc adaptive ngoài trời (`<= 35m`: `4s`/`50m`) & trong nhà (`> 35m`: `12s`/`150m`), tuyệt đối không ghi tọa độ/địa chỉ thật ra Logcat.
 
 ---
 

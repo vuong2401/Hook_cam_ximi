@@ -3827,7 +3827,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveConfigFromUiAndRestartCamera() {
-        val cfg = buildConfigFromUi()
+        val cfg = buildConfigFromUi().copy(locationCacheEpoch = System.currentTimeMillis())
         val currentIsoText = etIso.text?.toString().orEmpty().trim()
         if (cfg.iso != currentIsoText) {
             etIso.setText(cfg.iso)
@@ -3859,6 +3859,8 @@ class MainActivity : AppCompatActivity() {
                 "rm -f /data/user/0/com.android.camera/files/watermarks/*/*/mivi_*.json " +
                 "/data/user/0/com.android.camera/files/video_watermarks/*/*/mivi_*.json " +
                 "/data/user/0/com.android.camera/cache/cam_exif_trace.log " +
+                "/data/user/0/com.android.camera/cache/camexif_location_cache.json " +
+                "/data/user/0/com.android.camera/cache/camexif_location_cache.json.tmp " +
                 "/sdcard/Android/data/com.android.camera/files/cam_exif_trace.log 2>/dev/null || true; " +
                 "sleep 0.3 2>/dev/null || sleep 1; " +
                 startCmd +
