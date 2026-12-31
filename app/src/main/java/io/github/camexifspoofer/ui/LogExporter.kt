@@ -158,7 +158,7 @@ object LogExporter {
             appendLine("LSPosed Service : $lsposedInfo")
             appendLine("--- Active SpoofConfig (Sanitized) ---")
             appendLine("enabled=${config.enabled}, deviceSpoof=${config.deviceSpoofEnabled}, make=${config.make}, model=${config.model}, customWm=${config.customWatermarkText}")
-            appendLine("customOptical=${config.customOpticalEnabled}, hideWtmExif=${config.hideWatermarkExif}, focal35=${config.focalLength35mm}, focalMode=${config.focalCalcMode.key}, fNumber=${config.fNumber}, exposure=${config.exposureTime}, iso=${config.iso}")
+            appendLine("customOptical=${config.customOpticalEnabled}, hideWtmExif=${config.hideWatermarkExif}, unlockMeWm=${config.unlockMediaEditorWatermarks}, focal35=${config.focalLength35mm}, focalMode=${config.focalCalcMode.key}, fNumber=${config.fNumber}, exposure=${config.exposureTime}, iso=${config.iso}")
             appendLine("stripGps=${config.stripGps}, gpsSpoof=${config.gpsSpoofEnabled}, hasSpoofCoords=${config.hasValidSpoofGps()}, gpsMethod=${config.gpsProcessingMethod}, gpsUtcSync=${config.gpsSyncUtcTime}, gpsZeroSpeed=${config.gpsZeroSpeed}")
             appendLine("locationMode=${config.watermarkLocationMode}, locationDetail=${config.watermarkLocationDetail}, hasCustomLoc=${config.customLocationText.isNotBlank()}")
             appendLine("autoFlagshipLens=${config.extAutoFlagshipLens}, applyFront=${config.extApplyFrontCamera}, wmFocalMode=${config.extWatermarkFocalMode}, stripXiaomiTags=${config.stripXiaomiTags}, sync=(ap=${config.extSyncAperture},sh=${config.extSyncShutter},fc=${config.extSyncFocal},dz=${config.extSyncDigitalZoomReset},rei=${config.extSyncSensitivity},bv=${config.extSyncBrightness},dt=${config.extSyncDatetimeSubsec})")

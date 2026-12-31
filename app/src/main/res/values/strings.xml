@@ -149,6 +149,10 @@
     <string name="gps_zero_speed_title">Ép tốc độ di chuyển = 0 km/h</string>
     <string name="gps_zero_speed_subtitle">Ghi GPSSpeed = 0, GPSSpeedRef = K hợp lý cho tọa độ cố định.</string>
 
+    <!-- Tab 2: Gallery Editor Watermark Unlock Card -->
+    <string name="spoof_unlock_me_wm_title">Mở khóa thêm Watermark (Gallery Editor)</string>
+    <string name="spoof_unlock_me_wm_subtitle">Tắt = giữ mặc định. Bật = hiện toàn bộ Watermark Leica độc quyền, Ngày lễ, khu vực và dòng máy khác trong trình sửa ảnh Gallery.</string>
+
     <!-- Preset Dialogs -->
     <string name="preset_picker_title">Chọn nhóm thiết bị</string>
     <string name="preset_group_phones">Điện thoại</string>

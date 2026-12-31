@@ -155,8 +155,9 @@ flowchart LR
 
 ### 4.2. Bảng Hook `com.miui.mediaeditor` (`MediaEditorWatermarkHook.kt`)
 
-- **Chiến lược resolve 3 tầng:** Cache `RemotePreferences(cam_exif_dex_cache)` theo fingerprint với prefix riêng `me_dex_*` (`me_dex_fp_v1`) → Fast-path reflection xác minh chặt chữ ký → DexKit fallback chỉ dùng chuỗi plain-text (tránh các chuỗi bị mã hóa XOR `0xB7FC` qua `Ldw/b;->a(String)` trong `Lq80/j`).
+- **Chiến lược resolve 3 tầng:** Cache `RemotePreferences(cam_exif_dex_cache)` theo fingerprint với prefix riêng `me_dex_*` (`me_dex_fp_v2`) → Fast-path reflection xác minh chặt chữ ký → DexKit fallback chỉ dùng chuỗi plain-text (tránh các chuỗi bị mã hóa XOR `0xB7FC` qua `Ldw/b;->a(String)` trong `Lq80/j`, `Ly60/s0`, `Ly60/x0`, `Lnt/b`). Nhóm hook lõi (`CoreTargets`) và nhóm mở khóa Watermark (`UnlockTargets`) resolve & cài độc lập.
 - **Dấu hiệu nhận diện ảnh đã spoof (bảo vệ tuyệt đối ảnh gốc):** `aux != null`, `buildDevice` (`a`) khác rỗng, `waterLogo` (`c`) rỗng (`""`), `waterName` (`d`) khác rỗng và `version` (`h`) `!= -1`.
+- **Mở khóa Watermark ẩn (`unlock_media_editor_wm`, mặc định `false`):** Chỉ chạy khi `enabled && unlockMediaEditorWatermarks`, mở khóa toàn bộ mẫu Cloud & Local (Leica độc quyền `lcc_*`/`xuanyuan`/`aurora`/`ishtar`, Ngày lễ, Julián Alvarez, Disney, Victoria...) trong `com.miui.mediaeditor` mà vẫn giữ check tương thích `minWmVer` & `supportDisplayApp`.
 
 | Mục đích | Class & Method đích | Neo DexKit plain-text & hành vi |
 | :--- | :--- | :--- |
@@ -164,6 +165,10 @@ flowchart LR
 | **Lấy `deviceLogo`** | `Lq80/j;->e(Lpc/b;Lq80/h;Z)String` | Neo `"check info, product = "` (static method còn lại không gọi `String.format`/`String.hashCode`); trả `""` cho ảnh spoof để bỏ logo Xiaomi thừa. |
 | **Lấy `deviceName` & `fullDeviceName`** | `Lq80/j;->o(...)String` & `Lq80/j;->l(...)String` | Phân biệt bằng `addInvoke` tới `String.hashCode` (`o`) và `String.format` (`l`); trả `waterName` từ `0x889E` thay vì `XiaomiProduct`. |
 | **Trim & Auto-scale `WmModelView` (tùy chọn)** | `Lum0/l;->o(String,String,Z,Z)V`, `Lum0/n;->p:String`, `Lum0/n;->r:F` | Neo `"updateModelString: "`; xóa khoảng trắng đầu chuỗi khi `logo == ""` và áp `SpoofConfig.computeDeviceNameTextScale` qua `WeakHashMap` chống nhân lặp. |
+| **U1. Mở khóa Cloud Watermark (`watermark_config_v3`)** | `Ly60/s0;->a(Le70/c;List)Le70/c` | Neo `"get time form network done, result = "`; bổ sung mọi `watermarkId` hỗ trợ `"ALL"`/`"EDITOR"` vào `exceptFilterWatermarkIds` rồi `chain.proceed` để vượt toàn bộ lọc máy/vùng/ngày/độ dài tên mà vẫn giữ check `minWmVer` gốc. |
+| **U2–U4. Mở khóa Local Watermark (`LocalXml`) & Engine Leica** | `Ly60/l;->d(...)LinkedHashMap`, `Lr70/h;-><init>()V`, `CloudWatermarkMaker;->l(Z)Z`, `Lnt/b;->b/g/h/i()Z`, `Lrt/a;->b/h/i()Z` | Bọc `ThreadLocal` bật cờ Leica/Xiaomi/Victoria/Disney 1-2-3 & tắt `miui_lite` chỉ trong phạm vi `Ly60/l;->d` và `CloudWatermarkMaker;->l`, đồng thời chèn `Lr70/h` (`leica_11`) vào tab `"leica"` nếu chưa có. |
+| **U5. Chặn `PhotoWmManager` xóa mẫu đã tải** | `Lml0/n0;->b(Z)V` | Neo `"filterData: E "` + `"filterByDevice: currentDeviceName = "`; bỏ qua `chain.proceed()` để `LimitationUtil` không lọc/xóa gói watermark độc quyền khỏi RAM/bộ nhớ. |
+| **U6. Bỏ chặn EXIF/series khi áp dụng mẫu** | `Ly60/x0;->a(...)Lg70/a`, `Lg70/a$a;->a` | Neo `"find pendant watermark failed, type["` + `"UnSupport(messageId="`; chuyển kết quả `UnSupport` thành `Lg70/a$a.a` khi `categoryId != null` để áp dụng được mọi mẫu Leica/LCC/vùng lên bất kỳ ảnh nào. |
 
 ### 4.3. Công thức toán học Anti-Check (`ExifAntiCheckEngine.kt`)
 
@@ -205,7 +210,7 @@ Hiểu đúng cấu trúc các segment trong file JPEG xuất từ `MiuiCamera` 
 | Nhóm | Keys thực tế trong `SpoofConfig.kt` | Mặc định / Ghi chú |
 | :--- | :--- | :--- |
 | **Lõi & Thiết bị (Tab 2)** | `enabled` (`true`), `device_spoof_enabled` (`true`), `make` (`"Apple Inc."`), `model` (`"iPhone 18 Pro Max"`), `custom_wm_text` (`""`), `strip_xiaomi_tags` (`false`) | `effectiveWatermarkDeviceName()` tôn trọng `custom_wm_text` kể cả khi tắt `device_spoof_enabled`. |
-| **Quang học chính (Tab 2)** | `custom_optical_enabled` (`false`), `hide_watermark_exif` (`false`), `focal_35mm` (`""`), `focal_calc_mode` (`"AUTO_PHONE"`), `fnumber` (`""`), `exposure_time` (`""`), `iso` (`""`) | Để trống = Pass-through cảm biến; `ISO` kẹp `1–65535`; `hide_watermark_exif` độc lập với `custom_optical_enabled`. |
+| **Quang học & Gallery Editor (Tab 2)** | `custom_optical_enabled` (`false`), `hide_watermark_exif` (`false`), `unlock_media_editor_wm` (`false`), `focal_35mm` (`""`), `focal_calc_mode` (`"AUTO_PHONE"`), `fnumber` (`""`), `exposure_time` (`""`), `iso` (`""`) | Để trống = Pass-through cảm biến; `ISO` kẹp `1–65535`; `hide_watermark_exif` và `unlock_media_editor_wm` độc lập với `custom_optical_enabled` và `device_spoof_enabled`. |
 | **GPS & Địa chỉ (Tab 2)** | `strip_gps` (`false`), `watermark_location_mode` (`"AUTO_VI"`), `watermark_location_detail` (`"FULL"`), `custom_location_text` (`""`), `gps_spoof_enabled` (`false`), `gps_latitude`, `gps_longitude`, `gps_altitude`, `gps_processing_method` (`"KEEP"`), `gps_sync_utc_time` (`true`), `gps_zero_speed` (`true`), `location_cache_epoch` (`0L`) | `strip_gps` ưu tiên cao nhất (xóa EXIF + Watermark + `CLOUD_WATER`); `location_cache_epoch` tăng khi bấm Lưu & Áp dụng để xóa cache địa chỉ cũ. |
 | **Cache dữ liệu & Preset** | `hw_camera_profile_json`, `custom_presets_json` | Cache `DeviceCameraProfile` theo `Build.FINGERPRINT` & danh sách Preset tự tạo (`PresetRepository`). |
 | **Tab 3 — Nhóm 1 (Lens/Body)** | `ext_auto_flagship_lens` (`true`), `ext_apply_front_camera` (`false`), `ext_watermark_focal_mode` (`"PHYSICAL"`), `ext_lens_make`, `ext_lens_model`, `ext_lens_spec`, `ext_lens_serial`, `ext_body_serial`, `ext_software` | `ext_auto_flagship_lens` chỉ chạy khi `deviceSpoofEnabled = true`, preset là **Máy ảnh** và ô `ext_lens_make`/`ext_lens_model` để trống. |

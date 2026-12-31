@@ -289,6 +289,11 @@ class MainActivity : AppCompatActivity() {
     private var selectedWmLocDetail: WatermarkLocationDetail = WatermarkLocationDetail.FULL
     private var selectedGpsProcessingMethod: String = SpoofConfig.OPT_KEEP
 
+    // Tab 2: Gallery Editor Watermark Unlock
+    private lateinit var cardUnlockMediaEditorWm: MaterialCardView
+    private lateinit var swUnlockMediaEditorWm: MaterialSwitch
+    private lateinit var tvUnlockMeWmSubtitle: TextView
+
     // Tab 3: Extended EXIF & Anti-Check (4 Collapsible Cards)
     private val extGroupExpanded = booleanArrayOf(true, false, true, false)
 
@@ -864,6 +869,11 @@ class MainActivity : AppCompatActivity() {
         tvGpsSyncUtcSubtitle = findViewById(R.id.tvGpsSyncUtcSubtitle)
         swGpsZeroSpeed = findViewById(R.id.swGpsZeroSpeed)
         tvGpsZeroSpeedSubtitle = findViewById(R.id.tvGpsZeroSpeedSubtitle)
+
+        // Tab 2: Gallery Editor Watermark Unlock
+        cardUnlockMediaEditorWm = findViewById(R.id.cardUnlockMediaEditorWm)
+        swUnlockMediaEditorWm = findViewById(R.id.swUnlockMediaEditorWm)
+        tvUnlockMeWmSubtitle = findViewById(R.id.tvUnlockMeWmSubtitle)
 
         // Tab 3: Extended (4 Collapsible Groups)
         cardExtGroup1 = findViewById(R.id.cardExtGroup1)
@@ -1443,7 +1453,7 @@ class MainActivity : AppCompatActivity() {
 
         val surfaceCards = listOf(
             cardMaster, cardHomeOverview, cardHomeStatus, cardHomeOptical, cardHomeGps,
-            cardDeviceSpoof, cardOptical, cardSpoofGps,
+            cardDeviceSpoof, cardOptical, cardSpoofGps, cardUnlockMediaEditorWm,
             cardExtGroup1, cardExtGroup2, cardExtGroup3, cardExtGroup4, cardExtRawNote,
             cardSettingsAppearance, cardSettingsLiquidGlass, cardSettingsCustomBg,
             cardSettingsColorEngine, cardSettingsDiagnostics, cardHomeAbout
@@ -1623,6 +1633,7 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvInfoModuleLabel),
             tvMasterSubtitle, tvDeviceSpoofSubtitle, tvOpticalSubtitle, tvHideWtmExifSubtitle,
             tvStripGpsSubtitle, tvGpsSpoofSubtitle, tvGpsSyncUtcSubtitle, tvGpsZeroSpeedSubtitle,
+            tvUnlockMeWmSubtitle,
             tvExtHwSubtitle,
             tvExtGroup1Subtitle, tvExtGroup2Subtitle, tvExtGroup3Subtitle, tvExtGroup4Subtitle,
             tvExtAutoLensSubtitle, tvExtApplyFrontCameraSub,
@@ -1662,7 +1673,7 @@ class MainActivity : AppCompatActivity() {
 
         val switches = listOf(
             swEnabled, swDeviceSpoof, swCustomOptical, switchHideWtmExif,
-            swStripGps, swGpsSpoofEnabled, swGpsSyncUtc, swGpsZeroSpeed,
+            swStripGps, swGpsSpoofEnabled, swGpsSyncUtc, swGpsZeroSpeed, swUnlockMediaEditorWm,
             swExtAutoFlagshipLens, swExtApplyFrontCamera,
             swExtSyncAperture, swExtSyncShutter, swExtSyncFocal,
             swExtSyncDigitalZoomReset, swExtSyncSensitivity,
@@ -1850,6 +1861,7 @@ class MainActivity : AppCompatActivity() {
             R.id.ivHomeGpsIcon,
             R.id.ivOpticalIcon,
             R.id.ivSpoofGpsIcon,
+            R.id.ivUnlockMeWmIcon,
             R.id.ivExtGroup1Icon,
             R.id.ivExtGroup2Icon,
             R.id.ivExtGroup3Icon,
@@ -3718,6 +3730,7 @@ class MainActivity : AppCompatActivity() {
         selectedGpsProcessingMethod = cfg.gpsProcessingMethod
         swGpsSyncUtc.isChecked = cfg.gpsSyncUtcTime
         swGpsZeroSpeed.isChecked = cfg.gpsZeroSpeed
+        swUnlockMediaEditorWm.isChecked = cfg.unlockMediaEditorWatermarks
 
         // Tab 3 Extended
         bindTab3FieldsFromConfig(cfg)
@@ -3761,9 +3774,10 @@ class MainActivity : AppCompatActivity() {
             gpsSyncUtcTime = swGpsSyncUtc.isChecked,
             gpsZeroSpeed = swGpsZeroSpeed.isChecked,
 
-            // Tab 2 Optical
+            // Tab 2 Optical & Gallery Editor Watermark Unlock
             customOpticalEnabled = swCustomOptical.isChecked,
             hideWatermarkExif = switchHideWtmExif.isChecked,
+            unlockMediaEditorWatermarks = swUnlockMediaEditorWm.isChecked,
             focalLength35mm = etFocal35.text?.toString().orEmpty().trim(),
             focalCalcMode = selectedFocalCalcMode,
             fNumber = etFNumber.text?.toString().orEmpty().trim(),
@@ -3856,6 +3870,7 @@ class MainActivity : AppCompatActivity() {
 
         Thread {
             val cmd = "am force-stop com.android.camera && { " +
+                "am force-stop com.miui.mediaeditor 2>/dev/null || true; " +
                 "rm -f /data/user/0/com.android.camera/files/watermarks/*/*/mivi_*.json " +
                 "/data/user/0/com.android.camera/files/video_watermarks/*/*/mivi_*.json " +
                 "/data/user/0/com.android.camera/cache/cam_exif_trace.log " +
