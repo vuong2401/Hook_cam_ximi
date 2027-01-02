@@ -126,6 +126,9 @@ object MediaEditorWatermarkHook {
 
     private val DISPLAY_APP_TOKENS = setOf("ALL", "EDITOR", "CAMERA")
     private val MULTI_SPACE_REGEX = Regex("[ \\t]+")
+    private val HARDCODED_CIVI_MODEL_REGEX = Regex(
+        "(?i)\\b(?:xiaomi\\s*)?civi\\s*(?:3(?:\\s*disney\\s*100(?:\\s*edition)?)?|4\\s*pro(?:\\s*disney\\s*princess)?|5\\s*pro|2|1s?)\\b"
+    )
 
     private val VI_WEEKDAYS_FULL = arrayOf(
         "Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"
@@ -152,9 +155,17 @@ object MediaEditorWatermarkHook {
         Collections.synchronizedMap(WeakHashMap())
     private val modifiedTimeViews: MutableMap<Any, Boolean> =
         Collections.synchronizedMap(WeakHashMap())
+    private val cloudWmModelNameMap: MutableMap<Any, String> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val originalHardcodedModelTextMap: MutableMap<Any, String> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val lastAppliedHardcodedModelTextMap: MutableMap<Any, String> =
+        Collections.synchronizedMap(WeakHashMap())
 
     private val localLoadDepth = ThreadLocal<Int>()
     private val cloudMakerInitDepth = ThreadLocal<Int>()
+    private val cloudFilterDepth = ThreadLocal<Int>()
+    private val cloudFilterMarketName = ThreadLocal<String?>()
     private val checkInLocDepth = ThreadLocal<Int>()
     private val strippedLocalLogoContainer = ThreadLocal<WeakReference<ViewGroup>?>()
 
@@ -163,6 +174,9 @@ object MediaEditorWatermarkHook {
 
     @Volatile
     private var dynamicDisplayAppField: Field? = null
+
+    @Volatile
+    private var dynamicImgUrlField: Field? = null
 
     private data class AuxFields(
         val buildDevice: Field,
@@ -182,6 +196,8 @@ object MediaEditorWatermarkHook {
         val imgElemActiveField: Field?,
         val textElemCls: Class<*>?,
         val textElemRenderMethod: Method?,
+        val xmlElemCls: Class<*>?,
+        val xmlElemRenderMethod: Method?,
         val elementViewField: Field?,
         val renderDataCls: Class<*>,
         val renderDataAuxField: Field?,
@@ -211,6 +227,10 @@ object MediaEditorWatermarkHook {
         val cloudGroupWmListField: Field?,
         val cloudItemIdField: Field?,
         val cloudItemDisplayAppField: Field?,
+        val cloudItemNameLenRangeField: Field?,
+        val cloudItemImgUrlField: Field?,
+        val cloudItemWatermarkTypeField: Field?,
+        val cloudItemRenderTypeField: Field?,
         val localLoadMethod: Method?,
         val leica11TemplateCls: Class<*>?,
         val ntLeicaMethod: Method?,
@@ -239,6 +259,7 @@ object MediaEditorWatermarkHook {
         val wmRendererDrawMethod: Method,
         val wmDataCls: Class<*>,
         val wmDataMapField: Field,
+        val wmDataUpdateModelMethod: Method?,
         val layoutWrapCls: Class<*>,
         val layoutWrapField: Field,
         val wmLayoutCls: Class<*>,
@@ -296,6 +317,7 @@ object MediaEditorWatermarkHook {
         var hookedWmModel = false
         var hookedLocalImgLogo = false
         var hookedLocalTextModel = false
+        var hookedLocalXmlModel = false
 
         if (core != null) {
             val auxFields = core.auxFields
@@ -333,14 +355,16 @@ object MediaEditorWatermarkHook {
 
             // Hook C2: WatermarkExifUtils.getFullDeviceName (Lq80/j;->l(Lpc/b;Lq80/h;Z)String)
             hookedFull = tryHook(core.getFullDeviceNameMethod) { chain ->
-                if (readConfig().enabled) {
+                val result = if (readConfig().enabled) {
                     val auxObj = chain.args.getOrNull(1)
-                    val wmName = extractSpoofedWaterName(auxObj, auxFields)
-                    if (wmName != null) {
-                        return@tryHook wmName
-                    }
+                    extractSpoofedWaterName(auxObj, auxFields) ?: chain.proceed()
+                } else {
+                    chain.proceed()
                 }
-                chain.proceed()
+                if ((cloudFilterDepth.get() ?: 0) > 0 && result is String) {
+                    cloudFilterMarketName.set(result)
+                }
+                result
             }
 
             // Hook D (optional): WmModelView.updateModelString (Lum0/l;->o(String, String, Z, Z)V)
@@ -446,22 +470,37 @@ object MediaEditorWatermarkHook {
                         val ret = chain.proceed()
                         val container = chain.args.getOrNull(0) as? ViewGroup ?: return@tryHook ret
                         val tracked = strippedLocalLogoContainer.get()?.get()
-                        if (tracked !== container) {
-                            return@tryHook ret
+                        val isAfterStrippedLogo = tracked === container
+                        if (isAfterStrippedLogo) {
+                            strippedLocalLogoContainer.remove()
                         }
-                        strippedLocalLogoContainer.remove()
                         if (!readConfig().enabled) return@tryHook ret
 
                         val thisObj = chain.thisObject ?: return@tryHook ret
                         val tv = localLogo.elementViewField?.let {
                             runCatching { it.get(thisObj) as? TextView }.getOrNull()
                         } ?: return@tryHook ret
+                        val renderData = chain.args.getOrNull(3)
+
+                        // Replace hardcoded "Xiaomi Civi 3/4/5" model text if present in a local TextElement
+                        val curText = tv.text?.toString().orEmpty()
+                        if (curText.isNotEmpty() && HARDCODED_CIVI_MODEL_REGEX.containsMatchIn(curText)) {
+                            runCatching {
+                                val modelName = resolveRenderDataModelName(renderData, localLogo, core)
+                                if (!modelName.isNullOrBlank()) {
+                                    replaceHardcodedCiviInTextView(tv, modelName, remeasureLayoutParams = true)
+                                }
+                            }
+                        }
+
+                        if (!isAfterStrippedLogo) {
+                            return@tryHook ret
+                        }
                         val lp = tv.layoutParams as? ViewGroup.MarginLayoutParams ?: return@tryHook ret
 
                         runCatching {
                             lp.leftMargin = 0
 
-                            val renderData = chain.args.getOrNull(3)
                             val auxObj = renderData?.let { rd ->
                                 localLogo.renderDataAuxField?.let { f -> runCatching { f.get(rd) }.getOrNull() }
                             }
@@ -507,6 +546,23 @@ object MediaEditorWatermarkHook {
                         ret
                     }
                 } ?: false
+
+                // Hook G (optional): Replace hardcoded "Xiaomi Civi 3/4/5" in XmlElement layouts (disney_13..20)
+                hookedLocalXmlModel = localLogo.xmlElemRenderMethod?.let { xmlRenderMethod ->
+                    tryHook(xmlRenderMethod) { chain ->
+                        val ret = chain.proceed()
+                        if (!readConfig().enabled) return@tryHook ret
+                        val thisObj = chain.thisObject ?: return@tryHook ret
+                        val rootView = localLogo.elementViewField?.let {
+                            runCatching { it.get(thisObj) as? View }.getOrNull()
+                        } ?: return@tryHook ret
+                        val renderData = chain.args.getOrNull(3)
+                        runCatching {
+                            replaceHardcodedCiviInViewTree(rootView, renderData, localLogo, core)
+                        }
+                        ret
+                    }
+                } ?: false
             }
         }
 
@@ -517,7 +573,7 @@ object MediaEditorWatermarkHook {
         }
 
         val checkInStats = if (checkIn != null) {
-            installCheckInHooks(checkIn, readConfig, tryHook)
+            installCheckInHooks(checkIn, core?.wmModelCls, readConfig, tryHook)
         } else {
             "none"
         }
@@ -528,6 +584,7 @@ object MediaEditorWatermarkHook {
                 "auxVerify=$hookedAuxVerify, logo=$hookedLogo, name=$hookedName, " +
                 "full=$hookedFull, wmModel=$hookedWmModel, " +
                 "localImgLogo=$hookedLocalImgLogo, localTextModel=$hookedLocalTextModel, " +
+                "localXmlModel=$hookedLocalXmlModel, " +
                 "unlock=[$unlockStats], checkIn=[$checkInStats])"
         )
     }
@@ -560,7 +617,36 @@ object MediaEditorWatermarkHook {
                         baseIds = origExceptIds
                     )
                     if (expanded != null && expanded.size > origExceptIds.size) {
-                        return@tryHook chain.proceed(arrayOf(rawCloudCfg, expanded))
+                        val prevDepth = cloudFilterDepth.get() ?: 0
+                        cloudFilterDepth.set(prevDepth + 1)
+                        if (prevDepth == 0) cloudFilterMarketName.remove()
+                        val filteredCfg = try {
+                            chain.proceed(arrayOf(rawCloudCfg, expanded))
+                        } finally {
+                            if (prevDepth == 0) {
+                                cloudFilterDepth.remove()
+                            } else {
+                                cloudFilterDepth.set(prevDepth)
+                            }
+                        }
+                        val capturedName = if (prevDepth == 0) {
+                            cloudFilterMarketName.get().also { cloudFilterMarketName.remove() }
+                        } else {
+                            cloudFilterMarketName.get()
+                        }
+                        if (filteredCfg != null) {
+                            runCatching {
+                                pruneDuplicateLengthVariants(
+                                    filteredCfg = filteredCfg,
+                                    origExceptIds = origExceptIds.toSet(),
+                                    marketName = capturedName,
+                                    unlock = unlock
+                                )
+                            }.onFailure {
+                                Log.w(TAG, "pruneDuplicateLengthVariants skipped", it)
+                            }
+                        }
+                        return@tryHook filteredCfg
                     }
                 }
                 chain.proceed()
@@ -746,6 +832,240 @@ object MediaEditorWatermarkHook {
             val strings = list.mapNotNull { (it as? String)?.trim()?.uppercase() }
             strings.size == list.size && strings.all { it in DISPLAY_APP_TOKENS }
         }
+    }
+
+    private fun detectImgUrlFieldRuntime(item: Any): Field? {
+        val strFields = item.javaClass.declaredFields.filter {
+            !Modifier.isStatic(it.modifiers) && it.type == String::class.java
+        }.onEach { it.isAccessible = true }
+        return strFields.firstOrNull { f ->
+            val v = runCatching { f.get(item) as? String }.getOrNull()?.trim().orEmpty()
+            val low = v.lowercase(Locale.ROOT)
+            (low.startsWith("http://") || low.startsWith("https://")) &&
+                !low.endsWith(".zip") &&
+                (low.contains(".png") || low.contains(".jpg") || low.contains(".jpeg") || low.contains(".webp"))
+        } ?: strFields.firstOrNull { f ->
+            val v = runCatching { f.get(item) as? String }.getOrNull()?.trim().orEmpty()
+            val low = v.lowercase(Locale.ROOT)
+            (low.startsWith("http://") || low.startsWith("https://")) && !low.endsWith(".zip")
+        }
+    }
+
+    private fun readLengthRange(item: Any, rangeField: Field?): Pair<Int, Int>? {
+        if (rangeField == null) return null
+        val list = runCatching { rangeField.get(item) as? List<*> }.getOrNull() ?: return null
+        if (list.size != 2) return null
+        val minVal = (list[0] as? Number)?.toInt() ?: return null
+        val maxVal = (list[1] as? Number)?.toInt() ?: return null
+        if (minVal >= maxVal) return null
+        return minVal to maxVal
+    }
+
+    private fun lengthRangeDistance(effectiveLen: Int, range: Pair<Int, Int>): Int {
+        val (minVal, maxVal) = range
+        return when {
+            effectiveLen > minVal && effectiveLen <= maxVal -> 0
+            effectiveLen > maxVal -> effectiveLen - maxVal
+            else -> (minVal + 1) - effectiveLen
+        }
+    }
+
+    private fun rangesAreAdjacent(a: Pair<Int, Int>, b: Pair<Int, Int>): Boolean {
+        return abs(a.second - b.first) <= 1 || abs(b.second - a.first) <= 1
+    }
+
+    private fun rangesAreDisjoint(a: Pair<Int, Int>, b: Pair<Int, Int>): Boolean {
+        return a.second <= b.first || b.second <= a.first
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun pruneDuplicateLengthVariants(
+        filteredCfg: Any,
+        origExceptIds: Set<String>,
+        marketName: String?,
+        unlock: UnlockTargets
+    ) {
+        val groupListField = unlock.cloudCfgGroupListField ?: return
+        val wmListField = unlock.cloudGroupWmListField ?: return
+        val rangeField = unlock.cloudItemNameLenRangeField ?: return
+        val idField = unlock.cloudItemIdField ?: dynamicCloudItemIdField
+        var imgUrlField = unlock.cloudItemImgUrlField ?: dynamicImgUrlField
+        val wmTypeField = unlock.cloudItemWatermarkTypeField
+        val renderTypeField = unlock.cloudItemRenderTypeField
+
+        val groups = runCatching { groupListField.get(filteredCfg) as? List<*> }.getOrNull() ?: return
+        val effectiveLen = marketName?.trim()?.length?.takeIf { it > 0 } ?: 1
+
+        var totalBefore = 0
+        var totalAfter = 0
+
+        for (group in groups) {
+            if (group == null) continue
+            val items = runCatching { wmListField.get(group) as? MutableList<Any> }.getOrNull() ?: continue
+            val n = items.size
+            if (n == 0) continue
+            totalBefore += n
+
+            val ranges = arrayOfNulls<Pair<Int, Int>>(n)
+            val ids = arrayOfNulls<String>(n)
+            val imgUrls = arrayOfNulls<String>(n)
+            val typeKeys = arrayOfNulls<String>(n)
+            var rangedCount = 0
+
+            for (i in 0 until n) {
+                val item = items[i]
+                val r = readLengthRange(item, rangeField)
+                ranges[i] = r
+                ids[i] = idField?.let { f -> runCatching { (f.get(item) as? String)?.trim() }.getOrNull() }
+                if (r != null) {
+                    rangedCount++
+                    if (imgUrlField != null) {
+                        val candidate = runCatching { (imgUrlField.get(item) as? String)?.trim() }.getOrNull().orEmpty()
+                        if (candidate.isNotEmpty() && !candidate.startsWith("http", ignoreCase = true)) {
+                            imgUrlField = detectImgUrlFieldRuntime(item)?.also { dynamicImgUrlField = it }
+                        }
+                    } else {
+                        imgUrlField = detectImgUrlFieldRuntime(item)?.also { dynamicImgUrlField = it }
+                    }
+                    imgUrls[i] = imgUrlField?.let { f ->
+                        runCatching { (f.get(item) as? String)?.trim() }.getOrNull()
+                            ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                    }
+                    val wt = wmTypeField?.let { f -> runCatching { (f.get(item) as? String)?.trim() }.getOrNull() }.orEmpty()
+                    val rt = renderTypeField?.let { f -> runCatching { (f.get(item) as? String)?.trim() }.getOrNull() }.orEmpty()
+                    typeKeys[i] = "$wt|$rt"
+                }
+            }
+
+            if (rangedCount == 0) {
+                totalAfter += n
+                continue
+            }
+
+            // Union-Find over indices 0 until n to cluster twin length variants within the same group
+            val parent = IntArray(n) { it }
+            fun find(x: Int): Int {
+                var cur = x
+                while (parent[cur] != cur) {
+                    parent[cur] = parent[parent[cur]]
+                    cur = parent[cur]
+                }
+                return cur
+            }
+            fun union(a: Int, b: Int) {
+                val ra = find(a)
+                val rb = find(b)
+                if (ra != rb) parent[rb] = ra
+            }
+
+            // 1. Same non-empty thumbnail imgUrl -> same logical watermark variant cluster
+            val byImgUrl = HashMap<String, Int>()
+            for (i in 0 until n) {
+                if (ranges[i] == null) continue
+                val url = imgUrls[i] ?: continue
+                val prev = byImgUrl.putIfAbsent(url, i)
+                if (prev != null) union(prev, i)
+            }
+
+            // 2. Immediately adjacent ranged items with contiguous non-overlapping length ranges and same type
+            for (i in 0 until n - 1) {
+                val ra = ranges[i] ?: continue
+                val rb = ranges[i + 1] ?: continue
+                if (typeKeys[i] == typeKeys[i + 1] && rangesAreAdjacent(ra, rb)) {
+                    union(i, i + 1)
+                }
+            }
+
+            val clusters = LinkedHashMap<Int, MutableList<Int>>()
+            for (i in 0 until n) {
+                if (ranges[i] == null) continue
+                clusters.getOrPut(find(i)) { ArrayList(2) }.add(i)
+            }
+
+            val keepFlags = BooleanArray(n) { idx -> ranges[idx] == null }
+
+            // Track indices of ranged items that naturally match effectiveLen (for singleton cross-check)
+            val matchingRangedIndices = ArrayList<Int>()
+            for (i in 0 until n) {
+                val r = ranges[i] ?: continue
+                if (effectiveLen > r.first && effectiveLen <= r.second) {
+                    matchingRangedIndices.add(i)
+                }
+            }
+
+            for ((_, memberIndices) in clusters) {
+                // Always keep any item explicitly present in original exceptFilterWatermarkIds
+                var hasOrigKeep = false
+                for (idx in memberIndices) {
+                    val id = ids[idx]
+                    if (id != null && id in origExceptIds) {
+                        keepFlags[idx] = true
+                        hasOrigKeep = true
+                    }
+                }
+
+                if (memberIndices.size >= 2) {
+                    if (hasOrigKeep) continue
+                    val matching = memberIndices.filter { idx ->
+                        val r = ranges[idx]!!
+                        effectiveLen > r.first && effectiveLen <= r.second
+                    }
+                    val chosen = if (matching.isNotEmpty()) {
+                        matching.minWith(
+                            compareBy<Int> { idx ->
+                                val r = ranges[idx]!!
+                                r.second - r.first
+                            }.thenBy { it }
+                        )
+                    } else {
+                        // Fallback when device name exceeds all ranges (or below all): keep single closest variant
+                        memberIndices.minWith(
+                            compareBy<Int> { idx -> lengthRangeDistance(effectiveLen, ranges[idx]!!) }
+                                .thenByDescending { idx -> ranges[idx]!!.second }
+                                .thenBy { it }
+                        )
+                    }
+                    keepFlags[chosen] = true
+                } else {
+                    val idx = memberIndices[0]
+                    if (keepFlags[idx]) continue
+                    val r = ranges[idx]!!
+                    if (effectiveLen > r.first && effectiveLen <= r.second) {
+                        keepFlags[idx] = true
+                    } else {
+                        // Drop singleton only if another matching ranged item in the same group covers
+                        // the complementary disjoint range of the same watermark/render type;
+                        // otherwise rescue it so standalone restricted templates never disappear.
+                        val hasMatchingComplement = matchingRangedIndices.any { other ->
+                            other != idx &&
+                                typeKeys[other] == typeKeys[idx] &&
+                                rangesAreDisjoint(r, ranges[other]!!)
+                        }
+                        if (!hasMatchingComplement) {
+                            keepFlags[idx] = true
+                        }
+                    }
+                }
+            }
+
+            val keptList = ArrayList<Any>(n)
+            for (i in 0 until n) {
+                if (keepFlags[i]) {
+                    keptList.add(items[i])
+                }
+            }
+            if (keptList.size != n) {
+                items.clear()
+                items.addAll(keptList)
+            }
+            totalAfter += keptList.size
+        }
+
+        val pruned = (totalBefore - totalAfter).coerceAtLeast(0)
+        Log.i(
+            TAG,
+            "MediaEditor U1 cloud filter: nameLen=$effectiveLen, total=$totalBefore, kept=$totalAfter, prunedByNameLen=$pruned"
+        )
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -1198,6 +1518,10 @@ object MediaEditorWatermarkHook {
                 cloudGroupWmListField = cloudModelFields?.wmListField,
                 cloudItemIdField = cloudModelFields?.itemIdField,
                 cloudItemDisplayAppField = cloudModelFields?.displayAppField,
+                cloudItemNameLenRangeField = cloudModelFields?.nameLenRangeField,
+                cloudItemImgUrlField = cloudModelFields?.imgUrlField,
+                cloudItemWatermarkTypeField = cloudModelFields?.watermarkTypeField,
+                cloudItemRenderTypeField = cloudModelFields?.renderTypeField,
                 localLoadMethod = localLoadMethod,
                 leica11TemplateCls = leica11Cls,
                 ntLeicaMethod = ntLeicaMethod,
@@ -1383,6 +1707,10 @@ object MediaEditorWatermarkHook {
                 cloudGroupWmListField = cloudModelFields.wmListField,
                 cloudItemIdField = cloudModelFields.itemIdField,
                 cloudItemDisplayAppField = cloudModelFields.displayAppField,
+                cloudItemNameLenRangeField = cloudModelFields.nameLenRangeField,
+                cloudItemImgUrlField = cloudModelFields.imgUrlField,
+                cloudItemWatermarkTypeField = cloudModelFields.watermarkTypeField,
+                cloudItemRenderTypeField = cloudModelFields.renderTypeField,
                 localLoadMethod = localLoadMethod,
                 leica11TemplateCls = leica11Cls,
                 ntLeicaMethod = ntLeicaMethod,
@@ -1809,6 +2137,10 @@ object MediaEditorWatermarkHook {
             cloudGroupWmListField = resolvedCloudModelFields?.wmListField,
             cloudItemIdField = resolvedCloudModelFields?.itemIdField,
             cloudItemDisplayAppField = resolvedCloudModelFields?.displayAppField,
+            cloudItemNameLenRangeField = resolvedCloudModelFields?.nameLenRangeField,
+            cloudItemImgUrlField = resolvedCloudModelFields?.imgUrlField,
+            cloudItemWatermarkTypeField = resolvedCloudModelFields?.watermarkTypeField,
+            cloudItemRenderTypeField = resolvedCloudModelFields?.renderTypeField,
             localLoadMethod = localLoadMethod,
             leica11TemplateCls = leica11Cls,
             ntLeicaMethod = ntLeicaMethod,
@@ -1830,7 +2162,11 @@ object MediaEditorWatermarkHook {
         val wmListField: Field,
         val itemCls: Class<*>,
         val itemIdField: Field?,
-        val displayAppField: Field?
+        val displayAppField: Field?,
+        val nameLenRangeField: Field?,
+        val imgUrlField: Field?,
+        val watermarkTypeField: Field?,
+        val renderTypeField: Field?
     )
 
     private fun resolveCloudModelFields(
@@ -1861,12 +2197,29 @@ object MediaEditorWatermarkHook {
             }.getOrNull()
         }
 
+        val intListFields = itemCls.declaredFields.filter { f ->
+            !Modifier.isStatic(f.modifiers) &&
+                List::class.java.isAssignableFrom(f.type) &&
+                extractListElementClass(f) == Int::class.javaObjectType
+        }.onEach { it.isAccessible = true }
+        val nameLenRangeField = intListFields.singleOrNull()
+            ?: intListFields.firstOrNull { it.name == "r" }
+            ?: intListFields.firstOrNull()
+
+        val imgUrlField = itemCls.findDeclaredFieldOfType("i", String::class.java)
+        val watermarkTypeField = itemCls.findDeclaredFieldOfType("e", String::class.java)
+        val renderTypeField = itemCls.findDeclaredFieldOfType("f", String::class.java)
+
         return CloudModelFields(
             groupListField = groupListField,
             wmListField = wmListField,
             itemCls = itemCls,
             itemIdField = itemIdField,
-            displayAppField = displayAppField
+            displayAppField = displayAppField,
+            nameLenRangeField = nameLenRangeField,
+            imgUrlField = imgUrlField,
+            watermarkTypeField = watermarkTypeField,
+            renderTypeField = renderTypeField
         )
     }
 
@@ -2111,12 +2464,14 @@ object MediaEditorWatermarkHook {
             val imgElemCls = cl.loadClass(imgElemClsName)
             val renderDataCls = cl.loadClass(renderDataClsName)
             val textElemCls = textElemClsName?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+            val xmlElemCls = resolveXmlElementClass(cl, imgElemCls, renderDataCls)
 
             buildLocalLogoTargets(
                 exifCls = exifCls,
                 auxCls = auxCls,
                 imgElemCls = imgElemCls,
                 textElemCls = textElemCls,
+                xmlElemCls = xmlElemCls,
                 renderDataCls = renderDataCls,
                 preferredExifGetName = exifGetMthName,
                 preferredImgRenderName = imgRenderMthName,
@@ -2143,6 +2498,7 @@ object MediaEditorWatermarkHook {
             val imgElemCls = cl.loadClass("com.miui.mediaeditor.photo.watermark.element.c")
             val textElemCls = cl.loadClass("com.miui.mediaeditor.photo.watermark.element.TextElement")
             val renderDataCls = cl.loadClass("com.miui.mediaeditor.photo.watermark.model.render.WatermarkRenderData")
+            val xmlElemCls = resolveXmlElementClass(cl, imgElemCls, renderDataCls)
 
             val elemBase = imgElemCls.superclass
             if (elemBase == null || elemBase == Any::class.java || elemBase != textElemCls.superclass) {
@@ -2158,6 +2514,7 @@ object MediaEditorWatermarkHook {
                 auxCls = auxCls,
                 imgElemCls = imgElemCls,
                 textElemCls = textElemCls,
+                xmlElemCls = xmlElemCls,
                 renderDataCls = renderDataCls,
                 preferredExifGetName = "f",
                 preferredImgRenderName = "d",
@@ -2223,13 +2580,44 @@ object MediaEditorWatermarkHook {
             cl.loadClass("com.miui.mediaeditor.photo.watermark.element.c")
         }.getOrNull() ?: return null
 
+        val xmlElemCls = runCatching {
+            bridge.findMethod {
+                matcher {
+                    usingStrings("load image brand failed, undefined brand = ")
+                    returnType = "void"
+                }
+            }.firstOrNull()?.declaredClassName?.let { cl.loadClass(it) }
+        }.getOrNull() ?: resolveXmlElementClass(cl, imgElemCls, renderDataCls)
+
         return buildLocalLogoTargets(
             exifCls = exifCls,
             auxCls = auxCls,
             imgElemCls = imgElemCls,
             textElemCls = textElemCls,
+            xmlElemCls = xmlElemCls,
             renderDataCls = renderDataCls
         )
+    }
+
+    private fun resolveXmlElementClass(
+        cl: ClassLoader,
+        imgElemCls: Class<*>,
+        renderDataCls: Class<*>
+    ): Class<*>? {
+        return runCatching {
+            val cls = cl.loadClass("com.miui.mediaeditor.photo.watermark.element.k")
+            val base = imgElemCls.superclass
+            val hasSingleIntField = cls.declaredFields.count {
+                !Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType
+            } == 1
+            if (base != null && base != Any::class.java && cls.superclass == base &&
+                hasSingleIntField && findElementRenderMethod(cls, renderDataCls, "d") != null
+            ) {
+                cls
+            } else {
+                null
+            }
+        }.getOrNull()
     }
 
     private fun buildLocalLogoTargets(
@@ -2237,6 +2625,7 @@ object MediaEditorWatermarkHook {
         auxCls: Class<*>,
         imgElemCls: Class<*>,
         textElemCls: Class<*>?,
+        xmlElemCls: Class<*>? = null,
         renderDataCls: Class<*>,
         preferredExifGetName: String? = null,
         preferredImgRenderName: String? = null,
@@ -2274,6 +2663,7 @@ object MediaEditorWatermarkHook {
             ?: imgBoolFields.firstOrNull { it.name == "o" }
 
         val textRenderMethod = textElemCls?.let { findElementRenderMethod(it, renderDataCls, preferredTextRenderName) }
+        val xmlRenderMethod = xmlElemCls?.let { findElementRenderMethod(it, renderDataCls, "d") }
 
         val elemBaseCls = imgElemCls.superclass?.takeIf { it != Any::class.java }
             ?: textElemCls?.superclass?.takeIf { it != Any::class.java }
@@ -2314,6 +2704,8 @@ object MediaEditorWatermarkHook {
             imgElemActiveField = imgActiveField,
             textElemCls = textElemCls,
             textElemRenderMethod = textRenderMethod,
+            xmlElemCls = xmlElemCls,
+            xmlElemRenderMethod = xmlRenderMethod,
             elementViewField = elementViewField,
             renderDataCls = renderDataCls,
             renderDataAuxField = rdAuxField,
@@ -2413,10 +2805,192 @@ object MediaEditorWatermarkHook {
             ?.apply { isAccessible = true }
     }
 
+    // ==================== Hardcoded Civi / Disney Model Text Replacement ====================
+
+    private fun replaceHardcodedCiviString(source: String, modelName: String): String? {
+        val cleanModel = modelName.trim()
+        if (cleanModel.isEmpty()) return null
+        if (!HARDCODED_CIVI_MODEL_REGEX.containsMatchIn(source)) return null
+        val replaced = HARDCODED_CIVI_MODEL_REGEX.replace(source) { match ->
+            val matched = match.value
+            val hasLetters = matched.any { it.isLetter() }
+            val isAllUpper = hasLetters && matched.none { it.isLowerCase() }
+            if (isAllUpper) cleanModel.uppercase(Locale.ROOT) else cleanModel
+        }
+        return replaced.takeIf { it != source }
+    }
+
+    private fun computeHardcodedModelScale(originalText: String, replacedText: String): Float {
+        val origLen = originalText.trim().length.coerceAtLeast(1).toFloat()
+        val newLen = replacedText.trim().length.coerceAtLeast(1).toFloat()
+        val ratioFactor = if (newLen > origLen) (origLen / newLen).coerceIn(0.62f, 1.0f) else 1.0f
+        val nameScale = SpoofConfig.computeDeviceNameTextScale(replacedText.trim())
+        return minOf(ratioFactor, nameScale).coerceIn(0.60f, 1.0f)
+    }
+
+    private fun resolveRenderDataModelName(
+        renderData: Any?,
+        localLogo: LocalLogoTargets,
+        core: CoreTargets
+    ): String? {
+        if (renderData == null) return null
+        val auxObj = localLogo.renderDataAuxField?.let { f -> runCatching { f.get(renderData) }.getOrNull() }
+        val exifObj = localLogo.renderDataExifField?.let { f -> runCatching { f.get(renderData) }.getOrNull() }
+        val spoofed = extractSpoofedWaterName(auxObj, core.auxFields)
+        if (!spoofed.isNullOrBlank()) return spoofed
+        val resolved = runCatching {
+            core.getFullDeviceNameMethod.invoke(null, exifObj, auxObj, false) as? String
+        }.getOrNull()?.trim().orEmpty()
+        return resolved.takeIf { it.isNotEmpty() }
+    }
+
+    private fun replaceHardcodedCiviInTextView(
+        tv: TextView,
+        modelName: String,
+        remeasureLayoutParams: Boolean
+    ): Boolean {
+        val curText = tv.text?.toString().orEmpty()
+        val replaced = replaceHardcodedCiviString(curText, modelName) ?: return false
+        tv.text = replaced
+        val factor = computeHardcodedModelScale(curText, replaced)
+        if (factor < 0.999f) {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, tv.textSize * factor)
+        }
+        if (remeasureLayoutParams) {
+            val lp = tv.layoutParams
+            if (lp != null && lp.width > 0) {
+                val unspec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                tv.measure(unspec, unspec)
+                lp.width = tv.measuredWidth
+                lp.height = tv.measuredHeight
+                tv.layoutParams = lp
+            }
+        }
+        return true
+    }
+
+    private fun replaceHardcodedCiviInViewTree(
+        root: View,
+        renderData: Any?,
+        localLogo: LocalLogoTargets,
+        core: CoreTargets
+    ) {
+        var resolvedModel: String? = null
+        var modelLoaded = false
+        val queue = ArrayDeque<View>()
+        queue.addLast(root)
+        var guard = 0
+        while (queue.isNotEmpty() && guard < 256) {
+            guard++
+            val v = queue.removeFirst()
+            if (v is TextView) {
+                val txt = v.text?.toString().orEmpty()
+                if (txt.isNotEmpty() && HARDCODED_CIVI_MODEL_REGEX.containsMatchIn(txt)) {
+                    if (!modelLoaded) {
+                        resolvedModel = resolveRenderDataModelName(renderData, localLogo, core)
+                        modelLoaded = true
+                    }
+                    val model = resolvedModel
+                    if (!model.isNullOrBlank()) {
+                        replaceHardcodedCiviInTextView(v, model, remeasureLayoutParams = false)
+                    }
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    v.getChildAt(i)?.let { queue.addLast(it) }
+                }
+            }
+        }
+    }
+
+    private fun replaceHardcodedCiviModelInCloudWm(
+        wmData: Any,
+        ci: CheckInTargets,
+        wmModelCls: Class<*>?
+    ) {
+        val targetModel = cloudWmModelNameMap[wmData]?.trim().orEmpty()
+        if (targetModel.isEmpty()) return
+        val views = collectViewsFromWmData(wmData, ci)
+        for (v in views) {
+            if (!ci.wmTextBaseCls.isInstance(v)) continue
+            if (ci.wmLocCls.isInstance(v) || ci.wmTimeCls.isInstance(v)) continue
+            if (wmModelCls != null && wmModelCls.isInstance(v)) continue
+
+            val cur = runCatching { ci.wmTextValField.get(v) as? String }.getOrNull().orEmpty()
+            if (cur.isEmpty()) continue
+
+            val trackedOrig = originalHardcodedModelTextMap[v]
+            val lastApplied = lastAppliedHardcodedModelTextMap[v]
+            val sourceText = if (trackedOrig != null) {
+                if (cur != trackedOrig && cur != lastApplied) {
+                    // Respect user manual edits
+                    originalHardcodedModelTextMap.remove(v)
+                    lastAppliedHardcodedModelTextMap.remove(v)
+                    restoreCheckInScale(v, ci.wmTextScaleField)
+                    continue
+                }
+                trackedOrig
+            } else if (HARDCODED_CIVI_MODEL_REGEX.containsMatchIn(cur)) {
+                originalHardcodedModelTextMap[v] = cur
+                cur
+            } else {
+                continue
+            }
+
+            val replaced = replaceHardcodedCiviString(sourceText, targetModel) ?: continue
+            val factor = computeHardcodedModelScale(sourceText, replaced)
+            runCatching {
+                ci.wmTextValField.set(v, replaced)
+                lastAppliedHardcodedModelTextMap[v] = replaced
+                applyCheckInScale(v, ci.wmTextScaleField, factor)
+            }
+        }
+    }
+
+    private fun restoreHardcodedCiviModelInCloudWm(
+        wmData: Any,
+        ci: CheckInTargets,
+        wmModelCls: Class<*>?
+    ) {
+        val views = collectViewsFromWmData(wmData, ci)
+        for (v in views) {
+            if (!ci.wmTextBaseCls.isInstance(v)) continue
+            if (ci.wmLocCls.isInstance(v) || ci.wmTimeCls.isInstance(v)) continue
+            if (wmModelCls != null && wmModelCls.isInstance(v)) continue
+
+            val orig = originalHardcodedModelTextMap.remove(v) ?: continue
+            val lastApplied = lastAppliedHardcodedModelTextMap.remove(v)
+            val cur = runCatching { ci.wmTextValField.get(v) as? String }.getOrNull()
+            if (cur == null || cur == lastApplied) {
+                runCatching {
+                    ci.wmTextValField.set(v, orig)
+                    restoreCheckInScale(v, ci.wmTextScaleField)
+                }
+            }
+        }
+    }
+
+    private fun findWmDataUpdateModelMethod(dataCls: Class<*>): Method? {
+        val candidates = dataCls.declaredMethods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                !m.isSynthetic &&
+                !m.isBridge &&
+                m.returnType == Void.TYPE &&
+                m.parameterTypes.size == 3 &&
+                m.parameterTypes[0] == String::class.java &&
+                m.parameterTypes[1] == String::class.java &&
+                m.parameterTypes[2] == Boolean::class.javaPrimitiveType
+        }
+        return (candidates.singleOrNull() ?: candidates.firstOrNull { it.name == "F" })
+            ?.apply { isAccessible = true }
+    }
+
     // ==================== Check-in / Punch-card Cloud Watermark Fixes ====================
 
     private fun installCheckInHooks(
         ci: CheckInTargets,
+        wmModelCls: Class<*>?,
         readConfig: () -> SpoofConfig,
         tryHook: (Method, (XposedInterface.Chain) -> Any?) -> Boolean
     ): String {
@@ -2493,26 +3067,57 @@ object MediaEditorWatermarkHook {
             chain.proceed()
         }
 
+        val hookedModelTrack = ci.wmDataUpdateModelMethod?.let { m ->
+            tryHook(m) { chain ->
+                val wmData = chain.thisObject
+                if (wmData != null) {
+                    val logo = (chain.args.getOrNull(0) as? String)?.trim().orEmpty()
+                    val name = (chain.args.getOrNull(1) as? String)?.trim().orEmpty()
+                    val fullModel = when {
+                        logo.isEmpty() -> name
+                        name.isEmpty() -> logo
+                        name.startsWith(logo, ignoreCase = true) -> name
+                        else -> "$logo $name"
+                    }
+                    if (fullModel.isNotEmpty()) {
+                        cloudWmModelNameMap[wmData] = fullModel
+                    }
+                }
+                chain.proceed()
+            }
+        } ?: false
+
         val hookedRenderer = tryHook(ci.wmRendererDrawMethod) { chain ->
             val wmData = chain.args.getOrNull(3)
-            if (wmData != null && isTargetCheckInWatermark(wmData, ci)) {
+            if (wmData != null) {
                 val cfg = readConfig()
                 runCatching {
                     if (cfg.enabled) {
-                        val isEnglish = cfg.appLanguage.equals("en", ignoreCase = true)
-                        applyCheckInLocalization(wmData, ci, isEnglish)
+                        replaceHardcodedCiviModelInCloudWm(wmData, ci, wmModelCls)
                     } else {
-                        restoreCheckInLocalization(wmData, ci)
+                        restoreHardcodedCiviModelInCloudWm(wmData, ci, wmModelCls)
                     }
                 }.onFailure {
-                    Log.w(TAG, "Check-in localization step skipped", it)
+                    Log.w(TAG, "Hardcoded Civi model replacement skipped", it)
+                }
+                if (isTargetCheckInWatermark(wmData, ci)) {
+                    runCatching {
+                        if (cfg.enabled) {
+                            val isEnglish = cfg.appLanguage.equals("en", ignoreCase = true)
+                            applyCheckInLocalization(wmData, ci, isEnglish)
+                        } else {
+                            restoreCheckInLocalization(wmData, ci)
+                        }
+                    }.onFailure {
+                        Log.w(TAG, "Check-in localization step skipped", it)
+                    }
                 }
             }
             chain.proceed()
         }
 
         return "setLoc=$hookedSetLoc, setLocType=$hookedSetLocType, wrap=$hookedLocWrap, " +
-            "timeTrack=$hookedTimeTrack, render=$hookedRenderer"
+            "timeTrack=$hookedTimeTrack, modelTrack=$hookedModelTrack, render=$hookedRenderer"
     }
 
     private fun collectViewsFromWmData(wmData: Any, ci: CheckInTargets): List<Any> {
@@ -3024,6 +3629,7 @@ object MediaEditorWatermarkHook {
                 wmRendererDrawMethod = rendererDrawMethod,
                 wmDataCls = dataCls,
                 wmDataMapField = dataMapField,
+                wmDataUpdateModelMethod = findWmDataUpdateModelMethod(dataCls),
                 layoutWrapCls = wrapCls,
                 layoutWrapField = wrapLayoutField,
                 wmLayoutCls = layoutCls,
@@ -3138,6 +3744,7 @@ object MediaEditorWatermarkHook {
                 wmRendererDrawMethod = rendererDrawMethod,
                 wmDataCls = dataCls,
                 wmDataMapField = dataMapField,
+                wmDataUpdateModelMethod = findWmDataUpdateModelMethod(dataCls),
                 layoutWrapCls = wrapCls,
                 layoutWrapField = wrapLayoutField,
                 wmLayoutCls = layoutCls,
@@ -3314,6 +3921,7 @@ object MediaEditorWatermarkHook {
             wmRendererDrawMethod = rendererDrawMethod,
             wmDataCls = dataCls,
             wmDataMapField = dataMapField,
+            wmDataUpdateModelMethod = findWmDataUpdateModelMethod(dataCls),
             layoutWrapCls = wrapCls,
             layoutWrapField = wrapLayoutField,
             wmLayoutCls = layoutCls,
