@@ -64,7 +64,7 @@ app/src/main/
     │   └── LogRecorderService.kt            # Foreground Service (specialUse) ghi logcat nền (su -c logcat / fallback) lọc theo từ khóa camera + mediaeditor
     └── util/
         └── BuildIntegrityChecker.kt         # Xác thực packageName & SHA-256 chữ ký APK chính chủ lúc chạy
-app/src/test/java/io/github/camexifspoofer/  # [JVM UNIT TESTS — CHẠY TRONG CI gradle testReleaseUnitTest]
+app/src/test/java/io/github/camexifspoofer/  # [JVM UNIT TESTS — CHẠY TRONG CI gradle testDebugUnitTest]
     ├── hook/LocationResolverTest.kt         # Kiểm thử kịch bản 50 km/h (dmsCoords tươi, bán kính động, RAM>Disk, selectFresherLocation, passive trigger)
     ├── hook/ExifAntiCheckEngineTest.kt      # Kiểm thử spoof GPS xóa SPOOF_STRIP_AUX_GPS_TAGS, stripGps & chế độ giữ nguyên GPS thật
     └── model/SpoofConfigTest.kt             # Kiểm thử parse GPS, round-trip config_updated_at/epoch & đồng bộ local -> remote CamExifApp
