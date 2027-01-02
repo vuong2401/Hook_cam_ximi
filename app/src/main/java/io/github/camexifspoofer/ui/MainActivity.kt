@@ -588,6 +588,7 @@ class MainActivity : AppCompatActivity() {
             loadedFromRemoteOnce = CamExifApp.xposedService != null
         } else {
             loadConfigIntoUi()
+            loadedFromRemoteOnce = CamExifApp.xposedService != null
             restoreTransientState(savedInstanceState)
         }
         initHardwareCameraProfile()
@@ -1984,7 +1985,23 @@ class MainActivity : AppCompatActivity() {
 
         swEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (isBindingUi) return@setOnCheckedChangeListener
-            persistConfig(buildConfigFromUi())
+            val currentPrefs = (application as CamExifApp).getActivePrefs()
+            val prevCfg = SpoofConfig.fromPrefs(currentPrefs)
+            val nextCfg = buildConfigFromUi()
+            val gpsOrLocChanged = prevCfg.stripGps != nextCfg.stripGps ||
+                prevCfg.watermarkLocationMode != nextCfg.watermarkLocationMode ||
+                prevCfg.watermarkLocationDetail != nextCfg.watermarkLocationDetail ||
+                prevCfg.customLocationText != nextCfg.customLocationText ||
+                prevCfg.gpsSpoofEnabled != nextCfg.gpsSpoofEnabled ||
+                prevCfg.gpsLatitude != nextCfg.gpsLatitude ||
+                prevCfg.gpsLongitude != nextCfg.gpsLongitude ||
+                prevCfg.gpsAltitude != nextCfg.gpsAltitude
+            val effectiveEpoch = if (gpsOrLocChanged) {
+                System.currentTimeMillis()
+            } else {
+                prevCfg.locationCacheEpoch
+            }
+            persistConfig(nextCfg.copy(locationCacheEpoch = effectiveEpoch))
             updateHomeSummary()
             Toast.makeText(
                 this,
@@ -3838,15 +3855,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun persistConfig(cfg: SpoofConfig) {
+        val stamped = if (cfg.configUpdatedAt > 0L) {
+            cfg
+        } else {
+            cfg.copy(configUpdatedAt = System.currentTimeMillis())
+        }
         val local = createDeviceProtectedStorageContext().getSharedPreferences(CamExifApp.PREF_NAME, MODE_PRIVATE)
-        cfg.saveTo(local)
+        stamped.saveTo(local)
         CamExifApp.xposedService?.let { svc ->
-            runCatching { cfg.saveTo(svc.getRemotePreferences(CamExifApp.PREF_NAME)) }
+            runCatching { stamped.saveTo(svc.getRemotePreferences(CamExifApp.PREF_NAME)) }
         }
     }
 
     private fun saveConfigFromUiAndRestartCamera() {
-        val cfg = buildConfigFromUi().copy(locationCacheEpoch = System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val cfg = buildConfigFromUi().copy(
+            locationCacheEpoch = now,
+            configUpdatedAt = now
+        )
         val currentIsoText = etIso.text?.toString().orEmpty().trim()
         if (cfg.iso != currentIsoText) {
             etIso.setText(cfg.iso)

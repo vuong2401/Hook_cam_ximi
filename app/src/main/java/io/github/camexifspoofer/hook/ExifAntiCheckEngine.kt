@@ -51,6 +51,14 @@ object ExifAntiCheckEngine {
         "GPSDifferential", "GPSHPositioningError"
     )
 
+    val SPOOF_STRIP_AUX_GPS_TAGS = listOf(
+        "GPSTrack", "GPSTrackRef",
+        "GPSImgDirection", "GPSImgDirectionRef",
+        "GPSDOP", "GPSHPositioningError",
+        "GPSDestBearing", "GPSDestBearingRef",
+        "GPSDestDistance", "GPSDestDistanceRef"
+    )
+
     private val ALLOWED_EXPOSURE_PROGRAMS = setOf("1", "2", "3", "4")
     private val ALLOWED_EXPOSURE_MODES = setOf("0", "1", "2")
     private val ALLOWED_METERING_MODES = setOf("1", "2", "3", "5")
@@ -430,7 +438,8 @@ object ExifAntiCheckEngine {
                     spoofGps = spoofGps,
                     cfg = cfg,
                     getTag = ::getTag,
-                    setTag = ::setTag
+                    setTag = ::setTag,
+                    removeTag = ::removeTag
                 )
             } else if (cfg.gpsProcessingMethod in ALLOWED_GPS_METHODS && !getTag("GPSLatitude").isNullOrBlank()) {
                 setTag("GPSProcessingMethod", cfg.gpsProcessingMethod)
@@ -442,7 +451,8 @@ object ExifAntiCheckEngine {
         spoofGps: io.github.camexifspoofer.model.SpoofedGpsPoint,
         cfg: SpoofConfig,
         getTag: (String) -> String?,
-        setTag: (String, String) -> Unit
+        setTag: (String, String) -> Unit,
+        removeTag: (String) -> Unit
     ) {
         val lat = spoofGps.latitude
         val lng = spoofGps.longitude
@@ -478,6 +488,10 @@ object ExifAntiCheckEngine {
                 setTag("GPSTimeStamp", timeStamp)
             }
         }
+
+        // Remove residual moving-sensor GPS tags (track/bearing/heading/DOP/error)
+        // so spoofed static coordinates do not conflict with live sensor metadata.
+        SPOOF_STRIP_AUX_GPS_TAGS.forEach(removeTag)
     }
 
     private fun syncDateTimeAndSubSec(

@@ -5,6 +5,7 @@ package io.github.camexifspoofer.model
 
 import android.content.SharedPreferences
 import android.location.Location
+import android.os.SystemClock
 import kotlin.math.abs
 
 enum class TagMode(val value: Int) {
@@ -77,6 +78,7 @@ data class SpoofConfig(
     val gpsSyncUtcTime: Boolean = true,
     val gpsZeroSpeed: Boolean = true,
     val locationCacheEpoch: Long = 0L,
+    val configUpdatedAt: Long = 0L,
 
     // Tab 2: Primary Camera Optical Overrides & Watermark Spec Visibility
     val customOpticalEnabled: Boolean = false,
@@ -210,6 +212,7 @@ data class SpoofConfig(
             if (gpsZeroSpeed) speed = 0f
             accuracy = 5f
             time = System.currentTimeMillis()
+            elapsedRealtimeNanos = runCatching { SystemClock.elapsedRealtimeNanos() }.getOrDefault(0L)
         }
     }
 
@@ -283,6 +286,8 @@ data class SpoofConfig(
                 if (locationCacheEpoch > 0L) {
                     putLong(KEY_LOCATION_CACHE_EPOCH, locationCacheEpoch)
                 }
+                val updatedAt = if (configUpdatedAt > 0L) configUpdatedAt else System.currentTimeMillis()
+                putLong(KEY_CONFIG_UPDATED_AT, updatedAt)
             }
             .putBoolean(KEY_CUSTOM_OPTICAL, customOpticalEnabled)
             .putBoolean(KEY_HIDE_WM_EXIF, hideWatermarkExif)
@@ -414,6 +419,7 @@ data class SpoofConfig(
         const val KEY_GPS_SYNC_UTC_TIME = "gps_sync_utc_time"
         const val KEY_GPS_ZERO_SPEED = "gps_zero_speed"
         const val KEY_LOCATION_CACHE_EPOCH = "location_cache_epoch"
+        const val KEY_CONFIG_UPDATED_AT = "config_updated_at"
 
         // Tab 2 Optical & Gallery Editor Watermark Unlock
         const val KEY_CUSTOM_OPTICAL = "custom_optical_enabled"
@@ -577,6 +583,7 @@ data class SpoofConfig(
                 gpsSyncUtcTime = prefs.getBoolean(KEY_GPS_SYNC_UTC_TIME, true),
                 gpsZeroSpeed = prefs.getBoolean(KEY_GPS_ZERO_SPEED, true),
                 locationCacheEpoch = prefs.getLong(KEY_LOCATION_CACHE_EPOCH, 0L),
+                configUpdatedAt = prefs.getLong(KEY_CONFIG_UPDATED_AT, 0L),
                 customOpticalEnabled = prefs.getBoolean(KEY_CUSTOM_OPTICAL, false),
                 hideWatermarkExif = prefs.getBoolean(KEY_HIDE_WM_EXIF, false),
                 unlockMediaEditorWatermarks = prefs.getBoolean(KEY_UNLOCK_MEDIA_EDITOR_WM, false),

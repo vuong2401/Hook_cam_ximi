@@ -26,7 +26,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
@@ -68,25 +70,40 @@ object LocationResolver {
     private const val DISK_TTL_MS = 24 * 60 * 60_000L
 
     private const val HIT_RADIUS_FULL_M = 50.0
-    private const val HIT_RADIUS_SHORT_M = 250.0
-    private const val FALLBACK_RADIUS_FULL_M = 250.0
-    private const val FALLBACK_RADIUS_SHORT_M = 1500.0
+    private const val HIT_RADIUS_SHORT_M = 120.0
+    private const val HIT_RADIUS_FULL_FAST_M = 35.0
+    private const val HIT_RADIUS_SHORT_FAST_M = 80.0
+    private const val FALLBACK_RADIUS_FULL_M = 90.0
+    private const val FALLBACK_RADIUS_SHORT_M = 350.0
     private const val FLIGHT_STEP_FULL_M = 50.0
-    private const val FLIGHT_STEP_SHORT_M = 200.0
+    private const val FLIGHT_STEP_SHORT_M = 90.0
+    private const val FAST_SPEED_THRESHOLD_MPS = 5.0f
 
     private const val BG_WAIT_TIMEOUT_MS = 2200L
     private const val GMS_TIMEOUT_MS = 1300L
     private const val HTTP_CONNECT_TIMEOUT_MS = 1000
     private const val HTTP_READ_TIMEOUT_MS = 1200
+    private const val NETWORK_MIN_REMAINING_BUDGET_MS = 450L
     private const val METOK_SKIP_DURATION_MS = 10 * 60_000L
+    private const val GMS_TIMEOUT_SKIP_DURATION_MS = 3 * 60_000L
+    private const val GMS_CONSECUTIVE_TIMEOUT_THRESHOLD = 2
     private const val NEGATIVE_RETRY_BACKOFF_MS = 5_000L
     private const val PROVIDER_429_BACKOFF_MS = 10_000L
 
     private const val OUTDOOR_ACCURACY_THRESHOLD_M = 35f
-    private const val OUTDOOR_COOLDOWN_MS = 4_000L
+    private const val OUTDOOR_COOLDOWN_MS = 2_000L
     private const val INDOOR_COOLDOWN_MS = 12_000L
+    private const val PASSIVE_MIN_ANTI_SPAM_MS = 1_000L
+    private const val LARGE_JUMP_BYPASS_COOLDOWN_M = 100.0
+    private const val OUTDOOR_MIN_DIST_SHORT_M = 100.0
     private const val INDOOR_MIN_DIST_FULL_M = 150.0
     private const val INDOOR_MIN_DIST_SHORT_M = 250.0
+
+    private const val PARSED_PROVIDER = "camexif_parsed"
+    private const val LOCATION_TIE_WINDOW_MS = 15_000L
+    private const val SAME_PROVIDER_GROSS_DEGRADE_WINDOW_MS = 5_000L
+    private const val MAX_LAST_KNOWN_AGE_MS = 300_000L
+    private const val DEFAULT_FRESH_MAX_AGE_MS = 180_000L
 
     private const val USER_AGENT = "CamExifSpoofer/2.0 (https://github.com/vuong2401/Hook_cam_ximi)"
 
@@ -177,7 +194,7 @@ object LocationResolver {
         val needsBackgroundRefresh: Boolean
     )
 
-    private data class PassiveTriggerState(
+    internal data class PassiveTriggerState(
         val lat: Double,
         val lng: Double,
         val lang: String,
@@ -185,9 +202,26 @@ object LocationResolver {
         val elapsedMs: Long
     )
 
+    private data class InFlightEntry(
+        val future: CompletableFuture<ResolvedWatermarkLocation?>,
+        val requireForeground: AtomicBoolean,
+        val epoch: Long
+    )
+
+    @Volatile
+    internal var elapsedRealtimeMsProvider: () -> Long = {
+        runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
+    }
+    @Volatile
+    internal var elapsedRealtimeNanosProvider: () -> Long = {
+        runCatching { SystemClock.elapsedRealtimeNanos() }.getOrDefault(0L)
+    }
+    @Volatile
+    internal var wallClockMsProvider: () -> Long = { System.currentTimeMillis() }
+
     private val cacheLock = Any()
     private val spatialCache = LinkedHashMap<String, SpatialCacheEntry>(32, 0.75f, true)
-    private val inFlightRequests = ConcurrentHashMap<String, CompletableFuture<ResolvedWatermarkLocation?>>()
+    private val inFlightRequests = ConcurrentHashMap<String, InFlightEntry>()
     private val negativeBackoffUntil = ConcurrentHashMap<String, Long>()
 
     private val appContextRef = AtomicReference<Context?>(null)
@@ -198,6 +232,9 @@ object LocationResolver {
     private val diskWriteLock = Any()
     @Volatile
     private var lastSavedJsonPayload: String = ""
+    @Volatile
+    private var lastSavedEpoch: Long = -1L
+    private val loadedDiskEpoch = AtomicLong(-1L)
 
     private val isCameraForeground = AtomicBoolean(false)
     private val passiveTriggerLock = Any()
@@ -205,6 +242,8 @@ object LocationResolver {
 
     private val skipGmsForCjkUntilElapsed = AtomicLong(0L)
     private val skipGmsForViUntilElapsed = AtomicLong(0L)
+    private val skipGmsForTimeoutUntilElapsed = AtomicLong(0L)
+    private val gmsConsecutiveTimeouts = AtomicInteger(0)
     private val arcGisRateLimitedUntilElapsed = AtomicLong(0L)
     private val nominatimRateLimitedUntilElapsed = AtomicLong(0L)
     private val bigDataCloudRateLimitedUntilElapsed = AtomicLong(0L)
@@ -278,32 +317,73 @@ object LocationResolver {
         val prev = activeCacheEpoch.get()
         if (prev == epoch) return
         if (!activeCacheEpoch.compareAndSet(prev, epoch)) return
+        val diskDone = diskLoadFuture.get()?.isDone == true
+        val diskEpoch = loadedDiskEpoch.get()
         // Only perform an active clear when transitioning from a previous live epoch in this process,
-        // OR when disk cache was already loaded from an older epoch.
-        val shouldClear = prev > 0L || diskLoadStarted.get()
+        // OR when disk cache already finished loading from a different/unknown epoch.
+        // If disk load is still in flight, loadDiskCacheInternal() validates against activeCacheEpoch itself.
+        val shouldClear = prev > 0L || (diskDone && diskEpoch != epoch)
         if (!shouldClear) return
         synchronized(cacheLock) {
             spatialCache.clear()
         }
+        inFlightRequests.clear()
         negativeBackoffUntil.clear()
         skipGmsForCjkUntilElapsed.set(0L)
         skipGmsForViUntilElapsed.set(0L)
+        skipGmsForTimeoutUntilElapsed.set(0L)
+        gmsConsecutiveTimeouts.set(0)
         arcGisRateLimitedUntilElapsed.set(0L)
         nominatimRateLimitedUntilElapsed.set(0L)
         bigDataCloudRateLimitedUntilElapsed.set(0L)
+        loadedDiskEpoch.set(-1L)
         synchronized(passiveTriggerLock) {
             lastPassiveTrigger = null
         }
-        lastSavedJsonPayload = ""
+        val clearedEpoch = epoch
         val dir = appCacheDirRef.get()
         if (dir != null) {
             locationExecutor.execute {
                 synchronized(diskWriteLock) {
-                    runCatching { File(dir, CACHE_FILE_NAME).delete() }
-                    runCatching { File(dir, "$CACHE_FILE_NAME.tmp").delete() }
+                    if (lastSavedEpoch < clearedEpoch) {
+                        runCatching { File(dir, CACHE_FILE_NAME).delete() }
+                        runCatching { File(dir, "$CACHE_FILE_NAME.tmp").delete() }
+                        lastSavedJsonPayload = ""
+                    }
                 }
             }
+        } else {
+            lastSavedJsonPayload = ""
         }
+    }
+
+    internal fun resetForTest() {
+        synchronized(cacheLock) {
+            spatialCache.clear()
+        }
+        inFlightRequests.clear()
+        negativeBackoffUntil.clear()
+        skipGmsForCjkUntilElapsed.set(0L)
+        skipGmsForViUntilElapsed.set(0L)
+        skipGmsForTimeoutUntilElapsed.set(0L)
+        gmsConsecutiveTimeouts.set(0)
+        arcGisRateLimitedUntilElapsed.set(0L)
+        nominatimRateLimitedUntilElapsed.set(0L)
+        bigDataCloudRateLimitedUntilElapsed.set(0L)
+        activeCacheEpoch.set(-1L)
+        loadedDiskEpoch.set(-1L)
+        diskLoadStarted.set(false)
+        diskLoadFuture.set(null)
+        diskFlushPending.set(false)
+        lastSavedJsonPayload = ""
+        lastSavedEpoch = -1L
+        isCameraForeground.set(false)
+        synchronized(passiveTriggerLock) {
+            lastPassiveTrigger = null
+        }
+        elapsedRealtimeMsProvider = { runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L) }
+        elapsedRealtimeNanosProvider = { runCatching { SystemClock.elapsedRealtimeNanos() }.getOrDefault(0L) }
+        wallClockMsProvider = { System.currentTimeMillis() }
     }
 
     fun initDiskCacheAsync(context: Context?) {
@@ -343,26 +423,18 @@ object LocationResolver {
             val lat = loc.latitude
             val lng = loc.longitude
             val lang = langForMode(mode)
+            val movingFast = isMovingFast(loc)
 
             val hit = findBestSpatialEntry(
                 lat = lat,
                 lng = lng,
                 lang = lang,
                 detail = detail,
-                maxRadiusMeters = hitRadiusMeters(detail),
+                maxRadiusMeters = hitRadiusMeters(detail, movingFast),
                 allowDiskStale = false
             )
             if (hit != null) return@execute
 
-            synchronized(passiveTriggerLock) {
-                lastPassiveTrigger = PassiveTriggerState(
-                    lat = lat,
-                    lng = lng,
-                    lang = lang,
-                    detail = detail,
-                    elapsedMs = SystemClock.elapsedRealtime()
-                )
-            }
             val dms = formatDms(lat, lng)
             startOrJoinSingleFlight(
                 context = ctx,
@@ -371,7 +443,8 @@ object LocationResolver {
                 mode = mode,
                 detail = detail,
                 dms = dms,
-                requireForeground = true
+                requireForeground = true,
+                movingFast = movingFast
             )
         }
     }
@@ -384,9 +457,29 @@ object LocationResolver {
         detail: WatermarkLocationDetail = WatermarkLocationDetail.FULL,
         requireForeground: Boolean = true
     ) {
-        if (requireForeground && !isCameraForeground.get()) return
-        if (mode != WatermarkLocationMode.AUTO_VI && mode != WatermarkLocationMode.AUTO_EN) return
-        if (!isValidCoordinate(lat, lng)) return
+        prewarmAsyncInternal(
+            context = context,
+            lat = lat,
+            lng = lng,
+            mode = mode,
+            detail = detail,
+            requireForeground = requireForeground,
+            movingFast = false
+        )
+    }
+
+    private fun prewarmAsyncInternal(
+        context: Context?,
+        lat: Double,
+        lng: Double,
+        mode: WatermarkLocationMode,
+        detail: WatermarkLocationDetail,
+        requireForeground: Boolean,
+        movingFast: Boolean
+    ): CompletableFuture<ResolvedWatermarkLocation?>? {
+        if (requireForeground && !isCameraForeground.get()) return null
+        if (mode != WatermarkLocationMode.AUTO_VI && mode != WatermarkLocationMode.AUTO_EN) return null
+        if (!isValidCoordinate(lat, lng)) return null
 
         rememberContext(context)
         initDiskCacheAsync(context)
@@ -397,19 +490,20 @@ object LocationResolver {
             lng = lng,
             lang = lang,
             detail = detail,
-            maxRadiusMeters = hitRadiusMeters(detail),
+            maxRadiusMeters = hitRadiusMeters(detail, movingFast),
             allowDiskStale = false
         )
-        if (hit != null) return
+        if (hit != null) return null
 
-        startOrJoinSingleFlight(
+        return startOrJoinSingleFlight(
             context = appContextRef.get() ?: context,
             lat = lat,
             lng = lng,
             mode = mode,
             detail = detail,
             dms = formatDms(lat, lng),
-            requireForeground = requireForeground
+            requireForeground = requireForeground,
+            movingFast = movingFast
         )
     }
 
@@ -429,44 +523,98 @@ object LocationResolver {
         initDiskCacheAsync(context)
 
         val lang = langForMode(mode)
+        val movingFast = isMovingFast(location)
         val existingHit = findBestSpatialEntry(
             lat = lat,
             lng = lng,
             lang = lang,
             detail = detail,
-            maxRadiusMeters = hitRadiusMeters(detail),
+            maxRadiusMeters = hitRadiusMeters(detail, movingFast),
             allowDiskStale = false
         )
         if (existingHit != null) return
 
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val isGoodGps = location.hasAccuracy() && location.accuracy <= OUTDOOR_ACCURACY_THRESHOLD_M
+        val nowElapsed = elapsedRealtimeMsProvider()
+        val isGoodGps = location.hasAccuracy() &&
+            location.accuracy.isFinite() &&
+            location.accuracy > 0f &&
+            location.accuracy <= OUTDOOR_ACCURACY_THRESHOLD_M
+
+        val triggerState = PassiveTriggerState(lat, lng, lang, detail, nowElapsed)
+        synchronized(passiveTriggerLock) {
+            if (!evaluatePassiveTrigger(
+                    prev = lastPassiveTrigger,
+                    lat = lat,
+                    lng = lng,
+                    lang = lang,
+                    detail = detail,
+                    nowElapsed = nowElapsed,
+                    isGoodGps = isGoodGps,
+                    movingFast = movingFast
+                )
+            ) {
+                return
+            }
+            lastPassiveTrigger = triggerState
+        }
+
+        val future = prewarmAsyncInternal(
+            context = appContextRef.get() ?: context,
+            lat = lat,
+            lng = lng,
+            mode = mode,
+            detail = detail,
+            requireForeground = true,
+            movingFast = movingFast
+        )
+        if (future == null) {
+            clearPassiveTriggerIfMatches(triggerState)
+            return
+        }
+        future.whenComplete { res, err ->
+            if (res == null || err != null) {
+                clearPassiveTriggerIfMatches(triggerState)
+            }
+        }
+    }
+
+    internal fun evaluatePassiveTrigger(
+        prev: PassiveTriggerState?,
+        lat: Double,
+        lng: Double,
+        lang: String,
+        detail: WatermarkLocationDetail,
+        nowElapsed: Long,
+        isGoodGps: Boolean,
+        movingFast: Boolean
+    ): Boolean {
+        if (prev == null || prev.lang != lang || prev.detail != detail) return true
+
+        val elapsed = nowElapsed - prev.elapsedMs
+        val dist = approxDistanceMeters(lat, lng, prev.lat, prev.lng)
         val minDist = when {
+            detail == WatermarkLocationDetail.SHORT && isGoodGps -> OUTDOOR_MIN_DIST_SHORT_M
             detail == WatermarkLocationDetail.SHORT -> INDOOR_MIN_DIST_SHORT_M
             isGoodGps -> HIT_RADIUS_FULL_M
             else -> INDOOR_MIN_DIST_FULL_M
         }
         val minCooldown = if (isGoodGps) OUTDOOR_COOLDOWN_MS else INDOOR_COOLDOWN_MS
 
-        synchronized(passiveTriggerLock) {
-            val prev = lastPassiveTrigger
-            if (prev != null && prev.lang == lang && prev.detail == detail) {
-                val elapsed = nowElapsed - prev.elapsedMs
-                if (elapsed in 0L until minCooldown) return
-                val dist = approxDistanceMeters(lat, lng, prev.lat, prev.lng)
-                if (dist < minDist) return
-            }
-            lastPassiveTrigger = PassiveTriggerState(lat, lng, lang, detail, nowElapsed)
+        val isLargeJump = dist >= LARGE_JUMP_BYPASS_COOLDOWN_M || (movingFast && dist >= minDist)
+        if (isLargeJump) {
+            return elapsed !in 0L until PASSIVE_MIN_ANTI_SPAM_MS
         }
 
-        prewarmAsync(
-            context = appContextRef.get() ?: context,
-            lat = lat,
-            lng = lng,
-            mode = mode,
-            detail = detail,
-            requireForeground = true
-        )
+        if (elapsed in 0L until minCooldown) return false
+        return dist >= minDist
+    }
+
+    private fun clearPassiveTriggerIfMatches(expected: PassiveTriggerState) {
+        synchronized(passiveTriggerLock) {
+            if (lastPassiveTrigger == expected) {
+                lastPassiveTrigger = null
+            }
+        }
     }
 
     fun resolve(
@@ -489,33 +637,37 @@ object LocationResolver {
         }
 
         val lang = langForMode(mode)
-        val mainLooper = Looper.getMainLooper()
-        val isMainThread = mainLooper != null && Looper.myLooper() == mainLooper
+        val movingFast = isMovingFast(location)
+        val hitRadius = hitRadiusMeters(detail, movingFast)
+        val mainLooper = runCatching { Looper.getMainLooper() }.getOrNull()
+        val isMainThread = mainLooper != null && runCatching { Looper.myLooper() }.getOrNull() == mainLooper
         if (!isMainThread) {
             waitForDiskCacheLoadBriefly()
         }
 
         // Branch 1: Instant Spatial RAM / Disk Cache lookup (< 0.1ms), zero network & zero Metok
+        // Disallow 24h stale disk entries on BG thread (capture) so photos resolve fresh locations.
         val hit = findBestSpatialEntry(
             lat = lat,
             lng = lng,
             lang = lang,
             detail = detail,
-            maxRadiusMeters = hitRadiusMeters(detail),
-            allowDiskStale = true
+            maxRadiusMeters = hitRadius,
+            allowDiskStale = isMainThread
         )
         if (hit != null) {
             if (hit.needsBackgroundRefresh && isCameraForeground.get()) {
-                prewarmAsync(
+                prewarmAsyncInternal(
                     context = appContextRef.get() ?: context,
                     lat = lat,
                     lng = lng,
                     mode = mode,
                     detail = detail,
-                    requireForeground = true
+                    requireForeground = true,
+                    movingFast = movingFast
                 )
             }
-            return hit.entry.result
+            return hit.entry.result.copy(dmsCoords = dms)
         }
 
         val effectiveCtx = appContextRef.get() ?: context
@@ -529,17 +681,20 @@ object LocationResolver {
                 mode = mode,
                 detail = detail,
                 dms = dms,
-                requireForeground = false
+                requireForeground = false,
+                movingFast = movingFast
             )
-            return findFallbackOrDms(lat, lng, lang, detail, dms)
+            return findFallbackOrDms(lat, lng, lang, detail, dms, movingFast)
         }
 
-        // Branch 2b: Background thread -> join/start Single-Flight with bounded 1500ms wait
+        // Branch 2b: Background thread -> join/start Single-Flight with bounded 2200ms wait
         val flightKey = buildFlightKey(lat, lng, lang, detail)
-        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowElapsed = elapsedRealtimeMsProvider()
         val backoffUntil = negativeBackoffUntil[flightKey] ?: 0L
-        if (nowElapsed < backoffUntil && !inFlightRequests.containsKey(flightKey)) {
-            return findFallbackOrDms(lat, lng, lang, detail, dms)
+        val currentEpoch = activeCacheEpoch.get()
+        val activeFlight = inFlightRequests[flightKey]?.takeIf { it.epoch == currentEpoch }
+        if (nowElapsed < backoffUntil && activeFlight == null) {
+            return findFallbackOrDms(lat, lng, lang, detail, dms, movingFast)
         }
 
         val future = startOrJoinSingleFlight(
@@ -549,14 +704,15 @@ object LocationResolver {
             mode = mode,
             detail = detail,
             dms = dms,
-            requireForeground = false
+            requireForeground = false,
+            movingFast = movingFast
         )
         val resolved = runCatching { future.get(BG_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
         if (resolved != null) {
-            return resolved
+            return resolved.copy(dmsCoords = dms)
         }
 
-        return findFallbackOrDms(lat, lng, lang, detail, dms)
+        return findFallbackOrDms(lat, lng, lang, detail, dms, movingFast)
     }
 
     private fun startOrJoinSingleFlight(
@@ -566,26 +722,61 @@ object LocationResolver {
         mode: WatermarkLocationMode,
         detail: WatermarkLocationDetail,
         dms: String,
-        requireForeground: Boolean
+        requireForeground: Boolean,
+        movingFast: Boolean = false
     ): CompletableFuture<ResolvedWatermarkLocation?> {
         val lang = langForMode(mode)
         val flightKey = buildFlightKey(lat, lng, lang, detail)
-        inFlightRequests[flightKey]?.let { return it }
+        val currentEpoch = activeCacheEpoch.get()
 
-        val nowElapsed = SystemClock.elapsedRealtime()
+        val existingEntry = inFlightRequests[flightKey]
+        if (existingEntry != null) {
+            if (existingEntry.epoch == currentEpoch) {
+                if (!requireForeground) {
+                    existingEntry.requireForeground.set(false)
+                }
+                return existingEntry.future
+            }
+            inFlightRequests.remove(flightKey, existingEntry)
+        }
+
+        val nowElapsed = elapsedRealtimeMsProvider()
         val backoffUntil = negativeBackoffUntil[flightKey] ?: 0L
         if (nowElapsed < backoffUntil) {
             return CompletableFuture.completedFuture(null)
         }
 
-        val created = CompletableFuture<ResolvedWatermarkLocation?>()
-        val existing = inFlightRequests.putIfAbsent(flightKey, created)
-        if (existing != null) return existing
+        val createdFuture = CompletableFuture<ResolvedWatermarkLocation?>()
+        val createdEntry = InFlightEntry(
+            future = createdFuture,
+            requireForeground = AtomicBoolean(requireForeground),
+            epoch = currentEpoch
+        )
+        val raceExisting = inFlightRequests.putIfAbsent(flightKey, createdEntry)
+        if (raceExisting != null) {
+            if (raceExisting.epoch == currentEpoch) {
+                if (!requireForeground) {
+                    raceExisting.requireForeground.set(false)
+                }
+                return raceExisting.future
+            }
+            if (!inFlightRequests.replace(flightKey, raceExisting, createdEntry)) {
+                inFlightRequests[flightKey]?.let { latest ->
+                    if (latest.epoch == currentEpoch) {
+                        if (!requireForeground) {
+                            latest.requireForeground.set(false)
+                        }
+                        return latest.future
+                    }
+                }
+            }
+        }
 
+        val deadlineElapsedMs = elapsedRealtimeMsProvider() + BG_WAIT_TIMEOUT_MS
         locationExecutor.execute {
             try {
-                if (requireForeground && !isCameraForeground.get()) {
-                    created.complete(null)
+                if (createdEntry.requireForeground.get() && !isCameraForeground.get()) {
+                    createdFuture.complete(null)
                     return@execute
                 }
 
@@ -595,32 +786,51 @@ object LocationResolver {
                     lng = lng,
                     lang = lang,
                     detail = detail,
-                    maxRadiusMeters = hitRadiusMeters(detail),
+                    maxRadiusMeters = hitRadiusMeters(detail, movingFast),
                     allowDiskStale = false
                 )
                 if (freshHit != null) {
-                    created.complete(freshHit.entry.result)
+                    createdFuture.complete(freshHit.entry.result.copy(dmsCoords = dms))
                     return@execute
                 }
 
                 val effectiveCtx = appContextRef.get() ?: context
-                val resolved = fetchFromNetworkTiers(effectiveCtx, lat, lng, mode, dms)
+                val resolved = fetchFromNetworkTiers(effectiveCtx, lat, lng, mode, dms, deadlineElapsedMs)
+                val stillSameEpoch = activeCacheEpoch.get() == createdEntry.epoch
                 if (resolved != null) {
-                    negativeBackoffUntil.remove(flightKey)
-                    putSpatialEntry(lat, lng, lang, detail, resolved)
-                    logResolved(mode, detail, resolved)
-                } else {
-                    negativeBackoffUntil[flightKey] = SystemClock.elapsedRealtime() + NEGATIVE_RETRY_BACKOFF_MS
+                    if (stillSameEpoch) {
+                        negativeBackoffUntil.remove(flightKey)
+                        putSpatialEntry(lat, lng, lang, detail, resolved)
+                        logResolved(mode, detail, resolved)
+                    }
+                } else if (stillSameEpoch) {
+                    val failNow = elapsedRealtimeMsProvider()
+                    negativeBackoffUntil[flightKey] = failNow + NEGATIVE_RETRY_BACKOFF_MS
+                    pruneNegativeBackoff(failNow)
                 }
-                created.complete(resolved)
+                createdFuture.complete(if (stillSameEpoch) resolved else null)
             } catch (_: Throwable) {
-                negativeBackoffUntil[flightKey] = SystemClock.elapsedRealtime() + NEGATIVE_RETRY_BACKOFF_MS
-                created.complete(null)
+                if (activeCacheEpoch.get() == createdEntry.epoch) {
+                    val failNow = elapsedRealtimeMsProvider()
+                    negativeBackoffUntil[flightKey] = failNow + NEGATIVE_RETRY_BACKOFF_MS
+                    pruneNegativeBackoff(failNow)
+                }
+                createdFuture.complete(null)
             } finally {
-                inFlightRequests.remove(flightKey, created)
+                inFlightRequests.remove(flightKey, createdEntry)
             }
         }
-        return created
+        return createdFuture
+    }
+
+    private fun pruneNegativeBackoff(nowElapsed: Long) {
+        if (negativeBackoffUntil.size <= 32) return
+        val iter = negativeBackoffUntil.entries.iterator()
+        while (iter.hasNext()) {
+            if (iter.next().value <= nowElapsed) {
+                iter.remove()
+            }
+        }
     }
 
     private fun fetchFromNetworkTiers(
@@ -628,63 +838,243 @@ object LocationResolver {
         lat: Double,
         lng: Double,
         mode: WatermarkLocationMode,
-        dms: String
+        dms: String,
+        deadlineElapsedMs: Long
     ): ResolvedWatermarkLocation? {
-        // Tier 1: Google Maps via android.location.Geocoder (auto-skipped for cooldown when CN Metok detected)
+        fun remainingMs(): Long = deadlineElapsedMs - elapsedRealtimeMsProvider()
+
+        // Tier 1: Google Maps via android.location.Geocoder (auto-skipped on CN Metok or repeated timeouts)
         // Use the same quality gate for both SHORT and FULL so both modes always share the exact same provider.
         var briefGmsFallback: ResolvedWatermarkLocation? = null
         if (context != null && shouldTryGmsGeocoder(mode)) {
-            val attempt = resolveViaGmsGeocoder(context, lat, lng, mode, dms)
-            if (attempt != null) {
-                if (!attempt.isBrief) return attempt.result
-                briefGmsFallback = attempt.result
+            val gmsBudget = remainingMs().coerceAtMost(GMS_TIMEOUT_MS)
+            if (gmsBudget >= 300L) {
+                val attempt = resolveViaGmsGeocoder(context, lat, lng, mode, dms, gmsBudget)
+                if (attempt != null) {
+                    if (!attempt.isBrief) return attempt.result
+                    briefGmsFallback = attempt.result
+                }
             }
         }
 
         // Tier 2: ArcGIS World Geocoder (street-level + accurate 2-tier 2025 Vietnam boundaries)
         var briefArcGisFallback: ResolvedWatermarkLocation? = null
-        val arcAttempt = resolveViaArcGis(lat, lng, mode, dms)
-        if (arcAttempt != null) {
-            if (!arcAttempt.isBrief) return arcAttempt.result
-            briefArcGisFallback = arcAttempt.result
+        val remAfterGms = remainingMs()
+        if (remAfterGms < NETWORK_MIN_REMAINING_BUDGET_MS && briefGmsFallback != null) {
+            return briefGmsFallback
+        }
+        if (remAfterGms >= 300L) {
+            val arcAttempt = resolveViaArcGis(lat, lng, mode, dms, remAfterGms)
+            if (arcAttempt != null) {
+                if (!arcAttempt.isBrief) return arcAttempt.result
+                briefArcGisFallback = arcAttempt.result
+            }
         }
 
         // Tier 3: OpenStreetMap Nominatim (strict Vietnam ISO3166-2-lvl4/state integrity validation)
-        resolveViaNominatim(lat, lng, mode, dms)?.let { return it }
+        val remAfterArcGis = remainingMs()
+        if (remAfterArcGis < NETWORK_MIN_REMAINING_BUDGET_MS &&
+            (briefArcGisFallback != null || briefGmsFallback != null)
+        ) {
+            return briefArcGisFallback ?: briefGmsFallback
+        }
+        if (remAfterArcGis >= 300L) {
+            resolveViaNominatim(lat, lng, mode, dms, remAfterArcGis)?.let { return it }
+        }
 
         // Tier 4: BigDataCloud Free Reverse Geocode (fast admin-level safety net)
-        resolveViaBigDataCloud(lat, lng, mode, dms)?.let { return it }
+        val remAfterNom = remainingMs()
+        if (remAfterNom < NETWORK_MIN_REMAINING_BUDGET_MS &&
+            (briefArcGisFallback != null || briefGmsFallback != null)
+        ) {
+            return briefArcGisFallback ?: briefGmsFallback
+        }
+        if (remAfterNom >= 300L) {
+            resolveViaBigDataCloud(lat, lng, mode, dms, remAfterNom)?.let { return it }
+        }
 
         // Tier 5: Valid brief network result before degrading to raw DMS
         return briefArcGisFallback ?: briefGmsFallback
     }
 
     private fun shouldTryGmsGeocoder(mode: WatermarkLocationMode): Boolean {
-        val now = SystemClock.elapsedRealtime()
+        val now = elapsedRealtimeMsProvider()
         if (now < skipGmsForCjkUntilElapsed.get()) return false
+        if (now < skipGmsForTimeoutUntilElapsed.get()) return false
         if (mode == WatermarkLocationMode.AUTO_VI && now < skipGmsForViUntilElapsed.get()) return false
         return true
     }
 
-    private fun findFallbackOrDms(
+    private fun recordGmsTimeout() {
+        if (gmsConsecutiveTimeouts.incrementAndGet() >= GMS_CONSECUTIVE_TIMEOUT_THRESHOLD) {
+            skipGmsForTimeoutUntilElapsed.set(elapsedRealtimeMsProvider() + GMS_TIMEOUT_SKIP_DURATION_MS)
+            gmsConsecutiveTimeouts.set(0)
+        }
+    }
+
+    private fun computeHttpTimeouts(remainingBudgetMs: Long): Pair<Int, Int> {
+        val connectMs = (remainingBudgetMs / 2L).toInt().coerceIn(250, HTTP_CONNECT_TIMEOUT_MS)
+        val readMs = (remainingBudgetMs - 100L).toInt().coerceIn(300, HTTP_READ_TIMEOUT_MS)
+        return connectMs to readMs
+    }
+
+    internal fun findFallbackOrDms(
         lat: Double,
         lng: Double,
         lang: String,
         detail: WatermarkLocationDetail,
-        dms: String
+        dms: String,
+        movingFast: Boolean = false
     ): ResolvedWatermarkLocation {
+        val radius = fallbackRadiusMeters(detail, movingFast)
+        if (radius <= 0.0) {
+            return ResolvedWatermarkLocation(dms, dms, dms, "DMS")
+        }
         val fallbackHit = findBestSpatialEntry(
             lat = lat,
             lng = lng,
             lang = lang,
             detail = detail,
-            maxRadiusMeters = fallbackRadiusMeters(detail),
+            maxRadiusMeters = radius,
             allowDiskStale = true
         )
-        return fallbackHit?.entry?.result ?: ResolvedWatermarkLocation(dms, dms, dms, "DMS")
+        return fallbackHit?.entry?.result?.copy(dmsCoords = dms)
+            ?: ResolvedWatermarkLocation(dms, dms, dms, "DMS")
     }
 
-    private fun pickBestLastKnownLocation(context: Context): Location? {
+    fun isLocationFresh(loc: Location?, maxAgeMs: Long = DEFAULT_FRESH_MAX_AGE_MS): Boolean =
+        isLocationFreshInternal(
+            loc = loc,
+            maxAgeMs = maxAgeMs,
+            nowWallMs = wallClockMsProvider(),
+            nowElapsedNanos = elapsedRealtimeNanosProvider()
+        )
+
+    internal fun isLocationFreshInternal(
+        loc: Location?,
+        maxAgeMs: Long,
+        nowWallMs: Long,
+        nowElapsedNanos: Long
+    ): Boolean {
+        if (loc == null || maxAgeMs <= 0L) return false
+        if (!isValidCoordinate(loc.latitude, loc.longitude)) return false
+        if (isParsedLocation(loc)) return false
+
+        val locNanos = loc.elapsedRealtimeNanos
+        if (locNanos > 0L && nowElapsedNanos > 0L) {
+            val ageMs = (nowElapsedNanos - locNanos) / 1_000_000L
+            return ageMs in -60_000L..maxAgeMs
+        }
+        val locTime = loc.time
+        if (locTime > 0L) {
+            val ageMs = nowWallMs - locTime
+            return ageMs in -60_000L..maxAgeMs
+        }
+        return false
+    }
+
+    fun selectFresherLocation(current: Location?, candidate: Location?): Location? {
+        val curValid = current != null && isValidCoordinate(current.latitude, current.longitude)
+        val candValid = candidate != null && isValidCoordinate(candidate.latitude, candidate.longitude)
+        if (!curValid && !candValid) return null
+        if (!curValid) return candidate
+        if (!candValid) return current
+
+        val cur = current!!
+        val cand = candidate!!
+        val curParsed = isParsedLocation(cur)
+        val candParsed = isParsedLocation(cand)
+        if (!curParsed && candParsed) return cur
+        if (curParsed && !candParsed) return cand
+
+        val curNanos = cur.elapsedRealtimeNanos
+        val candNanos = cand.elapsedRealtimeNanos
+        val curTime = cur.time
+        val candTime = cand.time
+
+        val timeDiffMs: Long = when {
+            curNanos > 0L && candNanos > 0L -> (candNanos - curNanos) / 1_000_000L
+            curTime > 0L && candTime > 0L -> candTime - curTime
+            (candNanos > 0L || candTime > 0L) && curNanos <= 0L && curTime <= 0L -> return cand
+            (curNanos > 0L || curTime > 0L) && candNanos <= 0L && candTime <= 0L -> return cur
+            else -> 0L
+        }
+
+        if (timeDiffMs > LOCATION_TIE_WINDOW_MS) return cand
+        if (timeDiffMs < -LOCATION_TIE_WINDOW_MS) return cur
+
+        val curProvider = cur.provider.orEmpty().lowercase(Locale.US)
+        val candProvider = cand.provider.orEmpty().lowercase(Locale.US)
+        val curIsGps = curProvider == "gps"
+        val candIsGps = candProvider == "gps"
+        val curIsLow = curProvider == "network" || curProvider == "passive"
+        val candIsLow = candProvider == "network" || candProvider == "passive"
+
+        if (candIsGps && curIsLow) return cand
+        if (curIsGps && candIsLow) return cur
+
+        if (curProvider == candProvider) {
+            if (timeDiffMs > 0L) {
+                val grosslyDegraded = hasValidAccuracy(cand) && hasValidAccuracy(cur) &&
+                    cand.accuracy > 100f && cur.accuracy <= 25f &&
+                    timeDiffMs <= SAME_PROVIDER_GROSS_DEGRADE_WINDOW_MS
+                return if (grosslyDegraded) cur else cand
+            }
+            if (timeDiffMs < 0L) {
+                val grosslyDegraded = hasValidAccuracy(cur) && hasValidAccuracy(cand) &&
+                    cur.accuracy > 100f && cand.accuracy <= 25f &&
+                    -timeDiffMs <= SAME_PROVIDER_GROSS_DEGRADE_WINDOW_MS
+                return if (grosslyDegraded) cand else cur
+            }
+            return pickByAccuracyOrPreferCandidate(cur, cand)
+        }
+
+        val curHasAcc = hasValidAccuracy(cur)
+        val candHasAcc = hasValidAccuracy(cand)
+        if (curHasAcc && candHasAcc) {
+            val accDiff = cur.accuracy - cand.accuracy
+            if (accDiff > 0.5f) return cand
+            if (accDiff < -0.5f) return cur
+        } else if (candHasAcc) {
+            return cand
+        } else if (curHasAcc) {
+            return cur
+        }
+
+        val curRank = providerRank(curProvider)
+        val candRank = providerRank(candProvider)
+        if (candRank != curRank) {
+            return if (candRank > curRank) cand else cur
+        }
+        return if (timeDiffMs >= 0L) cand else cur
+    }
+
+    private fun isParsedLocation(loc: Location): Boolean =
+        PARSED_PROVIDER.equals(loc.provider, ignoreCase = true)
+
+    private fun hasValidAccuracy(loc: Location): Boolean =
+        loc.hasAccuracy() && loc.accuracy.isFinite() && loc.accuracy > 0f
+
+    private fun pickByAccuracyOrPreferCandidate(cur: Location, cand: Location): Location {
+        val curHas = hasValidAccuracy(cur)
+        val candHas = hasValidAccuracy(cand)
+        if (curHas && candHas) {
+            return if (cand.accuracy <= cur.accuracy) cand else cur
+        }
+        if (candHas) return cand
+        if (curHas) return cur
+        return cand
+    }
+
+    private fun providerRank(providerLower: String): Int = when (providerLower) {
+        "gps" -> 3
+        "fused" -> 2
+        "network" -> 1
+        "passive" -> 0
+        else -> 0
+    }
+
+    fun pickBestLastKnownLocation(context: Context): Location? {
         val lm = runCatching {
             context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         }.getOrNull() ?: return null
@@ -697,13 +1087,27 @@ object LocationResolver {
             add(LocationManager.NETWORK_PROVIDER)
             add(LocationManager.PASSIVE_PROVIDER)
         }
+        val candidates = ArrayList<Location>(providers.size)
         for (provider in providers) {
             val loc = runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
-            if (loc != null && isValidCoordinate(loc.latitude, loc.longitude)) {
-                return loc
+            if (loc != null) {
+                candidates.add(loc)
             }
         }
-        return null
+        return selectBestLastKnown(candidates, MAX_LAST_KNOWN_AGE_MS)
+    }
+
+    internal fun selectBestLastKnown(
+        candidates: Iterable<Location?>,
+        maxAgeMs: Long = MAX_LAST_KNOWN_AGE_MS
+    ): Location? {
+        var best: Location? = null
+        for (loc in candidates) {
+            if (loc == null || !isValidCoordinate(loc.latitude, loc.longitude)) continue
+            if (!isLocationFresh(loc, maxAgeMs)) continue
+            best = selectFresherLocation(best, loc)
+        }
+        return best
     }
 
     private fun rememberContext(context: Context?) {
@@ -733,11 +1137,23 @@ object LocationResolver {
     private fun langForMode(mode: WatermarkLocationMode): String =
         if (mode == WatermarkLocationMode.AUTO_EN) "en" else "vi"
 
-    private fun hitRadiusMeters(detail: WatermarkLocationDetail): Double =
-        if (detail == WatermarkLocationDetail.SHORT) HIT_RADIUS_SHORT_M else HIT_RADIUS_FULL_M
+    internal fun isMovingFast(location: Location): Boolean =
+        location.hasSpeed() && location.speed.isFinite() && location.speed >= FAST_SPEED_THRESHOLD_MPS
 
-    private fun fallbackRadiusMeters(detail: WatermarkLocationDetail): Double =
-        if (detail == WatermarkLocationDetail.SHORT) FALLBACK_RADIUS_SHORT_M else FALLBACK_RADIUS_FULL_M
+    internal fun isInVietnamBounds(lat: Double, lng: Double): Boolean =
+        lat in 8.0..24.0 && lng in 102.0..110.5
+
+    internal fun hitRadiusMeters(detail: WatermarkLocationDetail, movingFast: Boolean = false): Double = when {
+        movingFast && detail == WatermarkLocationDetail.SHORT -> HIT_RADIUS_SHORT_FAST_M
+        movingFast -> HIT_RADIUS_FULL_FAST_M
+        detail == WatermarkLocationDetail.SHORT -> HIT_RADIUS_SHORT_M
+        else -> HIT_RADIUS_FULL_M
+    }
+
+    internal fun fallbackRadiusMeters(detail: WatermarkLocationDetail, movingFast: Boolean = false): Double {
+        if (movingFast) return 0.0
+        return if (detail == WatermarkLocationDetail.SHORT) FALLBACK_RADIUS_SHORT_M else FALLBACK_RADIUS_FULL_M
+    }
 
     private fun buildCacheEntryKey(
         lat: Double,
@@ -765,7 +1181,7 @@ object LocationResolver {
         return "${lang}_${detail.key}_${latBucket}_${lngBucket}"
     }
 
-    private fun approxDistanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+    fun approxDistanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
         val dLat = (lat1 - lat2) * 111_320.0
         var rawDLng = lng1 - lng2
         if (rawDLng > 180.0) rawDLng -= 360.0 else if (rawDLng < -180.0) rawDLng += 360.0
@@ -781,8 +1197,8 @@ object LocationResolver {
         maxRadiusMeters: Double,
         allowDiskStale: Boolean
     ): SpatialLookupHit? {
-        val nowWall = System.currentTimeMillis()
-        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = wallClockMsProvider()
+        val nowElapsed = elapsedRealtimeMsProvider()
         synchronized(cacheLock) {
             val iter = spatialCache.entries.iterator()
             while (iter.hasNext()) {
@@ -814,7 +1230,16 @@ object LocationResolver {
                 if (!allowDiskStale && needsRefresh) continue
 
                 val dist = approxDistanceMeters(lat, lng, entry.lat, entry.lng)
-                if (dist <= maxRadiusMeters && dist < bestDist) {
+                if (dist > maxRadiusMeters) continue
+
+                // Always prefer live RAM entries (!fromDisk) over stale disk entries (fromDisk)
+                val isBetter = when {
+                    bestEntry == null -> true
+                    bestNeedsRefresh && !needsRefresh -> true
+                    !bestNeedsRefresh && needsRefresh -> false
+                    else -> dist < bestDist
+                }
+                if (isBetter) {
                     bestDist = dist
                     bestKey = key
                     bestEntry = entry
@@ -831,16 +1256,17 @@ object LocationResolver {
         }
     }
 
-    private fun putSpatialEntry(
+    internal fun putSpatialEntry(
         lat: Double,
         lng: Double,
         lang: String,
         detail: WatermarkLocationDetail,
-        result: ResolvedWatermarkLocation
+        result: ResolvedWatermarkLocation,
+        fromDisk: Boolean = false
     ) {
         if (result.source == "DMS") return
-        val nowWall = System.currentTimeMillis()
-        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = wallClockMsProvider()
+        val nowElapsed = elapsedRealtimeMsProvider()
         val key = buildCacheEntryKey(lat, lng, lang, detail)
         val entry = SpatialCacheEntry(
             lat = lat,
@@ -850,7 +1276,7 @@ object LocationResolver {
             result = result,
             savedWallMs = nowWall,
             savedElapsedMs = nowElapsed,
-            fromDisk = false
+            fromDisk = fromDisk
         )
         synchronized(cacheLock) {
             spatialCache[key] = entry
@@ -859,7 +1285,9 @@ object LocationResolver {
                 spatialCache.remove(eldestKey)
             }
         }
-        scheduleDiskCacheSave()
+        if (!fromDisk) {
+            scheduleDiskCacheSave()
+        }
     }
 
     private fun loadDiskCacheInternal(dir: File) {
@@ -882,8 +1310,8 @@ object LocationResolver {
             return
         }
         val arr = root.optJSONArray("entries") ?: return
-        val nowWall = System.currentTimeMillis()
-        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = wallClockMsProvider()
+        val nowElapsed = elapsedRealtimeMsProvider()
 
         val parsed = ArrayList<Pair<String, SpatialCacheEntry>>(MAX_DISK_ENTRIES)
         for (i in 0 until arr.length()) {
@@ -937,6 +1365,7 @@ object LocationResolver {
                 val eldestKey = spatialCache.entries.iterator().next().key
                 spatialCache.remove(eldestKey)
             }
+            loadedDiskEpoch.set(fileEpoch)
         }
     }
 
@@ -948,8 +1377,9 @@ object LocationResolver {
             synchronized(diskWriteLock) {
                 diskFlushPending.set(false)
                 runCatching {
-                    val nowWall = System.currentTimeMillis()
-                    val nowElapsed = SystemClock.elapsedRealtime()
+                    val nowWall = wallClockMsProvider()
+                    val nowElapsed = elapsedRealtimeMsProvider()
+                    val saveEpoch = activeCacheEpoch.get().coerceAtLeast(0L)
                     val snapshot = synchronized(cacheLock) {
                         spatialCache.values
                             .filter { e ->
@@ -981,7 +1411,7 @@ object LocationResolver {
                     }
                     val payload = JSONObject().apply {
                         put("v", CACHE_SCHEMA_VERSION)
-                        put("epoch", activeCacheEpoch.get().coerceAtLeast(0L))
+                        put("epoch", saveEpoch)
                         put("entries", arr)
                     }.toString()
 
@@ -994,6 +1424,7 @@ object LocationResolver {
                         tmpFile.delete()
                     }
                     lastSavedJsonPayload = payload
+                    lastSavedEpoch = saveEpoch
                 }
             }
         }
@@ -1016,26 +1447,27 @@ object LocationResolver {
         lat: Double,
         lng: Double,
         mode: WatermarkLocationMode,
-        dms: String
+        dms: String,
+        timeoutMs: Long = GMS_TIMEOUT_MS
     ): GmsAttempt? {
         return runCatching {
             if (!Geocoder.isPresent()) return null
             val locale = if (mode == WatermarkLocationMode.AUTO_EN) Locale.ENGLISH else Locale("vi", "VN")
             val geocoder = Geocoder(context, locale)
-            val address = fetchFirstAddress(geocoder, lat, lng) ?: return null
+            val address = fetchFirstAddress(geocoder, lat, lng, timeoutMs) ?: return null
 
             val full = extractFullGmsAddress(address)
             if (full.isBlank()) return null
             if (containsCjk(full)) {
-                skipGmsForCjkUntilElapsed.set(SystemClock.elapsedRealtime() + METOK_SKIP_DURATION_MS)
+                skipGmsForCjkUntilElapsed.set(elapsedRealtimeMsProvider() + METOK_SKIP_DURATION_MS)
                 return null
             }
 
             // Reject CN ROM / Baidu / Metok transliterated unaccented Latin (e.g. "Ha Noi, Viet Nam") in AUTO_VI.
-            // Check full (not short) so accented full addresses with unaccented localities (e.g. "Ia Pa, Gia Lai"
-            // or "Shibuya, Tokyo" inside "..., Nhật Bản") are never falsely blacklisted.
-            if (mode == WatermarkLocationMode.AUTO_VI && !hasVietnameseDiacritics(full)) {
-                skipGmsForViUntilElapsed.set(SystemClock.elapsedRealtime() + METOK_SKIP_DURATION_MS)
+            // Restrict to Vietnam bounding box so overseas addresses without Vietnamese diacritics do not falsely
+            // blacklist GMS for 10 minutes.
+            if (mode == WatermarkLocationMode.AUTO_VI && isInVietnamBounds(lat, lng) && !hasVietnameseDiacritics(full)) {
+                skipGmsForViUntilElapsed.set(elapsedRealtimeMsProvider() + METOK_SKIP_DURATION_MS)
                 return null
             }
 
@@ -1054,7 +1486,7 @@ object LocationResolver {
             ).ifBlank { full }
 
             if (containsCjk(short)) {
-                skipGmsForCjkUntilElapsed.set(SystemClock.elapsedRealtime() + METOK_SKIP_DURATION_MS)
+                skipGmsForCjkUntilElapsed.set(elapsedRealtimeMsProvider() + METOK_SKIP_DURATION_MS)
                 return null
             }
 
@@ -1070,13 +1502,18 @@ object LocationResolver {
         }.getOrNull()
     }
 
-    private fun fetchFirstAddress(geocoder: Geocoder, lat: Double, lng: Double): Address? {
+    private fun fetchFirstAddress(
+        geocoder: Geocoder,
+        lat: Double,
+        lng: Double,
+        timeoutMs: Long = GMS_TIMEOUT_MS
+    ): Address? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            var resolved: Address? = null
+            val resolvedRef = AtomicReference<Address?>(null)
             val latch = CountDownLatch(1)
             geocoder.getFromLocation(lat, lng, 1, object : Geocoder.GeocodeListener {
                 override fun onGeocode(addresses: MutableList<Address>) {
-                    resolved = addresses.firstOrNull()
+                    resolvedRef.set(addresses.firstOrNull())
                     latch.countDown()
                 }
 
@@ -1084,15 +1521,30 @@ object LocationResolver {
                     latch.countDown()
                 }
             })
-            latch.await(GMS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            return resolved
+            val completed = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!completed) {
+                recordGmsTimeout()
+                return null
+            }
+            gmsConsecutiveTimeouts.set(0)
+            return resolvedRef.get()
         }
 
         val future = locationExecutor.submit<Address?> {
             @Suppress("DEPRECATION")
             geocoder.getFromLocation(lat, lng, 1)?.firstOrNull()
         }
-        return runCatching { future.get(GMS_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
+        return try {
+            val addr = future.get(timeoutMs, TimeUnit.MILLISECONDS)
+            gmsConsecutiveTimeouts.set(0)
+            addr
+        } catch (_: TimeoutException) {
+            future.cancel(true)
+            recordGmsTimeout()
+            null
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun extractFullGmsAddress(address: Address): String {
@@ -1128,13 +1580,15 @@ object LocationResolver {
         lat: Double,
         lng: Double,
         mode: WatermarkLocationMode,
-        dms: String
+        dms: String,
+        remainingBudgetMs: Long = BG_WAIT_TIMEOUT_MS
     ): GmsAttempt? {
-        if (SystemClock.elapsedRealtime() < arcGisRateLimitedUntilElapsed.get()) {
+        if (elapsedRealtimeMsProvider() < arcGisRateLimitedUntilElapsed.get()) {
             return null
         }
         var conn: HttpURLConnection? = null
         return try {
+            val (connTimeout, readTimeoutMs) = computeHttpTimeouts(remainingBudgetMs)
             val latStr = String.format(Locale.US, "%.6f", lat)
             val lngStr = String.format(Locale.US, "%.6f", lng)
             val langCode = if (mode == WatermarkLocationMode.AUTO_EN) "en" else "vi"
@@ -1145,14 +1599,14 @@ object LocationResolver {
             )
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = HTTP_CONNECT_TIMEOUT_MS
-                readTimeout = HTTP_READ_TIMEOUT_MS
+                connectTimeout = connTimeout
+                readTimeout = readTimeoutMs
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
             }
             val code = conn.responseCode
             if (code == 429) {
-                arcGisRateLimitedUntilElapsed.set(SystemClock.elapsedRealtime() + PROVIDER_429_BACKOFF_MS)
+                arcGisRateLimitedUntilElapsed.set(elapsedRealtimeMsProvider() + PROVIDER_429_BACKOFF_MS)
                 return null
             }
             if (code != HttpURLConnection.HTTP_OK) return null
@@ -1252,13 +1706,15 @@ object LocationResolver {
         lat: Double,
         lng: Double,
         mode: WatermarkLocationMode,
-        dms: String
+        dms: String,
+        remainingBudgetMs: Long = BG_WAIT_TIMEOUT_MS
     ): ResolvedWatermarkLocation? {
-        if (SystemClock.elapsedRealtime() < bigDataCloudRateLimitedUntilElapsed.get()) {
+        if (elapsedRealtimeMsProvider() < bigDataCloudRateLimitedUntilElapsed.get()) {
             return null
         }
         var conn: HttpURLConnection? = null
         return try {
+            val (connTimeout, readTimeoutMs) = computeHttpTimeouts(remainingBudgetMs)
             val latStr = String.format(Locale.US, "%.6f", lat)
             val lngStr = String.format(Locale.US, "%.6f", lng)
             val lang = if (mode == WatermarkLocationMode.AUTO_EN) "en" else "vi"
@@ -1268,14 +1724,14 @@ object LocationResolver {
             )
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = HTTP_CONNECT_TIMEOUT_MS
-                readTimeout = HTTP_READ_TIMEOUT_MS
+                connectTimeout = connTimeout
+                readTimeout = readTimeoutMs
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
             }
             val code = conn.responseCode
             if (code == 429) {
-                bigDataCloudRateLimitedUntilElapsed.set(SystemClock.elapsedRealtime() + PROVIDER_429_BACKOFF_MS)
+                bigDataCloudRateLimitedUntilElapsed.set(elapsedRealtimeMsProvider() + PROVIDER_429_BACKOFF_MS)
                 return null
             }
             if (code != HttpURLConnection.HTTP_OK) return null
@@ -1341,13 +1797,15 @@ object LocationResolver {
         lat: Double,
         lng: Double,
         mode: WatermarkLocationMode,
-        dms: String
+        dms: String,
+        remainingBudgetMs: Long = BG_WAIT_TIMEOUT_MS
     ): ResolvedWatermarkLocation? {
-        if (SystemClock.elapsedRealtime() < nominatimRateLimitedUntilElapsed.get()) {
+        if (elapsedRealtimeMsProvider() < nominatimRateLimitedUntilElapsed.get()) {
             return null
         }
         var conn: HttpURLConnection? = null
         return try {
+            val (connTimeout, readTimeoutMs) = computeHttpTimeouts(remainingBudgetMs)
             val latStr = String.format(Locale.US, "%.6f", lat)
             val lngStr = String.format(Locale.US, "%.6f", lng)
             val acceptLang = if (mode == WatermarkLocationMode.AUTO_EN) {
@@ -1362,15 +1820,15 @@ object LocationResolver {
             )
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = HTTP_CONNECT_TIMEOUT_MS
-                readTimeout = HTTP_READ_TIMEOUT_MS
+                connectTimeout = connTimeout
+                readTimeout = readTimeoutMs
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Accept-Language", acceptLang)
             }
             val code = conn.responseCode
             if (code == 429) {
-                nominatimRateLimitedUntilElapsed.set(SystemClock.elapsedRealtime() + PROVIDER_429_BACKOFF_MS)
+                nominatimRateLimitedUntilElapsed.set(elapsedRealtimeMsProvider() + PROVIDER_429_BACKOFF_MS)
                 return null
             }
             if (code != HttpURLConnection.HTTP_OK) return null

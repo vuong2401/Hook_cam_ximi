@@ -94,6 +94,22 @@ class CamExifApp : Application() {
                 AppCompatDelegate.setApplicationLocales(target)
             }
         }
+
+        internal fun shouldPushLocalToRemote(
+            localHasEnabled: Boolean,
+            remoteHasEnabled: Boolean,
+            remoteHasDeviceSpoof: Boolean,
+            localUpdatedAt: Long,
+            remoteUpdatedAt: Long,
+            localEpoch: Long,
+            remoteEpoch: Long
+        ): Boolean {
+            if (!localHasEnabled) return false
+            if (!remoteHasEnabled || !remoteHasDeviceSpoof) return true
+            val localTs = maxOf(localUpdatedAt, localEpoch)
+            val remoteTs = maxOf(remoteUpdatedAt, remoteEpoch)
+            return localTs > remoteTs
+        }
     }
 
     override fun onCreate() {
@@ -146,18 +162,32 @@ class CamExifApp : Application() {
             val dpCtx = createDeviceProtectedStorageContext()
             val local = dpCtx.getSharedPreferences(PREF_NAME, MODE_PRIVATE)
             val remote = service.getRemotePreferences(PREF_NAME)
-            val needsLocalToRemote = local.contains(SpoofConfig.KEY_ENABLED) &&
-                (!remote.contains(SpoofConfig.KEY_ENABLED) || !remote.contains(SpoofConfig.KEY_DEVICE_SPOOF_ENABLED))
+            val localHasEnabled = local.contains(SpoofConfig.KEY_ENABLED)
+            val remoteHasEnabled = remote.contains(SpoofConfig.KEY_ENABLED)
+            val remoteHasDeviceSpoof = remote.contains(SpoofConfig.KEY_DEVICE_SPOOF_ENABLED)
+            val localUpdatedAt = local.getLong(SpoofConfig.KEY_CONFIG_UPDATED_AT, 0L)
+            val remoteUpdatedAt = remote.getLong(SpoofConfig.KEY_CONFIG_UPDATED_AT, 0L)
+            val localEpoch = local.getLong(SpoofConfig.KEY_LOCATION_CACHE_EPOCH, 0L)
+            val remoteEpoch = remote.getLong(SpoofConfig.KEY_LOCATION_CACHE_EPOCH, 0L)
+            val needsLocalToRemote = shouldPushLocalToRemote(
+                localHasEnabled = localHasEnabled,
+                remoteHasEnabled = remoteHasEnabled,
+                remoteHasDeviceSpoof = remoteHasDeviceSpoof,
+                localUpdatedAt = localUpdatedAt,
+                remoteUpdatedAt = remoteUpdatedAt,
+                localEpoch = localEpoch,
+                remoteEpoch = remoteEpoch
+            )
             if (needsLocalToRemote) {
                 val cfg = SpoofConfig.fromPrefs(local)
                 cfg.saveTo(remote)
                 if (!local.contains(SpoofConfig.KEY_DEVICE_SPOOF_ENABLED)) {
                     cfg.saveTo(local)
                 }
-            } else if (!remote.contains(SpoofConfig.KEY_DEVICE_SPOOF_ENABLED) && remote.contains(SpoofConfig.KEY_ENABLED)) {
+            } else if (!remoteHasDeviceSpoof && remoteHasEnabled) {
                 val cfg = SpoofConfig.fromPrefs(remote)
                 cfg.saveTo(remote)
-                if (!local.contains(SpoofConfig.KEY_ENABLED)) {
+                if (!localHasEnabled) {
                     cfg.saveTo(local)
                 }
             }

@@ -9,6 +9,7 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.location.Location
+import android.location.LocationListener
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -81,7 +82,14 @@ data class ResolvedTargets(
     val wmDecorTextUpdateMethod: Method? = null,      // Optional LDs/c;->e(LCs/a;)V
     val wmLayoutCls: Class<*>? = null,                // Optional Lvs/h; (WatermarkLayout)
     val wmLayoutSerializeMethod: Method? = null,      // Optional Lvs/h;->e(JSONArray, Lss/d, LGg/Y, Path)V
-    val wmPreviewRenderMethod: Method? = null         // Optional Lcom/xiaomi/cam/watermark/b;->f(...) -> Lyu/a
+    val wmPreviewRenderMethod: Method? = null,        // Optional Lcom/xiaomi/cam/watermark/b;->f(...) -> Lyu/a
+    val normalLocMgrCls: Class<*>? = null,            // Optional Li6/f; (NormalLocationManager)
+    val normalLocGetCurrentMethod: Method? = null,    // Optional Li6/f;->b()Location
+    val normalLocGetRecordMethod: Method? = null,     // Optional Li6/f;->c()Location
+    val normalLocStartMethod: Method? = null,         // Optional Li6/f;->j()V
+    val normalLocStopGpsMethod: Method? = null,       // Optional Li6/f;->k()V
+    val normalLocValidateMethod: Method? = null,      // Optional Li6/f;->l(Location)V
+    val normalLocListenerOnChangedMethod: Method? = null // Optional Li6/f$a;->onLocationChanged(Location)V
 ) {
     fun hasCoreExifTargets(): Boolean {
         return exifSetAttrMethod != null && (exifWriteBytesMethod != null || exifSyncMethod != null)
@@ -117,7 +125,9 @@ data class ResolvedTargets(
             wmExifSwitchMethod != null &&
             wmSaveFontScaleMethod != null &&
             wmTextScaleField != null &&
-            wmExifViewUpdateMethod != null
+            wmExifViewUpdateMethod != null &&
+            normalLocGetCurrentMethod != null &&
+            normalLocStopGpsMethod != null
     }
 }
 
@@ -134,7 +144,7 @@ object DexResolver {
     private const val TARGET_680022300_VERSION_CODE = 680022300L
     private const val TARGET_680022300_VERSION_NAME = "6.8.002230.0"
 
-    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v10"
+    private const val KEY_CACHE_FP = "dex_cache_fingerprint_v11"
 
     private const val K_EXIF_CLS = "dex_exif_cls"
     private const val K_EXIF_SYNC = "dex_exif_sync"
@@ -182,7 +192,14 @@ object DexResolver {
     private const val K_WM_LAYOUT_CLS = "dex_wm_layout_cls"
     private const val K_WM_LAYOUT_SER = "dex_wm_layout_ser"
     private const val K_WM_PREVIEW_RENDER = "dex_wm_preview_render"
-    private const val K_EXTRA_WM_FP = "dex_extra_wm_fp_v3"
+    private const val K_NORMAL_LOC_CLS = "dex_normal_loc_cls"
+    private const val K_NORMAL_LOC_GET_CUR = "dex_normal_loc_get_cur"
+    private const val K_NORMAL_LOC_GET_REC = "dex_normal_loc_get_rec"
+    private const val K_NORMAL_LOC_START = "dex_normal_loc_start"
+    private const val K_NORMAL_LOC_STOP_GPS = "dex_normal_loc_stop_gps"
+    private const val K_NORMAL_LOC_VALIDATE = "dex_normal_loc_validate"
+    private const val K_NORMAL_LOC_LISTENER_CHG = "dex_normal_loc_listener_chg"
+    private const val K_EXTRA_WM_FP = "dex_extra_wm_fp_v4"
     private const val K_EXTRA_MIVI_LIST = "dex_extra_mivi_methods"
     private const val K_EXTRA_SUB_SER = "dex_extra_sub_ser"
     private const val K_EXTRA_SUB_DRAW = "dex_extra_sub_draw"
@@ -435,6 +452,8 @@ object DexResolver {
         val wmGeocoderCls = runCatching { cl.loadClass("u5.c") }.getOrNull()
         val legacyGeocoderCls = runCatching { cl.loadClass("M1.f") }.getOrNull()
         val cloudWaterCls = runCatching { cl.loadClass("yf.d") }.getOrNull()
+        val normalLocMgrCls = runCatching { cl.loadClass("i6.f") }.getOrNull()
+        val normalLocListenerCls = runCatching { cl.loadClass("i6.f\$a") }.getOrNull()
 
         val wmTextSer = findWmSerializeMethod(wmTextBaseCls, "e")
         val wmImgSer = findWmSerializeMethod(wmImgCls, "e")
@@ -609,7 +628,18 @@ object DexResolver {
             } else null,
             wmLayoutCls = wmLayoutCls,
             wmLayoutSerializeMethod = findWmSerializeMethod(wmLayoutCls, "e"),
-            wmPreviewRenderMethod = findWmPreviewRenderMethod(wmPreviewCls)
+            wmPreviewRenderMethod = findWmPreviewRenderMethod(wmPreviewCls),
+            normalLocMgrCls = normalLocMgrCls,
+            normalLocGetCurrentMethod = normalLocMgrCls?.findDeclaredWithReturn("b", Location::class.java),
+            normalLocGetRecordMethod = normalLocMgrCls?.findDeclaredWithReturn("c", Location::class.java),
+            normalLocStartMethod = normalLocMgrCls?.findDeclaredWithReturn("j", Void.TYPE),
+            normalLocStopGpsMethod = normalLocMgrCls?.findDeclaredWithReturn("k", Void.TYPE),
+            normalLocValidateMethod = normalLocMgrCls?.findDeclaredWithReturn("l", Void.TYPE, Location::class.java),
+            normalLocListenerOnChangedMethod = normalLocListenerCls?.findDeclaredWithReturn(
+                "onLocationChanged",
+                Void.TYPE,
+                Location::class.java
+            )
         )
     }
 
@@ -1312,6 +1342,123 @@ object DexResolver {
                     }
                 }.getOrNull()
 
+                // Group 7: NormalLocationManager (Li6/f & Li6/f$a) — all optional, graceful null fallback
+                val normalLocStopGpsMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("NormalLocationManager", "stopReceivingGPSLocationUpdates")
+                            paramCount = 0
+                            returnType = "void"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            usingStrings("stopReceivingGPSLocationUpdates")
+                            paramCount = 0
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val normalLocStartMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("NormalLocationManager", "startReceivingLocationUpdates")
+                            paramCount = 0
+                            returnType = "void"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            usingStrings("startReceivingLocationUpdates")
+                            paramCount = 0
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val normalLocValidateMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("NormalLocationManager", "validateLocation: modify to now from ")
+                            paramTypes("android.location.Location")
+                            returnType = "void"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            usingStrings("validateLocation: modify to now from ")
+                            paramTypes("android.location.Location")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val normalLocGetCurrentMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("NormalLocationManager", "No location received yet. cache location is ")
+                            paramCount = 0
+                            returnType = "android.location.Location"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            usingStrings("NormalLocationManager", "get current location, it is from [")
+                            paramCount = 0
+                            returnType = "android.location.Location"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                }.getOrNull()
+
+                val normalLocMgrCls = normalLocStopGpsMethod?.declaringClass
+                    ?: normalLocGetCurrentMethod?.declaringClass
+                    ?: normalLocStartMethod?.declaringClass
+                    ?: normalLocValidateMethod?.declaringClass
+
+                val normalLocGetRecordMethod = runCatching {
+                    val clsName = normalLocMgrCls?.name ?: return@runCatching null
+                    val curName = normalLocGetCurrentMethod?.name ?: return@runCatching null
+                    bridge.findMethod {
+                        matcher {
+                            declaredClass = clsName
+                            paramCount = 0
+                            returnType = "android.location.Location"
+                            addInvoke {
+                                declaredClass = clsName
+                                name = curName
+                            }
+                        }
+                    }.mapNotNull { md ->
+                        runCatching { md.getMethodInstance(cl).apply { isAccessible = true } }.getOrNull()
+                    }.firstOrNull { m ->
+                        !Modifier.isStatic(m.modifiers) && m != normalLocGetCurrentMethod
+                    }
+                }.getOrNull()
+
+                val normalLocListenerOnChangedMethod = runCatching {
+                    val md = bridge.findMethod {
+                        matcher {
+                            usingStrings("NormalLocationManager", "Got first location, it is from ")
+                            paramTypes("android.location.Location")
+                            returnType = "void"
+                        }
+                    }.firstOrNull() ?: bridge.findMethod {
+                        matcher {
+                            usingStrings("Got first location, it is from ")
+                            paramTypes("android.location.Location")
+                            returnType = "void"
+                        }
+                    }.firstOrNull()
+                    md?.getMethodInstance(cl)?.apply { isAccessible = true }
+                        ?: normalLocMgrCls?.declaredFields?.firstNotNullOfOrNull { f ->
+                            val comp = f.type.takeIf { it.isArray }?.componentType
+                            if (comp != null && LocationListener::class.java.isAssignableFrom(comp)) {
+                                comp.findDeclaredWithReturn("onLocationChanged", Void.TYPE, Location::class.java)
+                            } else null
+                        }
+                }.getOrNull()
+
                 if (cachePrefs != null &&
                     identity.fingerprint.isNotEmpty() &&
                     exifClassName != null &&
@@ -1367,6 +1514,13 @@ object DexResolver {
                             .putString(K_WM_LAYOUT_CLS, wmLayoutCls?.name ?: "")
                             .putString(K_WM_LAYOUT_SER, serializeMethods(listOfNotNull(wmLayoutSerMethod)))
                             .putString(K_WM_PREVIEW_RENDER, serializeMethods(listOfNotNull(wmPreviewRenderMethod)))
+                            .putString(K_NORMAL_LOC_CLS, normalLocMgrCls?.name ?: "")
+                            .putString(K_NORMAL_LOC_GET_CUR, serializeMethods(listOfNotNull(normalLocGetCurrentMethod)))
+                            .putString(K_NORMAL_LOC_GET_REC, serializeMethods(listOfNotNull(normalLocGetRecordMethod)))
+                            .putString(K_NORMAL_LOC_START, serializeMethods(listOfNotNull(normalLocStartMethod)))
+                            .putString(K_NORMAL_LOC_STOP_GPS, serializeMethods(listOfNotNull(normalLocStopGpsMethod)))
+                            .putString(K_NORMAL_LOC_VALIDATE, serializeMethods(listOfNotNull(normalLocValidateMethod)))
+                            .putString(K_NORMAL_LOC_LISTENER_CHG, serializeMethods(listOfNotNull(normalLocListenerOnChangedMethod)))
                             .apply()
                     }
                 }
@@ -1433,7 +1587,14 @@ object DexResolver {
                     wmDecorTextUpdateMethod = wmDecorTextUpdateMethod,
                     wmLayoutCls = wmLayoutCls,
                     wmLayoutSerializeMethod = wmLayoutSerMethod,
-                    wmPreviewRenderMethod = wmPreviewRenderMethod
+                    wmPreviewRenderMethod = wmPreviewRenderMethod,
+                    normalLocMgrCls = normalLocMgrCls,
+                    normalLocGetCurrentMethod = normalLocGetCurrentMethod,
+                    normalLocGetRecordMethod = normalLocGetRecordMethod,
+                    normalLocStartMethod = normalLocStartMethod,
+                    normalLocStopGpsMethod = normalLocStopGpsMethod,
+                    normalLocValidateMethod = normalLocValidateMethod,
+                    normalLocListenerOnChangedMethod = normalLocListenerOnChangedMethod
                 )
             }
         } catch (t: Throwable) {
@@ -1628,6 +1789,22 @@ object DexResolver {
                 .firstOrNull() ?: findWmSerializeMethod(wmLayoutCls, "e")
             val wmPreviewRenderMethod = deserializeMethods(prefs.getString(K_WM_PREVIEW_RENDER, "").orEmpty(), cl)
                 .firstOrNull()
+            val normalLocMgrCls = prefs.getString(K_NORMAL_LOC_CLS, null)?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { cl.loadClass(it) }.getOrNull() }
+            val normalLocGetCurrentMethod = deserializeMethods(prefs.getString(K_NORMAL_LOC_GET_CUR, "").orEmpty(), cl)
+                .firstOrNull()
+            val normalLocGetRecordMethod = deserializeMethods(prefs.getString(K_NORMAL_LOC_GET_REC, "").orEmpty(), cl)
+                .firstOrNull()
+            val normalLocStartMethod = deserializeMethods(prefs.getString(K_NORMAL_LOC_START, "").orEmpty(), cl)
+                .firstOrNull()
+            val normalLocStopGpsMethod = deserializeMethods(prefs.getString(K_NORMAL_LOC_STOP_GPS, "").orEmpty(), cl)
+                .firstOrNull()
+            val normalLocValidateMethod = deserializeMethods(prefs.getString(K_NORMAL_LOC_VALIDATE, "").orEmpty(), cl)
+                .firstOrNull()
+            val normalLocListenerOnChangedMethod = deserializeMethods(
+                prefs.getString(K_NORMAL_LOC_LISTENER_CHG, "").orEmpty(),
+                cl
+            ).firstOrNull()
 
             ResolvedTargets(
                 exifSyncMethod = prefs.getString(K_EXIF_SYNC, "")?.takeIf { it.isNotEmpty() }
@@ -1721,7 +1898,14 @@ object DexResolver {
                 wmDecorTextUpdateMethod = wmDecorTextUpdMethod,
                 wmLayoutCls = wmLayoutCls,
                 wmLayoutSerializeMethod = wmLayoutSerMethod,
-                wmPreviewRenderMethod = wmPreviewRenderMethod
+                wmPreviewRenderMethod = wmPreviewRenderMethod,
+                normalLocMgrCls = normalLocMgrCls,
+                normalLocGetCurrentMethod = normalLocGetCurrentMethod,
+                normalLocGetRecordMethod = normalLocGetRecordMethod,
+                normalLocStartMethod = normalLocStartMethod,
+                normalLocStopGpsMethod = normalLocStopGpsMethod,
+                normalLocValidateMethod = normalLocValidateMethod,
+                normalLocListenerOnChangedMethod = normalLocListenerOnChangedMethod
             )
         } catch (_: Throwable) {
             null
@@ -1751,7 +1935,11 @@ object DexResolver {
             System.loadLibrary("dexkit")
             DexKitBridge.create(apkPath).use { bridge ->
                 val miviMethods = linkedSetOf<Method>()
-                val anchors = listOf("applyMIVIWatermark length: ", "applySettingsForMIVIWatermark: ")
+                val anchors = listOf(
+                    "applyMIVIWatermark length: ",
+                    "applySettingsForMIVIWatermark: ",
+                    "applyMIVIWatermark: "
+                )
                 for (anchor in anchors) {
                     runCatching {
                         bridge.findMethod {
@@ -1763,6 +1951,13 @@ object DexResolver {
                                 ?.let(miviMethods::add)
                         }
                     }
+                }
+                // CameraActivity MIVI path (LBp/e;->b) reads watermark JSON from MIVITag.getParams()
+                runCatching {
+                    cl.loadClass("com.xiaomi.camera.mivi.common.MIVITag")
+                        .findDeclaredWithReturn("getParams", JSONObject::class.java)
+                        ?.takeIf { !Modifier.isAbstract(it.modifiers) && !Modifier.isNative(it.modifiers) }
+                        ?.let(miviMethods::add)
                 }
 
                 // Collect all concrete watermark element subclasses of vs.a / vs.o
