@@ -30,10 +30,6 @@ object FocalLengthCalculator {
     private const val MFT_CROP = 2.0
     private const val MEDIUM_FORMAT_CROP = 0.79
 
-    /**
-     * Computes physical focal length (mm) from 35mm-equivalent focal length using
-     * scanned native device hardware camera profile (or calibrated fallback bands / sensor crop factors).
-     */
     fun computePhysicalFocalMm(
         focal35mm: Int,
         mode: FocalCalcMode,

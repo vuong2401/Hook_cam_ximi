@@ -6,10 +6,7 @@ package io.github.camexifspoofer.model
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-/**
- * Single Source of Truth result shared between Watermark hooks (E0 / v0),
- * EXIF writer (ExifAntiCheckEngine), and UI Live Previews so Watermark and EXIF match 100%.
- */
+// Single Source of Truth shared across Watermark (E0/v0), EXIF (Lvf/b), and UI live previews.
 data class ResolvedOptics(
     val cameraBody: CameraBodySpec?,
     val matchedBand: PhysicalLensBand?,
@@ -31,9 +28,6 @@ data class ResolvedOptics(
     val shouldWriteFNumberTag: Boolean
 )
 
-/**
- * Unified Optics & Auto-Match Flagship Lens Resolver with variable-aperture-safe LRU cache.
- */
 object OpticsResolver {
 
     private const val MAX_CACHE_ENTRIES = 64
@@ -51,17 +45,7 @@ object OpticsResolver {
         }
     }
 
-    /**
-     * Resolves synchronized optical metadata (focal length, aperture, lens identity, digital zoom,
-     * and watermark focal value) from live frame telemetry, device hardware profile, and SpoofConfig.
-     *
-     * Key invariants:
-     * 1. Always prioritizes [liveFocal35] over [livePhysicalFocalMm] * cropFactor so In-Sensor Zoom
-     *    (ISZ 2x/4x on 50MP/200MP sensors) resolves to the real framed 35mm focal length.
-     * 2. Skips flagship lens auto-matching on front-facing selfie cameras unless extApplyFrontCamera=true.
-     * 3. Cache key always includes rounded liveFNumber (x100) so variable-aperture phones
-     *    (e.g. Xiaomi 14 Ultra f/1.42-f/4.0) and Portrait Mode shots never collide.
-     */
+    // Invariants: prefer liveFocal35 (ISZ-safe), skip front cam by default, key LRU cache with liveFNumber*100.
     fun resolve(
         cfg: SpoofConfig,
         profile: DeviceCameraProfile?,
@@ -72,7 +56,6 @@ object OpticsResolver {
         userForcedFocal35: Int? = null,
         userForcedFNumber: Double? = null
     ): ResolvedOptics {
-        // 1. Determine base 35mm-equivalent focal length (ISZ-safe: always prefer liveFocal35)
         val effectiveLive35 = liveFocal35?.takeIf { it > 0 } ?: run {
             val phys = livePhysicalFocalMm?.takeIf { it > 0.0 }
             if (phys != null) {
@@ -95,7 +78,6 @@ object OpticsResolver {
         val hasManualLensOverride = cfg.extLensMake.isNotBlank() || cfg.extLensModel.isNotBlank()
         val wmFocalMode = cfg.resolvedWatermarkFocalMode()
 
-        // Variable-aperture-safe cache key (never keyed solely on cameraId)
         val roundedF100 = targetFNumber?.let { (it * 100.0).roundToLong() } ?: -1L
         val roundedOrigPhys100 = livePhysicalFocalMm?.takeIf { it > 0.0 }?.let { (it * 100.0).roundToLong() } ?: -1L
         val profileSig = profile?.let { "${it.fingerprint.hashCode()}:${it.rearBands.size}" } ?: "none"
@@ -175,7 +157,6 @@ object OpticsResolver {
         }
         val skippedForFront = isFrontCamera && !cfg.extApplyFrontCamera
 
-        // Branch A: Smartphone preset, Device Spoof OFF, or Front Camera skipped
         if (cameraBody == null || skippedForFront) {
             val physicalMm = if (userForcedFocal35 != null) {
                 FocalLengthCalculator.computePhysicalFocalMm(
@@ -212,7 +193,6 @@ object OpticsResolver {
 
         val isFixedLens = cameraBody.mount == CameraMount.FIXED_LENS && cameraBody.fixedLens != null
 
-        // Branch B: Dedicated Camera Body with Auto-Match Flagship Lens active
         val matched = if (cfg.extAutoFlagshipLens && !hasManualLensOverride && targetFocal35 != null) {
             LensCatalogRepository.resolveFlagshipLens(
                 make = cleanMake,
@@ -244,16 +224,13 @@ object OpticsResolver {
                 targetFNumber
             }
 
-            // Anti-Check DigitalZoomRatio:
-            // - Fixed-lens cameras compute real digital crop (1.0 or targetFocal35 / baseFocal35)
-            // - Interchangeable-lens cameras reset DigitalZoomRatio = 1.0 when extSyncDigitalZoomReset=true
+            // FIXED_LENS computes real digital crop (targetFocal35/baseFocal35); interchangeable bodies reset to 1.0.
             val resolvedDigitalZoom = when {
                 isFixedLens -> matched.digitalCropRatio ?: 1.0
                 cfg.extSyncDigitalZoomReset -> 1.0
                 else -> null
             }
 
-            // Watermark focal length synchronization
             val wmFocal = when (wmFocalMode) {
                 WatermarkFocalMode.PHYSICAL -> {
                     finalPhysicalMm?.roundToInt()?.coerceAtLeast(1) ?: finalEq35
@@ -284,7 +261,6 @@ object OpticsResolver {
             )
         }
 
-        // Branch C: Dedicated Camera Body with Auto-Lens OFF or Manual Lens Override
         val finalPhysicalMm = when {
             userForcedFocal35 != null -> {
                 if (cfg.focalCalcMode == FocalCalcMode.AUTO_PHONE && cfg.extSyncFocal) {

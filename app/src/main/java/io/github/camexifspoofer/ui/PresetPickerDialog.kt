@@ -101,7 +101,6 @@ object PresetPickerDialog {
             )
         }
 
-        // Header: [<-] [Title] [X]
         val headerRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -154,7 +153,6 @@ object PresetPickerDialog {
         }
         rootLayout.addView(contentHost)
 
-        // Footer (chỉ hiện ở Cấp 2 của nhóm Tự tạo để xóa preset tự tạo)
         val footerContainer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE

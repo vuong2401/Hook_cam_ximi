@@ -23,10 +23,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/**
- * Pure Android View for interactive pan/zoom cropping locked to the device screen aspect ratio.
- * Zero external dependencies; guarantees the image always covers the crop frame with no black gaps.
- */
 class CropImageView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -253,9 +249,6 @@ class CropImageView @JvmOverloads constructor(
         }
     }
 
-    /**
-     * Captures an immutable snapshot on the main thread so cropping can run safely on a worker thread.
-     */
     fun captureCropSnapshot(): CropSnapshot? {
         val bmp = bitmap ?: return null
         if (bmp.isRecycled || cropRect.isEmpty || !hasInitializedMatrix) return null
@@ -374,7 +367,6 @@ class CropImageView @JvmOverloads constructor(
         overlayPath.addRect(cropRect, Path.Direction.CW)
         canvas.drawPath(overlayPath, scrimPaint)
 
-        // 3x3 rule-of-thirds grid only while interacting
         if (isInteracting) {
             val thirdW = cropRect.width() / 3f
             val thirdH = cropRect.height() / 3f
@@ -386,26 +378,20 @@ class CropImageView @JvmOverloads constructor(
             }
         }
 
-        // Crisp 1.5dp white frame border
         canvas.drawRect(cropRect, borderPaint)
 
-        // L-shaped 3dp corner brackets
         val arm = min(cornerArmPx, min(cropRect.width(), cropRect.height()) * 0.25f)
         val l = cropRect.left
         val t = cropRect.top
         val r = cropRect.right
         val b = cropRect.bottom
 
-        // Top-left
         canvas.drawLine(l, t, l + arm, t, cornerPaint)
         canvas.drawLine(l, t, l, t + arm, cornerPaint)
-        // Top-right
         canvas.drawLine(r - arm, t, r, t, cornerPaint)
         canvas.drawLine(r, t, r, t + arm, cornerPaint)
-        // Bottom-left
         canvas.drawLine(l, b, l + arm, b, cornerPaint)
         canvas.drawLine(l, b - arm, l, b, cornerPaint)
-        // Bottom-right
         canvas.drawLine(r - arm, b, r, b, cornerPaint)
         canvas.drawLine(r, b - arm, r, b, cornerPaint)
     }

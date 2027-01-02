@@ -22,14 +22,14 @@ import kotlin.math.roundToLong
 
 data class PhysicalLensBand(
     val cameraId: String,
-    val role: String,               // ULTRA_WIDE, MAIN, TELE_1, TELE_2, CONTINUOUS_ZOOM_TELE, FRONT
-    val minPhysicalFocal: Double,   // mm
-    val maxPhysicalFocal: Double,   // mm
-    val nativeCropFactor: Double,   // 43.2666 / diagonalMm
-    val minFocal35: Double,         // mm (35mm-eq)
-    val maxFocal35: Double,         // mm (35mm-eq)
-    val minAperture: Double,        // widest aperture (e.g. 1.42, 1.67, 1.69, 1.8, 2.39)
-    val maxAperture: Double,        // narrowest aperture (e.g. 2.96, 4.0, or equal to minAperture if fixed)
+    val role: String,
+    val minPhysicalFocal: Double,
+    val maxPhysicalFocal: Double,
+    val nativeCropFactor: Double,
+    val minFocal35: Double,
+    val maxFocal35: Double,
+    val minAperture: Double,
+    val maxAperture: Double,
     val isVariableAperture: Boolean,
     val isContinuousZoom: Boolean
 ) {
@@ -137,15 +137,10 @@ data class DeviceCameraProfile(
     fun isValidForCurrentDevice(): Boolean =
         fingerprint == Build.FINGERPRINT && rearBands.isNotEmpty()
 
-    /**
-     * Finds the physical rear lens band responsible for a given 35mm-equivalent focal length.
-     * Supports single-camera phones, deep in-sensor zoom on Main (ISZ), dual-tele, and continuous optical zoom.
-     */
     fun findBandForFocal35(focal35: Double): PhysicalLensBand? {
         if (rearBands.isEmpty() || !focal35.isFinite() || focal35 <= 0.0) return null
         if (rearBands.size == 1) return rearBands[0]
 
-        // 1. Direct match inside any band's native range (especially continuous optical zoom tele)
         val inRange = rearBands.filter { band ->
             focal35 in (band.minFocal35 - 1.2)..(band.maxFocal35 + 1.2)
         }
@@ -156,15 +151,10 @@ data class DeviceCameraProfile(
             }
         }
 
-        // 2. Step-down selection for digital/in-sensor zoom between physical lenses
-        // (e.g., 46mm 2x ISZ uses MAIN 23mm, 105mm deep crop uses MAIN or TELE_1 <= 105mm)
         val belowOrEqual = rearBands.lastOrNull { it.minFocal35 <= focal35 + 1.0 }
         return belowOrEqual ?: rearBands.first()
     }
 
-    /**
-     * Finds the physical rear lens band matching a reported physical focal length (mm) and optional aperture.
-     */
     fun findBandForPhysical(physicalFocalMm: Double, fNumber: Double? = null): PhysicalLensBand? {
         if (rearBands.isEmpty() || !physicalFocalMm.isFinite() || physicalFocalMm <= 0.0) return null
         if (rearBands.size == 1) return rearBands[0]
@@ -190,10 +180,6 @@ data class DeviceCameraProfile(
         )
     }
 
-    /**
-     * Heuristic fallback when live CameraManager facing wasn't observed:
-     * returns true only if physical focal & aperture match a known front band and do NOT match any rear band.
-     */
     fun isLikelyFrontCamera(physicalFocalMm: Double?, fNumber: Double?): Boolean {
         if (frontBands.isEmpty() || physicalFocalMm == null || physicalFocalMm <= 0.0) return false
         val matchesFront = frontBands.any { fb ->
@@ -259,12 +245,6 @@ data class DeviceCameraProfile(
     }
 }
 
-/**
- * 3-Tier Native Hardware Camera Profiler:
- * Tier 1: CameraManager (cameraIdList + physicalCameraIds + common HyperOS physical IDs)
- * Tier 2: Root `su -c "dumpsys media.camera"` & In-Process MiuiCamera discovery
- * Tier 3: Live telemetry enrichment from CameraManager.openCamera()
- */
 object HardwareCameraProfiler {
 
     private const val TAG = "CamExifHwProfiler"
@@ -329,10 +309,6 @@ object HardwareCameraProfiler {
         }
     }
 
-    /**
-     * Full scan combining Tier 1 (Camera2) and optional Tier 2 (Root dumpsys media.camera).
-     * Never throws; safe to run on a background thread.
-     */
     fun scanFull(context: Context, allowRoot: Boolean = true): DeviceCameraProfile {
         val cam2Entries = collectCamera2Entries(context)
         val rootEntries = if (allowRoot) collectRootDumpsysEntries() else emptyList()
@@ -350,10 +326,6 @@ object HardwareCameraProfiler {
         return profile
     }
 
-    /**
-     * Tier 1 / Tier 2b fast scan using Android CameraManager (runs in-process inside MiuiCamera
-     * where HyperOS grants full visibility to hidden physical camera IDs without needing su).
-     */
     fun scanViaCamera2(context: Context, sourceLabel: String = SOURCE_CAMERA2): DeviceCameraProfile {
         val entries = collectCamera2Entries(context)
         val profile = buildProfileFromEntries(entries, sourceLabel)
@@ -368,9 +340,6 @@ object HardwareCameraProfiler {
         return profile
     }
 
-    /**
-     * Tier 3 incremental enrichment when CameraManager.openCamera(id, ...) is observed in-process.
-     */
     fun recordObservedCamera(
         cameraId: String,
         characteristics: CameraCharacteristics
@@ -414,8 +383,6 @@ object HardwareCameraProfiler {
         }
         return facing
     }
-
-    // ==================== Tier 1: CameraManager Collector ====================
 
     private fun collectCamera2Entries(context: Context): List<RawCameraEntry> {
         val cm = runCatching { context.getSystemService(CameraManager::class.java) }.getOrNull()
@@ -494,8 +461,6 @@ object HardwareCameraProfiler {
             fromRootDumpsys = false
         )
     }
-
-    // ==================== Tier 2: Root `dumpsys media.camera` Parser ====================
 
     private fun collectRootDumpsysEntries(): List<RawCameraEntry> {
         val proc = runCatching {
@@ -661,8 +626,6 @@ object HardwareCameraProfiler {
         return result
     }
 
-    // ==================== Profile Assembly, Deduplication & Role Assignment ====================
-
     private fun buildProfileFromEntries(
         rawEntries: List<RawCameraEntry>,
         source: String
@@ -676,7 +639,6 @@ object HardwareCameraProfiler {
             )
         }
 
-        // Merge duplicate IDs (prefer Camera2 characteristics if identical, or root if richer)
         val byId = linkedMapOf<String, RawCameraEntry>()
         for (entry in rawEntries) {
             val prev = byId[entry.cameraId]
@@ -700,7 +662,6 @@ object HardwareCameraProfiler {
         for (entry in byId.values) {
             if (entry.facing == CameraCharacteristics.LENS_FACING_FRONT) {
                 frontIds.add(entry.cameraId)
-                // Skip multi-camera front wrapper if physical children exist
                 val coveredChildren = entry.physicalChildIds.count { it in allIds }
                 if (!(entry.isLogicalMultiCamera && coveredChildren >= 2)) {
                     frontEntries.add(entry)
@@ -710,7 +671,6 @@ object HardwareCameraProfiler {
 
             if (entry.facing == CameraCharacteristics.LENS_FACING_BACK) {
                 val coveredChildren = entry.physicalChildIds.count { it in allIds }
-                // Skip logical multi-camera wrapper when its physical child cameras are already discovered
                 if (entry.isLogicalMultiCamera && coveredChildren >= 2) {
                     continue
                 }
@@ -718,14 +678,12 @@ object HardwareCameraProfiler {
             }
         }
 
-        // Fallback if all rear entries were filtered out (e.g. device only exposed logical ID 0)
         val effectiveRear = if (rearEntries.isNotEmpty()) {
             rearEntries
         } else {
             byId.values.filter { it.facing == CameraCharacteristics.LENS_FACING_BACK }
         }
 
-        // Filter out non-physical multi-focal logical bundles when real physical cameras already exist
         val hasSingleFocalEntries = effectiveRear.any { it.focalLengths.size == 1 }
         val cleanedRear = effectiveRear.filterNot { entry ->
             if (!hasSingleFocalEntries || entry.focalLengths.size < 2) return@filterNot false
@@ -801,7 +759,6 @@ object HardwareCameraProfiler {
             if (dupIdx < 0) {
                 kept.add(band)
             } else {
-                // Prefer physical HyperOS IDs (e.g. "20", "21") over logical "0" or keep lower numeric ID
                 val prev = kept[dupIdx]
                 val prevNum = prev.cameraId.toIntOrNull() ?: Int.MAX_VALUE
                 val curNum = band.cameraId.toIntOrNull() ?: Int.MAX_VALUE
@@ -823,7 +780,6 @@ object HardwareCameraProfiler {
             return listOf(unique[0].copy(role = PhysicalLensBand.ROLE_MAIN))
         }
 
-        // Identify MAIN band: closest to 24mm within [19.5..36.0mm], else first >= 19.5mm, else widest
         val mainCandidate = unique.filter { it.minFocal35 in 19.5..36.0 }
             .minByOrNull { abs(it.minFocal35 - 24.0) }
             ?: unique.firstOrNull { it.minFocal35 >= 19.5 }

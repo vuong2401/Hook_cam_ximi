@@ -19,11 +19,11 @@ enum class TagMode(val value: Int) {
 }
 
 enum class WatermarkLocationMode(val key: String) {
-    DEFAULT_ROM("DEFAULT_ROM"), // Giữ mặc định ROM (không can thiệp)
-    AUTO_VI("AUTO_VI"),         // Tự động Tiếng Việt (GMS -> Nominatim -> DMS)
-    AUTO_EN("AUTO_EN"),         // Tự động Tiếng Anh (GMS -> Nominatim -> DMS)
-    DMS_COORDS("DMS_COORDS"),   // Chỉ in tọa độ quốc tế (20°57'54"N  105°45'24"E)
-    CUSTOM("CUSTOM");           // Tự nhập tên địa điểm tùy ý
+    DEFAULT_ROM("DEFAULT_ROM"),
+    AUTO_VI("AUTO_VI"),
+    AUTO_EN("AUTO_EN"),
+    DMS_COORDS("DMS_COORDS"),
+    CUSTOM("CUSTOM");
 
     companion object {
         fun fromKey(key: String?): WatermarkLocationMode =
@@ -32,8 +32,8 @@ enum class WatermarkLocationMode(val key: String) {
 }
 
 enum class WatermarkLocationDetail(val key: String) {
-    SHORT("SHORT"), // Gọn (Phường/Xã, Tỉnh): "Như Quỳnh, Hưng Yên", "Phường 1, Tp. Hồ Chí Minh"
-    FULL("FULL");   // Chi tiết đầy đủ: "XX5W+WQ4, QL5, Như Quỳnh, Hưng Yên, Việt Nam"
+    SHORT("SHORT"),
+    FULL("FULL");
 
     companion object {
         fun fromKey(key: String?): WatermarkLocationDetail =
@@ -42,8 +42,8 @@ enum class WatermarkLocationDetail(val key: String) {
 }
 
 enum class WatermarkFocalMode(val key: String) {
-    PHYSICAL("PHYSICAL"),               // Tiêu cự vật lý của lens (mặc định cho Máy ảnh, vd 90mm)
-    EQUIVALENT_35MM("EQUIVALENT_35MM"); // Tiêu cự quy đổi 35mm (vd 71mm)
+    PHYSICAL("PHYSICAL"),
+    EQUIVALENT_35MM("EQUIVALENT_35MM");
 
     companion object {
         fun fromKey(key: String?): WatermarkFocalMode =
@@ -65,7 +65,6 @@ data class SpoofConfig(
     val customWatermarkText: String = "",
     val stripXiaomiTags: Boolean = false,
 
-    // Tab 2: GPS & Watermark Location Cluster
     val stripGps: Boolean = false,
     val watermarkLocationMode: String = WatermarkLocationMode.AUTO_VI.key,
     val watermarkLocationDetail: String = WatermarkLocationDetail.FULL.key,
@@ -80,7 +79,6 @@ data class SpoofConfig(
     val locationCacheEpoch: Long = 0L,
     val configUpdatedAt: Long = 0L,
 
-    // Tab 2: Primary Camera Optical Overrides & Watermark Spec Visibility
     val customOpticalEnabled: Boolean = false,
     val hideWatermarkExif: Boolean = false,
     val unlockMediaEditorWatermarks: Boolean = false,
@@ -91,7 +89,6 @@ data class SpoofConfig(
     val exposureTime: String = "",
     val iso: String = "",
 
-    // Tab 3 - Group 1: Lens & Camera Body
     val extAutoFlagshipLens: Boolean = true,
     val extApplyFrontCamera: Boolean = false,
     val extWatermarkFocalMode: String = WatermarkFocalMode.PHYSICAL.key,
@@ -102,14 +99,12 @@ data class SpoofConfig(
     val extBodySerial: String = "",
     val extSoftware: String = "",
 
-    // Tab 3 - Group 2: Author, Copyright & Description
     val extArtist: String = "",
     val extCopyright: String = "",
     val extCameraOwner: String = "",
     val extImageDescription: String = "",
     val extUserComment: String = "",
 
-    // Tab 3 - Group 3: Physical Anti-Check Auto-Sync
     val extSyncAperture: Boolean = true,
     val extSyncShutter: Boolean = true,
     val extSyncFocal: Boolean = true,
@@ -118,7 +113,6 @@ data class SpoofConfig(
     val extSyncBrightness: Boolean = false,
     val extSyncDatetimeSubsec: Boolean = false,
 
-    // Tab 3 - Group 4: Secondary Exposure & Lighting Tags (OPT_KEEP = pass-through sensor value)
     val extMaxAperture: String = "",
     val extExposureProgram: String = OPT_KEEP,
     val extExposureMode: String = OPT_KEEP,
@@ -134,7 +128,6 @@ data class SpoofConfig(
     val extDigitalZoom: String = "",
     val extColorSpace: String = OPT_KEEP,
 
-    // Legacy TagMode.REMOVE preservation for migrated v2.0/v2.1 extended text tags
     val extRemoveLensMake: Boolean? = null,
     val extRemoveLensModel: Boolean? = null,
     val extRemoveSoftware: Boolean? = null,
@@ -142,9 +135,6 @@ data class SpoofConfig(
     val extRemoveCopyright: Boolean? = null,
     val extRemoveUserComment: Boolean? = null
 ) {
-    /**
-     * Resolves clean watermark text (never prints brand separately and never duplicates brand prefix).
-     */
     fun resolveWatermarkDeviceName(): String {
         val override = customWatermarkText.trim()
         if (override.isNotEmpty()) return override
@@ -168,10 +158,6 @@ data class SpoofConfig(
         return rawModel
     }
 
-    /**
-     * Returns the active spoofed watermark device name: when Device Spoofing is ON uses
-     * [resolveWatermarkDeviceName], otherwise honors an explicit [customWatermarkText] override.
-     */
     fun effectiveWatermarkDeviceName(): String = when {
         deviceSpoofEnabled -> resolveWatermarkDeviceName()
         customWatermarkText.isNotBlank() -> customWatermarkText.trim()
@@ -406,7 +392,6 @@ data class SpoofConfig(
         const val KEY_CUSTOM_WM_TEXT = "custom_wm_text"
         const val KEY_STRIP_XIAOMI = "strip_xiaomi_tags"
 
-        // Tab 2 GPS & Location
         const val KEY_STRIP_GPS = "strip_gps"
         const val KEY_WM_LOC_MODE = "watermark_location_mode"
         const val KEY_WM_LOC_DETAIL = "watermark_location_detail"
@@ -421,7 +406,6 @@ data class SpoofConfig(
         const val KEY_LOCATION_CACHE_EPOCH = "location_cache_epoch"
         const val KEY_CONFIG_UPDATED_AT = "config_updated_at"
 
-        // Tab 2 Optical & Gallery Editor Watermark Unlock
         const val KEY_CUSTOM_OPTICAL = "custom_optical_enabled"
         const val KEY_HIDE_WM_EXIF = "hide_watermark_exif"
         const val KEY_UNLOCK_MEDIA_EDITOR_WM = "unlock_media_editor_wm"
@@ -432,10 +416,8 @@ data class SpoofConfig(
         const val KEY_EXPOSURE = "exposure_time"
         const val KEY_ISO = "iso"
 
-        // Native Hardware Camera Profile Cache (JSON)
         const val KEY_HW_CAMERA_PROFILE_JSON = "hw_camera_profile_json"
 
-        // Tab 3 Group 1: Lens & Body
         const val KEY_EXT_AUTO_FLAGSHIP_LENS = "ext_auto_flagship_lens"
         const val KEY_EXT_APPLY_FRONT_CAMERA = "ext_apply_front_camera"
         const val KEY_EXT_WATERMARK_FOCAL_MODE = "ext_watermark_focal_mode"
@@ -446,14 +428,12 @@ data class SpoofConfig(
         const val KEY_EXT_BODY_SERIAL = "ext_body_serial"
         const val KEY_EXT_SOFTWARE = "ext_software"
 
-        // Tab 3 Group 2: Author & Copyright
         const val KEY_EXT_ARTIST = "ext_artist"
         const val KEY_EXT_COPYRIGHT = "ext_copyright"
         const val KEY_EXT_CAMERA_OWNER = "ext_camera_owner"
         const val KEY_EXT_IMAGE_DESCRIPTION = "ext_image_description"
         const val KEY_EXT_USER_COMMENT = "ext_user_comment"
 
-        // Tab 3 Group 3: Auto-Sync Anti-Check
         const val KEY_EXT_SYNC_APERTURE = "ext_sync_aperture"
         const val KEY_EXT_SYNC_SHUTTER = "ext_sync_shutter"
         const val KEY_EXT_SYNC_FOCAL = "ext_sync_focal"
@@ -462,7 +442,6 @@ data class SpoofConfig(
         const val KEY_EXT_SYNC_BRIGHTNESS = "ext_sync_brightness"
         const val KEY_EXT_SYNC_DATETIME_SUBSEC = "ext_sync_datetime_subsec"
 
-        // Tab 3 Group 4: Secondary Capture & Lighting
         const val KEY_EXT_MAX_APERTURE = "ext_max_aperture"
         const val KEY_EXT_EXPOSURE_PROGRAM = "ext_exposure_program"
         const val KEY_EXT_EXPOSURE_MODE = "ext_exposure_mode"

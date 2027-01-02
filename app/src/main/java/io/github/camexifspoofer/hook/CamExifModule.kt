@@ -782,8 +782,7 @@ class CamExifModule : XposedModule() {
     }
 
     private fun installCloudWaterHooks(targets: ResolvedTargets) {
-        // 1. Block writing coordinates/addresses into WmUserConfig (LO5/d;->i) when stripGps=true,
-        //    and capture Location/Context when !stripGps.
+        // LO5/d;->i: block writing GPS to WmUserConfig when stripGps=true; capture Location otherwise.
         targets.wmSaveLocUserConfigMethod?.let { m ->
             tryHook(m) { chain ->
                 recordContext(chain.args.firstOrNull { it is Context || it is Application })
@@ -1259,7 +1258,6 @@ class CamExifModule : XposedModule() {
     }
 
     private fun installWatermarkHooks(targets: ResolvedTargets) {
-        // 1. Watermark device name: J0(String deviceLogo, String deviceName, boolean ...)
         targets.wmSetDeviceMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
@@ -1330,7 +1328,6 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 2a. Keep user font_scale slider in sync as the base scale without compounding
         targets.wmSaveFontScaleMethod?.let { m ->
             tryHook(m) { chain ->
                 val newBase = (chain.args.getOrNull(0) as? Float)?.takeIf { it > 0f && it.isFinite() }
@@ -1397,7 +1394,6 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 3b. Keep optical Exif node enabled while blanking only its rendered text on saveExifSwitch
         targets.wmExifSwitchMethod?.let { m ->
             tryHook(m) { chain ->
                 val ret = chain.proceed()
@@ -1426,7 +1422,6 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 4. Force mi_logo / location icon switch off when configured
         targets.wmEnableIconMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
@@ -1488,10 +1483,8 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 7. Safety net on Canvas draw methods of watermark render elements
         installCanvasDrawHooks(targets.wmCanvasDrawMethods, targets)
 
-        // 8. Watermark optical params (MixTextView): E0(int focal, int iso, String mixId, String speed, float aperture)
         targets.wmSetMixExifMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
@@ -1540,7 +1533,6 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 9. Watermark optical params (Standard Leica view): v0(int focal, String speed, float aperture, int iso)
         targets.wmSetStdExifMethod?.let { m ->
             tryHook(m) { chain ->
                 val cfg = readConfig()
@@ -1607,7 +1599,6 @@ class CamExifModule : XposedModule() {
         // 10. Intercept android.location.Location setters on com.xiaomi.cam.watermark.a
         installLocationSetterHooks(targets.wmLocationMethods)
 
-        // 11. Classic non-Leica text watermark (e.g. "SHOT ON REDMI ..." / custom watermark text)
         targets.wmClassicTextMethod?.let { m ->
             tryHook(m) { chain ->
                 val ret = chain.proceed()
@@ -1679,10 +1670,7 @@ class CamExifModule : XposedModule() {
         return if (scrubbed) chain.proceed(newArgs) else chain.proceed()
     }
 
-    /**
-     * Hook handler for watermark.a;->F0(Context, String mixTextId, String latlng, String address)V.
-     * Preserves newArgs[1] (mixTextId) and only rewrites newArgs[2] (latlng) and newArgs[3] (address).
-     */
+    // Preserve newArgs[1] (mixTextId); only rewrite newArgs[2] (latlng) and newArgs[3] (address).
     private fun interceptMixLocationSetter(chain: XposedInterface.Chain): Any? {
         invalidateWatermarkStamp(chain.thisObject)
         val ctxArg = chain.args.getOrNull(0)
@@ -2003,7 +1991,6 @@ class CamExifModule : XposedModule() {
         targets.wmLocationWrapMethod?.let { installLocationWrapHook(it, targets) }
         targets.wmMixLocationWrapMethod?.let { installLocationWrapHook(it, targets) }
 
-        // 12. Promote active non-blank Location into the hidden-EXIF row in MIVI JSON layout & Preview rendering
         targets.wmLayoutSerializeMethod?.let { installLayoutSerializePromotionHook(it, targets) }
         targets.wmPreviewRenderMethod?.let { installPreviewRenderHook(it, targets) }
     }
@@ -2119,8 +2106,7 @@ class CamExifModule : XposedModule() {
     }
 
     private fun installNormalLocationManagerHooks(targets: ResolvedTargets) {
-        // 1. Mark active Li6/f$a;->onLocationChanged(Location)V stack so we only block Li6/f;->k()
-        //    when triggered by onLocationChanged in foreground (never blocking onPause/onStop).
+        // Li6/f$a;->onLocationChanged: mark stack so Li6/f;->k() is only blocked in foreground, never onPause/onStop.
         targets.normalLocListenerOnChangedMethod?.let { m ->
             tryHook(m) { chain ->
                 val loc = chain.args.getOrNull(0) as? Location
@@ -2141,8 +2127,7 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 2. Prevent NormalLocationManager (Li6/f;->k()) from removing the GNSS listener immediately
-        //    after the first network/gps fix while Camera is active in foreground.
+        // Li6/f;->k(): keep GNSS listener alive after initial fix while Camera is in foreground.
         targets.normalLocStopGpsMethod?.let { m ->
             tryHook(m) { chain ->
                 val fromOnChanged = inNormalLocOnChangedThreadLocal.get() == true
@@ -2156,8 +2141,7 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 3. Prevent validateLocation (Li6/f;->l(Location)V) from mutating stale location timestamps
-        //    to `now`, which otherwise causes Li6/f;->i() to reject genuinely fresher fixes.
+        // Li6/f;->l(Location)V: block mutating stale fix timestamps to now.
         targets.normalLocValidateMethod?.let { m ->
             tryHook(m) { chain ->
                 if (m.returnType == Void.TYPE) {
@@ -2173,8 +2157,7 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // 4. Intercept NormalLocationManager.b() (getCurrentLocation) and c() (record-gated getter)
-        //    so stale network fixes never shadow fresher GNSS fixes, and spoof/strip modes stay unified.
+        // Li6/f;->b()/c(): prevent stale network fixes from shadowing fresher GNSS fixes.
         targets.normalLocGetCurrentMethod?.let { m ->
             tryHook(m) { chain -> interceptNormalLocationGetter(chain, isRecordGated = false) }
         }
@@ -2374,8 +2357,6 @@ class CamExifModule : XposedModule() {
             }
         }
 
-        // Passive realtime GPS observation: piggyback on MiuiCamera's existing LocationListener
-        // without opening a second GPS listener and without touching com.google.android.gms.
         for (m in LocationManager::class.java.declaredMethods) {
             if (m.name != "requestLocationUpdates") continue
             if (m.parameterTypes.none { it == LocationListener::class.java }) continue
@@ -2497,7 +2478,6 @@ class CamExifModule : XposedModule() {
         if (!shouldSpoofWatermarkLocation(cfg)) return chain.proceed()
 
         val effectiveLoc = spoofedLoc ?: locArg
-        // Early return in beforeHookedMethod when a location is already known so ROM geocoder/Metok is skipped
         if (effectiveLoc != null || lastKnownLocation.get() != null) {
             val earlyReplacement = resolveLocationReplacement(
                 cfg = cfg,
@@ -3704,10 +3684,7 @@ class CamExifModule : XposedModule() {
         }
     }
 
-    /**
-     * Scales a WmTextView textScale safely via WeakHashMap<Any, Float> so repeated captures
-     * never compound-shrink the text, and reverting to base text restores 100% original size.
-     */
+    // Track base scale in WeakHashMap so repeated renders never compound-shrink text.
     private fun applyTrackedTextScale(
         textView: Any,
         scaleMap: MutableMap<Any, Float>,
@@ -3849,7 +3826,6 @@ class CamExifModule : XposedModule() {
             return true
         }
 
-        // Container or leaf view tagged with setting_optional_type = "type_exif"
         if (hasDeclaredStringFieldEquals(node, "type_exif")) {
             return true
         }
@@ -4258,10 +4234,6 @@ class CamExifModule : XposedModule() {
         return result
     }
 
-    /**
-     * Proactively disables mi_logo / location switches and removes Xiaomi logo or GPS location
-     * leaf nodes from parent container lists/arrays before layout measurement & rendering.
-     */
     private fun sanitizeWatermarkTree(
         root: Any,
         targets: ResolvedTargets,

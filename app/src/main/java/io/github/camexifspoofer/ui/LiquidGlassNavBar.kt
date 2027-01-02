@@ -39,13 +39,6 @@ import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import kotlin.math.abs
 
-/**
- * Interactive draggable frosted-matte bottom navigation bar (Stripe hairline style, zero glow).
- *
- * - Floating mode ON: centered 14dp rounded container with crisp 1dp structural hairline,
- *   real-time API 31+ RenderEffect backdrop blur, draggable spring tab indicator & haptic ticks.
- * - Floating mode OFF: collapses cleanly to a standard full-width docked bottom bar.
- */
 class LiquidGlassNavBar @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -65,7 +58,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         val label: TextView
     )
 
-    // Visual layers (bottom -> top)
     private val backdropBlurView: ImageView
     private val glassTintView: View
     private val topDividerView: View
@@ -78,7 +70,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
     private var hoveredIndex: Int = 0
     private var onTabSelectedListener: ((Int) -> Unit)? = null
 
-    // Theme & Liquid Glass configuration
     private var palette: ThemePalette? = null
     private var floatingMode: Boolean = true
     private var liquidGlassEnabled: Boolean = true
@@ -86,7 +77,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
     private var glassBlurDp: Int = 18
     private var dockedBottomInsetPx: Int = 0
 
-    // Touch & Drag physics
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -99,7 +89,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
     private val pillSpringScaleX: SpringAnimation
     private val pillSpringScaleY: SpringAnimation
 
-    // Specular rim & glass paint
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
@@ -110,7 +99,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
     private var cachedRimStrokeColor = 0
     private var lastPillBgHeight = -1
 
-    // Real-time backdrop blur state (API 31+)
     private var blurSourceView: View? = null
     private var blurBitmap: Bitmap? = null
     private var blurCanvas: Canvas? = null
@@ -148,7 +136,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         }
         clipToOutline = true
 
-        // 1. Real-time blurred backdrop ImageView (API 31+)
         backdropBlurView = ImageView(context).apply {
             layoutParams = LayoutParams(0, 0)
             scaleType = ImageView.ScaleType.FIT_XY
@@ -157,21 +144,18 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         }
         addView(backdropBlurView)
 
-        // 2. Translucent glass tint / solid surface layer
         glassTintView = View(context).apply {
             layoutParams = LayoutParams(0, 0)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         addView(glassTintView)
 
-        // 3. Docked mode top divider
         topDividerView = View(context).apply {
             layoutParams = LayoutParams(0, dp(1), Gravity.TOP)
             visibility = View.GONE
         }
         addView(topDividerView)
 
-        // 4. Content host (movable pill indicator + 4 tab slots)
         contentFrame = FrameLayout(context).apply {
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             clipChildren = false
@@ -192,7 +176,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         }
         contentFrame.addView(tabRow)
 
-        // Spring animations for smooth liquid physics
         pillSpringX = SpringAnimation(pillIndicator, DynamicAnimation.TRANSLATION_X, 0f).apply {
             spring = SpringForce(0f).apply {
                 stiffness = PILL_SPRING_STIFFNESS
@@ -286,7 +269,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         dockedBottomInsetPx = dockedBottomInset.coerceAtLeast(0)
 
         clipToOutline = floatingMode
-        // Zero drop-shadow glow: Stripe crisp 1dp border handles separation cleanly
         elevation = 0f
 
         if (floatingMode) {
@@ -351,7 +333,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         val p = palette ?: return
         val useGlass = floatingMode && liquidGlassEnabled
 
-        // 1. Backdrop blur ImageView & API 31+ RenderEffect
         if (isBackdropBlurActive()) {
             backdropBlurView.visibility = View.VISIBLE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -368,7 +349,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
             releaseBlurBitmap()
         }
 
-        // 2. Crisp flat matte surface fill (zero glossy sheen / glow)
         if (useGlass) {
             val alpha = ((glassOpacityPercent / 100f) * 255f).toInt().coerceIn(32, 245)
             glassTintView.background = null
@@ -378,10 +358,8 @@ class LiquidGlassNavBar @JvmOverloads constructor(
             glassTintView.setBackgroundColor(p.surfaceContainer)
         }
 
-        // 3. Active tab pill drawable (crisp 1dp hairline, zero specular glow)
         updatePillBackground()
 
-        // 4. Tab icon/label tints
         val slotW = slotWidth()
         if (slotW > 0f) {
             updateTabTintsForPillPosition(pillIndicator.translationX)
@@ -515,7 +493,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         rimRect.set(halfStroke, halfStroke, width - halfStroke, height - halfStroke)
         val cornerRadius = dpFloat(FLOATING_BAR_RADIUS_DP) - halfStroke
 
-        // Flat crisp 1dp structural border (zero glossy white specular rim glow)
         if (cachedRimLiquid || cachedRimStrokeColor != p.outlineVariant) {
             rimPaint.shader = null
             rimPaint.color = p.outlineVariant
@@ -525,8 +502,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         }
         canvas.drawRoundRect(rimRect, cornerRadius, cornerRadius, rimPaint)
     }
-
-    // ==================== Interactive Tap & Horizontal Drag Physics ====================
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -553,7 +528,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
                     slotW / 2f
                 }
 
-                // Subtle press feedback immediately if touching the active pill
                 if (event.x in currentPillLeft..currentPillRight) {
                     setPillLifted(true)
                 }
@@ -674,7 +648,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
         }
 
         val pillCenter = pillX + slotW / 2f
-        // 10% primary accent on active tab icon, crisp deep ink on label, 30% slate on inactive
         val activeIconColor = p.primary
         val activeTextColor = p.onSurface
         val inactiveColor = p.onSurfaceVariant
@@ -709,8 +682,6 @@ class LiquidGlassNavBar @JvmOverloads constructor(
             slot.label.setTypeface(null, if (idx == activeIdx) Typeface.BOLD else Typeface.NORMAL)
         }
     }
-
-    // ==================== Real-Time Backdrop Blur Capture ====================
 
     private fun captureBackdropIntoBitmap() {
         if (isCapturingBackdrop) return

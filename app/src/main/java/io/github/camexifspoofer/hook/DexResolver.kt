@@ -404,7 +404,6 @@ object DexResolver {
         classLoader: ClassLoader,
         cachePrefs: SharedPreferences?
     ): ResolvedTargets {
-        // 1. Instant fast-path reflection only when MiuiCamera 6.8.002230.0 is verified AND all signatures match
         val isKnown680022300 = identity.versionCode == TARGET_680022300_VERSION_CODE ||
             identity.versionName == TARGET_680022300_VERSION_NAME
         if (isKnown680022300) {
@@ -415,7 +414,6 @@ object DexResolver {
             }
         }
 
-        // 2. Try cached mapping keyed by APK fingerprint (works for both Leica & non-Leica builds)
         if (cachePrefs != null &&
             identity.fingerprint.isNotEmpty() &&
             cachePrefs.getString(KEY_CACHE_FP, "") == identity.fingerprint
@@ -427,7 +425,6 @@ object DexResolver {
             }
         }
 
-        // 3. Dynamic DexKit scan by stable string anchors with per-hook graceful degradation
         return scanWithDexKit(apkPath, classLoader, cachePrefs, identity)
     }
 
@@ -745,7 +742,6 @@ object DexResolver {
         return try {
             System.loadLibrary("dexkit")
             DexKitBridge.create(apkPath).use { bridge ->
-                // Group 1: Core EXIF (must work independently even if Leica/XiaomiInfo hooks are absent)
                 val setAttrMatches = runCatching {
                     bridge.findMethod {
                         matcher {
@@ -873,7 +869,6 @@ object DexResolver {
                         ?.apply { isAccessible = true }
                 }.getOrNull()
 
-                // Group 2: Leica / MIVI Watermark (all optional; isolate every lookup independently)
                 val wmDevData = runCatching {
                     bridge.findMethod {
                         matcher {
@@ -993,12 +988,10 @@ object DexResolver {
                 }.getOrDefault(emptyList())
                 val wmLocationMethods = runCatching { collectLocationMethods(wmCls) }.getOrDefault(emptyList())
 
-                // Group 3: Classic non-Leica device watermark text (optional, strict single-match)
                 val wmClassicTextMethod = runCatching {
                     resolveClassicWatermarkTextMethod(bridge, cl)
                 }.getOrNull()
 
-                // Group 4: CLOUD_WATER / userConfig.json GPS sanitizers (all optional on non-Leica builds)
                 val wmSaveLocUserConfigMethod = runCatching {
                     val md = bridge.findMethod {
                         matcher {
@@ -1062,7 +1055,6 @@ object DexResolver {
                     }?.apply { isAccessible = true }
                 }.getOrNull()
 
-                // Group 5: Watermark Location / Geocoder resolution (all optional, isolated per lookup)
                 val wmLocUtilGetNormalAddrMethod = runCatching {
                     val md = bridge.findMethod {
                         matcher {
@@ -1182,7 +1174,6 @@ object DexResolver {
                     md?.getMethodInstance(cl)?.apply { isAccessible = true }
                 }.getOrNull()
 
-                // Group 6: Watermark EXIF switch, Exif/MixText views & Model text scale (all optional)
                 val wmExifSwitchMethod = runCatching {
                     if (wmClassName == null) return@runCatching null
                     val md = bridge.findMethod {
@@ -1342,7 +1333,6 @@ object DexResolver {
                     }
                 }.getOrNull()
 
-                // Group 7: NormalLocationManager (Li6/f & Li6/f$a) — all optional, graceful null fallback
                 val normalLocStopGpsMethod = runCatching {
                     val md = bridge.findMethod {
                         matcher {

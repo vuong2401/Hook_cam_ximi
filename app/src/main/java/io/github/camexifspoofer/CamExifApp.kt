@@ -29,7 +29,6 @@ class CamExifApp : Application() {
         const val KEY_PALETTE_STYLE = "palette_style"
         const val KEY_LANGUAGE = "app_language"
 
-        // Liquid Glass & Custom Background preferences
         const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
         const val KEY_GLASS_OPACITY = "glass_opacity"
         const val KEY_GLASS_BLUR_DP = "glass_blur_dp"

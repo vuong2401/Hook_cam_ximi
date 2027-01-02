@@ -59,14 +59,6 @@ data class ThemePalette(
     @ColorInt val statusInactiveFg: Int
 )
 
-/**
- * Stripe-inspired 60-30-10 Color Engine:
- * - 60% Cool Neutral Canvas (`surface`) — clean, un-tinted slate canvas (#F6F9FC / #0B0E14).
- * - 30% Crisp Structural Surfaces & Hairlines (`surfaceContainer`, `surfaceContainerHigh`,
- *   `secondaryContainer`, `outlineVariant`) — zero muddy red/pink bleed on cards or containers.
- * - 10%Focused Brand Accent (`primary`) — reserved strictly for primary CTAs, active switches,
- *   active sliders, focused input borders, and selected indicators.
- */
 object ThemeColorEngine {
 
     @ColorInt
@@ -113,7 +105,6 @@ object ThemeColorEngine {
         val is2025 = colorSpec == ColorSpec.SPEC_2025
         val isExpressive = paletteStyle == PaletteStyle.EXPRESSIVE
 
-        // 10% Accent Hue
         val primaryHue = if (isExpressive) wrapHue(baseHue + 6f) else baseHue
         val primarySat = when {
             isExpressive && is2025 -> (baseSat * 1.12f).coerceIn(0.60f, 0.92f)
@@ -122,7 +113,6 @@ object ThemeColorEngine {
             else -> (baseSat * 0.94f).coerceIn(0.46f, 0.80f)
         }
 
-        // 60% & 30% Cool Slate Structural Neutral (subtle seed harmony only in Expressive mode)
         val neutralHue = if (isExpressive) blendHueTowards(SLATE_HUE, baseHue, 0.14f) else SLATE_HUE
         val neutralSat = if (is2025) 0.24f else 0.18f
 
@@ -140,7 +130,6 @@ object ThemeColorEngine {
         val outlineVariant: Int
 
         if (!isDark) {
-            // Light mode: 60% #F6F9FC slate canvas, 30% pure white cards + crisp #E3E8EE hairlines, 10% accent
             primary = hsl(primaryHue, primarySat, if (is2025) 0.44f else 0.42f)
             primaryContainer = hsl(primaryHue, (primarySat * 0.65f).coerceIn(0.28f, 0.72f), 0.95f)
 
@@ -152,12 +141,11 @@ object ThemeColorEngine {
             surfaceContainerHigh = hsl(neutralHue, 0.26f, if (is2025) 0.952f else 0.958f)
             surfaceContainerHighest = hsl(neutralHue, 0.22f, 0.915f)
 
-            onSurface = hsl(neutralHue, 0.52f, 0.12f)        // Stripe deep navy-ink (#0A2540 feel)
-            onSurfaceVariant = hsl(neutralHue, 0.20f, 0.35f) // Muted slate (#425466 feel)
+            onSurface = hsl(neutralHue, 0.52f, 0.12f)
+            onSurfaceVariant = hsl(neutralHue, 0.20f, 0.35f)
             outline = hsl(neutralHue, 0.15f, 0.56f)
             outlineVariant = hsl(neutralHue, 0.22f, if (is2025) 0.885f else 0.90f)
         } else {
-            // Dark mode: 60% deep obsidian-slate (#0B0E14), 30% crisp elevated slate cards (#121721), 10% accent
             primary = hsl(
                 primaryHue,
                 (primarySat * if (is2025) 1.02f else 0.92f).coerceIn(0.52f, 0.90f),

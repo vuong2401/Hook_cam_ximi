@@ -70,10 +70,7 @@ object ExifAntiCheckEngine {
     private val ALLOWED_COLOR_SPACES = setOf("1", "65535")
     private val ALLOWED_GPS_METHODS = setOf("network", "gps", "fused")
 
-    /**
-     * Dynamically registers standard EXIF 2.32 tag 0xA435 (LensSerialNumber, ASCII) into
-     * MiuiExifInterface's ExifIFD tag maps if missing so setAttribute("LensSerialNumber", ...) succeeds.
-     */
+    // Register EXIF 0xA435 (LensSerialNumber, ASCII) into Lvf/b ExifIFD map if missing.
     private fun ensureLensSerialTagRegistered(exifCls: Class<*>) {
         if (!registeredExifClasses.add(exifCls)) return
         runCatching {
@@ -150,7 +147,6 @@ object ExifAntiCheckEngine {
             return runCatching { getAttr.invoke(exifObj, tag) as? String }.getOrNull()
         }
 
-        // ==================== 0. Snapshot Real Sensor EXIF ====================
         val origFocalMm = parseExifRationalOrDouble(getTag("FocalLength"))?.takeIf { it > 0.0 }
         val origFocal35 = getTag("FocalLengthIn35mmFilm")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
         val origFNumber = parseExifRationalOrDouble(getTag("FNumber"))?.takeIf { it > 0.0 }
@@ -159,7 +155,6 @@ object ExifAntiCheckEngine {
         val origIso = (getTag("PhotographicSensitivity") ?: getTag("ISOSpeedRatings"))
             ?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 
-        // ==================== 1. Core Device Make & Model ====================
         val cleanMake = if (cfg.deviceSpoofEnabled) cfg.make.trim() else ""
         val cleanModel = if (cfg.deviceSpoofEnabled) cfg.model.trim() else ""
         if (cfg.deviceSpoofEnabled) {
@@ -171,11 +166,7 @@ object ExifAntiCheckEngine {
             }
         }
 
-        // ==================== 2. XiaomiProduct (0x9A00 / XiaomiModel) & micamedit Safety ====================
-        // Always keep XiaomiProduct synced strictly to cleanModel so HyperOS Gallery Details displays
-        // the exact EXIF Model (never custom watermark text). Custom watermark device names for
-        // micamedit editing are carried via XiaomiAuxiliaryInfo (0x889E -> waterName) and read by
-        // MediaEditorWatermarkHook.
+        // Sync XiaomiProduct (0x9A00) to cleanModel for Gallery EXIF; store custom watermark name in 0x889E waterName.
         val wmName = cfg.effectiveWatermarkDeviceName()
         if (cfg.stripXiaomiTags) {
             removeTag("XiaomiProduct")
@@ -186,7 +177,6 @@ object ExifAntiCheckEngine {
             setTag("XiaomiProduct", cleanModel)
         }
 
-        // ==================== 3. XiaomiAuxiliaryInfo (0x889E) Sync ====================
         if ((wmName.isNotEmpty() || cfg.stripGps) && getAttr != null) {
             val auxRaw = getTag("XiaomiAuxiliaryInfo")
             if (!auxRaw.isNullOrBlank() && auxRaw.trim().startsWith("{")) {
@@ -208,7 +198,6 @@ object ExifAntiCheckEngine {
             }
         }
 
-        // ==================== 4. Primary Optical Overrides + Unified OpticsResolver ====================
         val userForcedFocal35 = if (cfg.customOpticalEnabled) {
             cfg.focalLength35mm.trim().toIntOrNull()?.takeIf { it > 0 }
         } else {
@@ -262,7 +251,6 @@ object ExifAntiCheckEngine {
             }
         }
 
-        // Write primary optical overrides & Group 3 Physical Anti-Check Auto-Sync
         if (finalFocal35 != null && resolvedOptics.shouldWriteFocalTags) {
             setTag("FocalLengthIn35mmFilm", finalFocal35.toString())
             if (finalPhysicalFocalMm != null && finalPhysicalFocalMm > 0.0) {
@@ -327,7 +315,6 @@ object ExifAntiCheckEngine {
             }
         }
 
-        // Group 3: DigitalZoomRatio Anti-Check (manual Group 4 input overrides below if non-blank)
         if (cfg.extDigitalZoom.isBlank()) {
             resolvedOptics.digitalZoomRatio?.let { dz ->
                 if (dz.isFinite() && dz > 0.0) {
@@ -336,7 +323,6 @@ object ExifAntiCheckEngine {
             }
         }
 
-        // Group 3: Optional BrightnessValue sync: Bv = Av + Tv - log2(ISO / 3.125)
         if (cfg.extSyncBrightness &&
             finalFNumber != null && finalFNumber > 0.0 &&
             finalExposureSec != null && finalExposureSec > 0.0 &&
@@ -351,7 +337,6 @@ object ExifAntiCheckEngine {
             }
         }
 
-        // Group 3: DateTime / SubSecTime / OffsetTime consistency sync
         if (cfg.extSyncDatetimeSubsec) {
             syncDateTimeAndSubSec(
                 getTag = ::getTag,
@@ -367,8 +352,6 @@ object ExifAntiCheckEngine {
             }
         }
 
-        // ==================== 5. Tab 3 Manual Overrides (Groups 1, 2, 4) ====================
-        // Group 1: Lens & Body (manual text overrides take highest priority when non-blank)
         applyExtTextTag("LensMake", cfg.extLensMake, cfg.extRemoveLensMake == true)
         applyExtTextTag("LensModel", cfg.extLensModel, cfg.extRemoveLensModel == true)
         cfg.extLensSpec.trim().takeIf { it.isNotEmpty() }?.let { rawSpec ->
@@ -380,14 +363,12 @@ object ExifAntiCheckEngine {
         cfg.extBodySerial.trim().takeIf { it.isNotEmpty() }?.let { setTag("BodySerialNumber", it) }
         applyExtTextTag("Software", cfg.extSoftware, cfg.extRemoveSoftware == true)
 
-        // Group 2: Author, Copyright & Description
         applyExtTextTag("Artist", cfg.extArtist, cfg.extRemoveArtist == true)
         applyExtTextTag("Copyright", cfg.extCopyright, cfg.extRemoveCopyright == true)
         cfg.extCameraOwner.trim().takeIf { it.isNotEmpty() }?.let { setTag("CameraOwnerName", it) }
         cfg.extImageDescription.trim().takeIf { it.isNotEmpty() }?.let { setTag("ImageDescription", it) }
         applyExtTextTag("UserComment", cfg.extUserComment, cfg.extRemoveUserComment == true)
 
-        // Group 4: Secondary Exposure & Lighting Tags
         if (cfg.extExposureProgram in ALLOWED_EXPOSURE_PROGRAMS) {
             setTag("ExposureProgram", cfg.extExposureProgram)
         }
@@ -428,7 +409,6 @@ object ExifAntiCheckEngine {
             setTag("ColorSpace", cfg.extColorSpace)
         }
 
-        // ==================== 6. Tab 2 GPS Cluster (Strip vs Custom Spoof vs Native) ====================
         if (cfg.stripGps) {
             GPS_EXIF_TAGS.forEach(::removeTag)
         } else {
@@ -489,8 +469,7 @@ object ExifAntiCheckEngine {
             }
         }
 
-        // Remove residual moving-sensor GPS tags (track/bearing/heading/DOP/error)
-        // so spoofed static coordinates do not conflict with live sensor metadata.
+        // Strip residual moving-sensor GPS tags (track/bearing/DOP/error) when spoofing static coordinates.
         SPOOF_STRIP_AUX_GPS_TAGS.forEach(removeTag)
     }
 

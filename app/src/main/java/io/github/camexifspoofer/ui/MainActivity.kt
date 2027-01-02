@@ -138,7 +138,6 @@ class MainActivity : AppCompatActivity() {
         SampleGpsPlace("Sydney • Nhà hát Opera", "Sydney • Opera House", "-33.8568", "151.2153", "6")
     )
 
-    // Top chrome, background layers & tabs
     private lateinit var rootContainer: View
     private lateinit var backdropContentRoot: View
     private lateinit var ivCustomBg: ImageView
@@ -158,7 +157,6 @@ class MainActivity : AppCompatActivity() {
         R.string.nav_settings
     )
 
-    // Tab 1: Home (Master Switch + Unified Device/Hardware/System Overview + Status Cards)
     private lateinit var cardHomeIntegrityWarning: MaterialCardView
     private lateinit var ivHomeIntegrityWarning: ImageView
     private lateinit var tvHomeIntegrityTitle: TextView
@@ -213,7 +211,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvHomeGpsBadge: TextView
     private lateinit var tvHomeGpsDetail: TextView
 
-    // Tab 2: Spoof (Device + Optical + GPS Cluster)
     private lateinit var cardDeviceSpoof: MaterialCardView
     private lateinit var swDeviceSpoof: MaterialSwitch
     private lateinit var tvDeviceSpoofSubtitle: TextView
@@ -250,7 +247,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etIso: TextInputEditText
     private var selectedFocalCalcMode: FocalCalcMode = FocalCalcMode.AUTO_PHONE
 
-    // Tab 2: GPS & Watermark Location Cluster
     private lateinit var cardSpoofGps: MaterialCardView
     private lateinit var tvSpoofGpsTitle: TextView
     private lateinit var swStripGps: MaterialSwitch
@@ -289,12 +285,10 @@ class MainActivity : AppCompatActivity() {
     private var selectedWmLocDetail: WatermarkLocationDetail = WatermarkLocationDetail.FULL
     private var selectedGpsProcessingMethod: String = SpoofConfig.OPT_KEEP
 
-    // Tab 2: Gallery Editor Watermark Unlock
     private lateinit var cardUnlockMediaEditorWm: MaterialCardView
     private lateinit var swUnlockMediaEditorWm: MaterialSwitch
     private lateinit var tvUnlockMeWmSubtitle: TextView
 
-    // Tab 3: Extended EXIF & Anti-Check (4 Collapsible Cards)
     private val extGroupExpanded = booleanArrayOf(true, false, true, false)
 
     private lateinit var cardExtGroup1: MaterialCardView
@@ -390,7 +384,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnResetTab3: MaterialButton
     private val captureDropdownRows = linkedMapOf<String, CaptureDropdownRow>()
 
-    // Tab 4: Settings
     private lateinit var cardSettingsAppearance: MaterialCardView
     private lateinit var rowSettingLanguage: View
     private lateinit var tvSettingLanguageValue: TextView
@@ -746,7 +739,6 @@ class MainActivity : AppCompatActivity() {
             findViewById(R.id.tabSettings)
         )
 
-        // Tab 1: Home
         cardHomeIntegrityWarning = findViewById(R.id.cardHomeIntegrityWarning)
         ivHomeIntegrityWarning = findViewById(R.id.ivHomeIntegrityWarning)
         tvHomeIntegrityTitle = findViewById(R.id.tvHomeIntegrityTitle)
@@ -799,7 +791,6 @@ class MainActivity : AppCompatActivity() {
         tvHomeGpsBadge = findViewById(R.id.tvHomeGpsBadge)
         tvHomeGpsDetail = findViewById(R.id.tvHomeGpsDetail)
 
-        // Tab 2: Spoof
         cardDeviceSpoof = findViewById(R.id.cardDeviceSpoof)
         swDeviceSpoof = findViewById(R.id.swDeviceSpoof)
         tvDeviceSpoofSubtitle = findViewById(R.id.tvDeviceSpoofSubtitle)
@@ -835,7 +826,6 @@ class MainActivity : AppCompatActivity() {
         etExposure = findViewById(R.id.etExposure)
         etIso = findViewById(R.id.etIso)
 
-        // Tab 2: GPS Cluster
         cardSpoofGps = findViewById(R.id.cardSpoofGps)
         tvSpoofGpsTitle = findViewById(R.id.tvSpoofGpsTitle)
         swStripGps = findViewById(R.id.swStripGps)
@@ -871,12 +861,10 @@ class MainActivity : AppCompatActivity() {
         swGpsZeroSpeed = findViewById(R.id.swGpsZeroSpeed)
         tvGpsZeroSpeedSubtitle = findViewById(R.id.tvGpsZeroSpeedSubtitle)
 
-        // Tab 2: Gallery Editor Watermark Unlock
         cardUnlockMediaEditorWm = findViewById(R.id.cardUnlockMediaEditorWm)
         swUnlockMediaEditorWm = findViewById(R.id.swUnlockMediaEditorWm)
         tvUnlockMeWmSubtitle = findViewById(R.id.tvUnlockMeWmSubtitle)
 
-        // Tab 3: Extended (4 Collapsible Groups)
         cardExtGroup1 = findViewById(R.id.cardExtGroup1)
         headerExtGroup1 = findViewById(R.id.headerExtGroup1)
         tvExtGroup1Title = findViewById(R.id.tvExtGroup1Title)
@@ -968,7 +956,6 @@ class MainActivity : AppCompatActivity() {
         tvExtRawNoteBody = findViewById(R.id.tvExtRawNoteBody)
         btnResetTab3 = findViewById(R.id.btnResetTab3)
 
-        // Tab 4: Settings
         cardSettingsAppearance = findViewById(R.id.cardSettingsAppearance)
         rowSettingLanguage = findViewById(R.id.rowSettingLanguage)
         tvSettingLanguageValue = findViewById(R.id.tvSettingLanguageValue)
@@ -1353,7 +1340,6 @@ class MainActivity : AppCompatActivity() {
             dockedBottomInset = lastSysBarBottom
         )
 
-        // Hide bottom bar while soft keyboard is raised so editing inputs is unobstructed
         liquidGlassNavBar.visibility = if (imeOpen) View.GONE else View.VISIBLE
 
         liquidGlassNavBar.post {
@@ -1418,7 +1404,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Show Save FAB on Tab 2 (Spoof) and Tab 3 (Extended)
         val showFab = currentTab == TAB_SPOOF || currentTab == TAB_PRIVACY
         fabSave.visibility = if (showFab) View.VISIBLE else View.GONE
 
@@ -1476,7 +1461,6 @@ class MainActivity : AppCompatActivity() {
             val subCardAlpha = (cardAlpha * 0.92f).toInt().coerceIn(52, 238)
             val cardBg = ColorUtils.setAlphaComponent(p.surfaceContainer, cardAlpha)
             val subBg = ColorUtils.setAlphaComponent(p.surfaceContainerHigh, subCardAlpha)
-            // Zero bright white specular glow — clean neutral hairline outline only
             val glassHairline = ColorUtils.setAlphaComponent(p.outlineVariant, if (p.isDark) 210 else 225)
             surfaceCards.forEach { card ->
                 card.setCardBackgroundColor(cardBg)
@@ -1649,8 +1633,6 @@ class MainActivity : AppCompatActivity() {
         )
         secondaryTexts.forEach { it.setTextColor(p.onSurfaceVariant) }
 
-        // Strict 60-30-10: keep Settings value readouts & module version in crisp 30% structural ink/slate
-        // instead of scattering 10% red accent across dozens of static labels
         tvInfoModule.setTextColor(p.onSurface)
         val settingsReadouts = listOf(
             tvSettingLanguageValue, tvSettingThemeValue,
@@ -1813,7 +1795,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun styleTonalButton(btn: MaterialButton, p: ThemePalette) {
-        // Stripe secondary action button: crisp 30% neutral slate fill + 1dp hairline border, zero elevation
         btn.backgroundTintList = ColorStateList.valueOf(p.secondaryContainer)
         btn.setTextColor(p.onSurface)
         btn.strokeWidth = dp(1)
@@ -1823,7 +1804,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun styleOutlinedButton(btn: MaterialButton, p: ThemePalette) {
-        // Stripe ghost/outlined button: neutral hairline border + deep slate ink (no red border clutter)
         btn.setTextColor(p.onSurface)
         btn.strokeWidth = dp(1)
         btn.strokeColor = ColorStateList.valueOf(p.outlineVariant)
@@ -1846,9 +1826,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun styleSectionIcons(p: ThemePalette, translucentGlass: Boolean) {
-        // 60-30-10 Stripe Icon Chips:
-        // - Only the primary Master Switch & active Device Spoof anchor use the 10% brand tint
-        // - All 17 structural section headers use crisp 30% neutral slate surface + hairline border
         val primaryAccentIconIds = listOf(
             R.id.ivMasterIcon,
             R.id.ivHomeStatusIcon,
@@ -1978,7 +1955,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        // Tab 1: Home
         btnHomeIntegrityGithub.setOnClickListener {
             openExternalUrl(BuildConfig.OFFICIAL_REPO_URL)
         }
@@ -2027,7 +2003,6 @@ class MainActivity : AppCompatActivity() {
             navigateToSpoofCard(cardSpoofGps)
         }
 
-        // Tab 2: Spoof (Device & Optical)
         swDeviceSpoof.setOnCheckedChangeListener { _, isChecked ->
             layoutDeviceSpoofFields.visibility = if (isChecked) View.VISIBLE else View.GONE
             if (!isBindingUi) {
@@ -2087,7 +2062,6 @@ class MainActivity : AppCompatActivity() {
             showSaveCustomPresetDialog()
         }
 
-        // Tab 2: GPS & Watermark Location Cluster
         swStripGps.setOnCheckedChangeListener { _, _ ->
             updateWatermarkLocationUi()
             if (!isBindingUi) updateHomeSummary()
@@ -2151,7 +2125,6 @@ class MainActivity : AppCompatActivity() {
             showGpsProcessingMethodPicker()
         }
 
-        // Tab 3: Hardware Scanner, Collapsible Headers & Watchers
         btnRescanHardware.setOnClickListener {
             triggerHardwareCameraScan(userInitiated = true)
         }
@@ -2207,12 +2180,10 @@ class MainActivity : AppCompatActivity() {
             showResetTab3Dialog()
         }
 
-        // Save FAB
         fabSave.setOnClickListener {
             saveConfigFromUiAndRestartCamera()
         }
 
-        // Tab 4: Settings
         rowSettingLanguage.setOnClickListener {
             showLanguagePicker()
         }
@@ -2332,8 +2303,6 @@ class MainActivity : AppCompatActivity() {
             openExternalUrl("${BuildConfig.OFFICIAL_REPO_URL}/blob/main/LICENSE")
         }
     }
-
-    // ==================== Hardware Camera Scanner & Watermark Focal Mode ====================
 
     private fun initHardwareCameraProfile() {
         val localPrefs = createDeviceProtectedStorageContext()
@@ -2488,8 +2457,6 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ==================== Collapsible Groups & Extended Tab Live Preview ====================
-
     private fun toggleCollapsibleGroup(groupIdx: Int) {
         if (groupIdx !in extGroupExpanded.indices) return
         extGroupExpanded[groupIdx] = !extGroupExpanded[groupIdx]
@@ -2539,7 +2506,6 @@ class MainActivity : AppCompatActivity() {
         val manualLensMake = etExtLensMake.text?.toString().orEmpty().trim()
         val manualLensModel = etExtLensModel.text?.toString().orEmpty().trim()
 
-        // Live Auto-Lens status preview in Group 1 (backed by unified OpticsResolver)
         val cfgSnapshot = buildConfigFromUi()
         val deviceSpoofOn = cfgSnapshot.deviceSpoofEnabled
         val body = if (deviceSpoofOn) LensCatalogRepository.resolveCameraBody(make, model) else null
@@ -2650,7 +2616,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Group 1 badge
         val g1CustomCount = listOf(
             etExtLensMake, etExtLensModel, etExtLensSpec,
             etExtLensSerial, etExtBodySerial, etExtSoftware
@@ -2670,7 +2635,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Group 2 badge
         val g2CustomCount = listOf(
             etExtArtist, etExtCopyright, etExtCameraOwner, etExtImageDesc, etExtUserComment
         ).count { !it.text.isNullOrBlank() }
@@ -2682,7 +2646,6 @@ class MainActivity : AppCompatActivity() {
             styleMiniBadge(tvExtGroup2Badge, active = false)
         }
 
-        // Group 3 badge (7 physical anti-check toggles)
         val g3ActiveCount = listOf(
             swExtSyncAperture, swExtSyncShutter, swExtSyncFocal,
             swExtSyncDigitalZoomReset, swExtSyncSensitivity,
@@ -2691,7 +2654,6 @@ class MainActivity : AppCompatActivity() {
         tvExtGroup3Badge.text = getString(R.string.ext_badge_sync_count, g3ActiveCount)
         styleMiniBadge(tvExtGroup3Badge, active = g3ActiveCount > 0)
 
-        // Group 4 badge
         val g4TextCount = listOf(etExtMaxAperture, etExtExposureComp, etExtDigitalZoom)
             .count { !it.text.isNullOrBlank() }
         val g4DropdownCount = captureDropdownRows.values.count { it.selectedValue != SpoofConfig.OPT_KEEP }
@@ -2726,8 +2688,6 @@ class MainActivity : AppCompatActivity() {
         updateExtendedTabPreviewsAndBadges()
         updateHomeSummary()
     }
-
-    // ==================== GPS Quick Helpers ====================
 
     private fun showSampleGpsPlacePicker() {
         val isEn = (CamExifApp.getUiPrefs(this).getString(CamExifApp.KEY_LANGUAGE, CamExifApp.LANG_VI)
@@ -2801,8 +2761,6 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ==================== Integrity & External Links ====================
-
     private fun updateIntegrityBadgeStyle(p: ThemePalette) {
         when (integrityReport.status) {
             IntegrityStatus.OFFICIAL -> {
@@ -2849,8 +2807,6 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.toast_open_url_failed, Toast.LENGTH_SHORT).show()
         }
     }
-
-    // ==================== Liquid Glass & Custom Background Helpers ====================
 
     private fun updateLiquidGlassControlsEnabled(enabled: Boolean) {
         val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -3103,8 +3059,6 @@ class MainActivity : AppCompatActivity() {
         applySurfaceAndCardAppearance()
         Toast.makeText(this, R.string.toast_custom_bg_removed, Toast.LENGTH_SHORT).show()
     }
-
-    // ==================== Settings Pickers & Diagnostics ====================
 
     private fun showLanguagePicker() {
         val uiPrefs = CamExifApp.getUiPrefs(this)
@@ -3472,8 +3426,6 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ==================== Pre-flight Check & Service Status ====================
-
     private fun showPreflightCheckDialog(autoDismissWhenAllOk: Boolean) {
         preflightDialog?.dismiss()
         preflightAutoDismissed = !autoDismissWhenAllOk
@@ -3665,8 +3617,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== Config Load / Save / Camera Restart ====================
-
     private fun bindTab3FieldsFromConfig(cfg: SpoofConfig) {
         swExtAutoFlagshipLens.isChecked = cfg.extAutoFlagshipLens
         swExtApplyFrontCamera.isChecked = cfg.extApplyFrontCamera
@@ -3731,7 +3681,6 @@ class MainActivity : AppCompatActivity() {
         val clampedIso = SpoofConfig.parseClampedIso(cfg.iso)?.toString() ?: cfg.iso
         etIso.setText(clampedIso)
 
-        // Tab 2 GPS Cluster
         swStripGps.isChecked = cfg.stripGps
         selectedWmLocMode = cfg.resolvedWatermarkLocationMode()
         selectedWmLocDetail = cfg.resolvedWatermarkLocationDetail()
@@ -3750,7 +3699,6 @@ class MainActivity : AppCompatActivity() {
         swGpsZeroSpeed.isChecked = cfg.gpsZeroSpeed
         swUnlockMediaEditorWm.isChecked = cfg.unlockMediaEditorWatermarks
 
-        // Tab 3 Extended
         bindTab3FieldsFromConfig(cfg)
 
         isBindingUi = false
@@ -3775,7 +3723,6 @@ class MainActivity : AppCompatActivity() {
             customWatermarkText = etCustomWm.text?.toString().orEmpty().trim(),
             stripXiaomiTags = swStripXiaomi.isChecked,
 
-            // Tab 2 GPS
             stripGps = swStripGps.isChecked,
             watermarkLocationMode = selectedWmLocMode.key,
             watermarkLocationDetail = if (chipWmLocationShort.isChecked) {
@@ -3792,7 +3739,6 @@ class MainActivity : AppCompatActivity() {
             gpsSyncUtcTime = swGpsSyncUtc.isChecked,
             gpsZeroSpeed = swGpsZeroSpeed.isChecked,
 
-            // Tab 2 Optical & Gallery Editor Watermark Unlock
             customOpticalEnabled = swCustomOptical.isChecked,
             hideWatermarkExif = switchHideWtmExif.isChecked,
             unlockMediaEditorWatermarks = swUnlockMediaEditorWm.isChecked,
@@ -3809,7 +3755,6 @@ class MainActivity : AppCompatActivity() {
                 SpoofConfig.parseClampedIso(rawIso)?.toString() ?: rawIso
             },
 
-            // Tab 3 Group 1: Lens & Body
             extAutoFlagshipLens = swExtAutoFlagshipLens.isChecked,
             extApplyFrontCamera = swExtApplyFrontCamera.isChecked,
             extWatermarkFocalMode = selectedWmFocalMode.key,
@@ -3820,14 +3765,12 @@ class MainActivity : AppCompatActivity() {
             extBodySerial = etExtBodySerial.text?.toString().orEmpty().trim(),
             extSoftware = etExtSoftware.text?.toString().orEmpty().trim(),
 
-            // Tab 3 Group 2: Author & Copyright
             extArtist = etExtArtist.text?.toString().orEmpty().trim(),
             extCopyright = etExtCopyright.text?.toString().orEmpty().trim(),
             extCameraOwner = etExtCameraOwner.text?.toString().orEmpty().trim(),
             extImageDescription = etExtImageDesc.text?.toString().orEmpty().trim(),
             extUserComment = etExtUserComment.text?.toString().orEmpty().trim(),
 
-            // Tab 3 Group 3: Auto-Sync Anti-Check
             extSyncAperture = swExtSyncAperture.isChecked,
             extSyncShutter = swExtSyncShutter.isChecked,
             extSyncFocal = swExtSyncFocal.isChecked,
@@ -3836,7 +3779,6 @@ class MainActivity : AppCompatActivity() {
             extSyncBrightness = swExtSyncBrightness.isChecked,
             extSyncDatetimeSubsec = swExtSyncDatetime.isChecked,
 
-            // Tab 3 Group 4: Secondary Capture & Lighting
             extMaxAperture = etExtMaxAperture.text?.toString().orEmpty().trim(),
             extExposureProgram = readCaptureDropdownValue(SpoofConfig.KEY_EXT_EXPOSURE_PROGRAM),
             extExposureMode = readCaptureDropdownValue(SpoofConfig.KEY_EXT_EXPOSURE_MODE),
@@ -3932,8 +3874,6 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    // ==================== Previews, Focal Mode & Presets ====================
-
     private fun applyHomeSummaryAppearance(cfg: SpoofConfig, isDedicatedCamera: Boolean) {
         val customBgGlass = hasActiveCustomBackground() && isLiquidGlassEnabled()
         val subCardAlpha = if (customBgGlass) {
@@ -3944,8 +3884,6 @@ class MainActivity : AppCompatActivity() {
             255
         }
 
-        // Stripe 60-30-10 summary sub-card: clean 30% neutral slate surface + hairline border,
-        // with a focused 10% brand accent icon & deep ink typography (no huge red/pink block)
         val neutralSubBg = if (customBgGlass) {
             ColorUtils.setAlphaComponent(palette.surfaceContainerHigh, subCardAlpha)
         } else {
@@ -4003,7 +3941,6 @@ class MainActivity : AppCompatActivity() {
         val activeBadgeStroke = ColorUtils.setAlphaComponent(palette.statusActiveFg, 72)
         val inactiveBadgeStroke = ColorUtils.setAlphaComponent(palette.statusInactiveFg, 80)
 
-        // 1. Fake Spoof Device (Phông bạt) card
         if (cfg.enabled) {
             tvHomeMasterBadge.text = getString(R.string.home_status_badge_on)
             tvHomeMasterBadge.setTextColor(palette.statusActiveFg)
@@ -4023,7 +3960,6 @@ class MainActivity : AppCompatActivity() {
         }
         applyHomeSummaryAppearance(cfg, cameraBody != null)
 
-        // 2. Optical & Auto-Lens Status card
         val autoLensActive = cfg.extAutoFlagshipLens &&
             cfg.extLensMake.isBlank() &&
             cfg.extLensModel.isBlank() &&
@@ -4084,7 +4020,6 @@ class MainActivity : AppCompatActivity() {
             tvHomeOpticalDetail.text = getString(R.string.home_optical_detail_off)
         }
 
-        // 3. Separate GPS Status card
         when {
             cfg.stripGps -> {
                 tvHomeGpsBadge.text = getString(R.string.home_gps_badge_strip)

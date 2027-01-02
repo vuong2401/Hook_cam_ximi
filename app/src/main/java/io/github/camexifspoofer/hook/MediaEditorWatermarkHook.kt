@@ -55,7 +55,6 @@ object MediaEditorWatermarkHook {
     private const val K_WM_SCALE_FLD = "me_dex_wm_scale_fld"
     private const val K_WM_TEXT_FLD = "me_dex_wm_text_fld"
 
-    // Local Pendant Leica logo strip targets cache keys
     private const val K_EXIF_CLS = "me_dex_exif_cls"
     private const val K_EXIF_GET_MTH = "me_dex_exif_get_mth"
     private const val K_IMG_ELEM_CLS = "me_dex_img_elem_cls"
@@ -73,7 +72,6 @@ object MediaEditorWatermarkHook {
     private const val K_RD_TPL_FLD = "me_dex_rd_tpl_fld"
     private const val K_TPL_NAME_FLD = "me_dex_tpl_name_fld"
 
-    // Unlock watermark targets cache keys
     private const val K_CLOUD_FILTER_CLS = "me_dex_cloud_filter_cls"
     private const val K_CLOUD_FILTER_MTH = "me_dex_cloud_filter_mth"
     private const val K_CLOUD_ITEM_ID_FLD = "me_dex_cloud_item_id_fld"
@@ -96,7 +94,6 @@ object MediaEditorWatermarkHook {
     private const val K_VERIFY_OK_CLS = "me_dex_verify_ok_cls"
     private const val K_VERIFY_OK_FLD = "me_dex_verify_ok_fld"
 
-    // Check-in / Punch-card Cloud Watermark wrap & localization targets cache keys
     private const val K_CI_ITEM_CLS = "me_dex_ci_item_cls"
     private const val K_CI_ITEM_CFG_MTH = "me_dex_ci_item_cfg_mth"
     private const val K_CI_ITEM_SET_LOC_MTH = "me_dex_ci_item_set_loc_mth"
@@ -425,8 +422,7 @@ object MediaEditorWatermarkHook {
                 }
             } ?: false
 
-            // Hook E & F (optional): Strip hardcoded XIAOMI drawable logo in Local Pendant Leica templates
-            // (leica_2, leica_3, leica_7, leica_8, leica_9, leica_10) and clean up adjacent model TextElement
+            // Hook E & F: strip hardcoded xiaomi_logo in Local Pendant Leica (leica_2/3/7/8/9/10) & refit TextElement.
             core.localLogo?.let { localLogo ->
                 hookedLocalImgLogo = tryHook(localLogo.imgElemRenderMethod) { chain ->
                     val thisObj = chain.thisObject
@@ -482,7 +478,6 @@ object MediaEditorWatermarkHook {
                         } ?: return@tryHook ret
                         val renderData = chain.args.getOrNull(3)
 
-                        // Replace hardcoded "Xiaomi Civi 3/4/5" model text if present in a local TextElement
                         val curText = tv.text?.toString().orEmpty()
                         if (curText.isNotEmpty() && HARDCODED_CIVI_MODEL_REGEX.containsMatchIn(curText)) {
                             runCatching {
@@ -677,7 +672,6 @@ object MediaEditorWatermarkHook {
             }
         } ?: false
 
-        // Hook U3: Scoped device capability flags (active ONLY during U2 / U4)
         var hookedFlags = 0
         unlock.ntLeicaMethod?.let { m ->
             if (tryHook(m) { chain ->
@@ -942,7 +936,6 @@ object MediaEditorWatermarkHook {
                 continue
             }
 
-            // Union-Find over indices 0 until n to cluster twin length variants within the same group
             val parent = IntArray(n) { it }
             fun find(x: Int): Int {
                 var cur = x
@@ -967,7 +960,6 @@ object MediaEditorWatermarkHook {
                 if (prev != null) union(prev, i)
             }
 
-            // 2. Immediately adjacent ranged items with contiguous non-overlapping length ranges and same type
             for (i in 0 until n - 1) {
                 val ra = ranges[i] ?: continue
                 val rb = ranges[i + 1] ?: continue
@@ -984,7 +976,6 @@ object MediaEditorWatermarkHook {
 
             val keepFlags = BooleanArray(n) { idx -> ranges[idx] == null }
 
-            // Track indices of ranged items that naturally match effectiveLen (for singleton cross-check)
             val matchingRangedIndices = ArrayList<Int>()
             for (i in 0 until n) {
                 val r = ranges[i] ?: continue
@@ -994,7 +985,6 @@ object MediaEditorWatermarkHook {
             }
 
             for ((_, memberIndices) in clusters) {
-                // Always keep any item explicitly present in original exceptFilterWatermarkIds
                 var hasOrigKeep = false
                 for (idx in memberIndices) {
                     val id = ids[idx]
@@ -1018,7 +1008,6 @@ object MediaEditorWatermarkHook {
                             }.thenBy { it }
                         )
                     } else {
-                        // Fallback when device name exceeds all ranges (or below all): keep single closest variant
                         memberIndices.minWith(
                             compareBy<Int> { idx -> lengthRangeDistance(effectiveLen, ranges[idx]!!) }
                                 .thenByDescending { idx -> ranges[idx]!!.second }
@@ -1033,9 +1022,6 @@ object MediaEditorWatermarkHook {
                     if (effectiveLen > r.first && effectiveLen <= r.second) {
                         keepFlags[idx] = true
                     } else {
-                        // Drop singleton only if another matching ranged item in the same group covers
-                        // the complementary disjoint range of the same watermark/render type;
-                        // otherwise rescue it so standalone restricted templates never disappear.
                         val hasMatchingComplement = matchingRangedIndices.any { other ->
                             other != idx &&
                                 typeKeys[other] == typeKeys[idx] &&
@@ -1247,7 +1233,6 @@ object MediaEditorWatermarkHook {
         cl: ClassLoader,
         cachePrefs: SharedPreferences?
     ): ResolvedMediaEditorTargets {
-        // Tier 1: Fingerprint-validated RemotePreferences cache
         if (cachePrefs != null && identity.fingerprint.isNotEmpty()) {
             val cachedFp = runCatching { cachePrefs.getString(K_FP, null) }.getOrNull()
             if (cachedFp == identity.fingerprint) {
@@ -1255,7 +1240,6 @@ object MediaEditorWatermarkHook {
             }
         }
 
-        // Tier 2: Strict verified reflection fast-path
         val fastCore = tryFastPathCore(cl)
         val fastUnlock = tryFastPathUnlock(cl)
         val fastCheckIn = tryFastPathCheckIn(cl)
@@ -1265,7 +1249,6 @@ object MediaEditorWatermarkHook {
             return resolved
         }
 
-        // Tier 3: DexKit dynamic fallback
         val scanned = scanWithDexKit(apkPath, cl, fastCore, fastUnlock, fastCheckIn)
         val finalResolved = ResolvedMediaEditorTargets(
             core = fastCore ?: scanned.core,
@@ -1855,7 +1838,6 @@ object MediaEditorWatermarkHook {
         val wmTextField = resolveWmTextField(wmTextBaseCls)
         val wmScaleField = resolveWmTextScaleField(wmTextBaseCls, wmModelCls)
 
-        // 4. Optional Local Pendant Leica logo strip (ImageElement + TextElement + WatermarkRenderData)
         val localLogo = runCatching { scanLocalLogoWithDexKit(bridge, cl, exifCls, auxCls) }.getOrNull()
 
         return CoreTargets(
@@ -2055,8 +2037,7 @@ object MediaEditorWatermarkHook {
                         md.usingFields.any { it.field.declaredClassName == rtClsName }
                     }.getOrDefault(false)
 
-                    // Select i() [Xiaomi -> callsLeica], g() [Victoria -> !readsBuild], h() [Disney 3 -> readsRt]
-                    // Explicitly exclude c() [POCO] and e() [Redmi] which read Build directly without calling leica
+                    // Hook i()/g()/h() capability flags only; never hook c() [POCO] or e() [Redmi].
                     if (callsLeica || !readsBuild || readsRt) {
                         ntTrueFlagMethods.add(m)
                     }
@@ -2805,8 +2786,6 @@ object MediaEditorWatermarkHook {
             ?.apply { isAccessible = true }
     }
 
-    // ==================== Hardcoded Civi / Disney Model Text Replacement ====================
-
     private fun replaceHardcodedCiviString(source: String, modelName: String): String? {
         val cleanModel = modelName.trim()
         if (cleanModel.isEmpty()) return null
@@ -2924,7 +2903,6 @@ object MediaEditorWatermarkHook {
             val lastApplied = lastAppliedHardcodedModelTextMap[v]
             val sourceText = if (trackedOrig != null) {
                 if (cur != trackedOrig && cur != lastApplied) {
-                    // Respect user manual edits
                     originalHardcodedModelTextMap.remove(v)
                     lastAppliedHardcodedModelTextMap.remove(v)
                     restoreCheckInScale(v, ci.wmTextScaleField)
@@ -2985,8 +2963,6 @@ object MediaEditorWatermarkHook {
         return (candidates.singleOrNull() ?: candidates.firstOrNull { it.name == "F" })
             ?.apply { isAccessible = true }
     }
-
-    // ==================== Check-in / Punch-card Cloud Watermark Fixes ====================
 
     private fun installCheckInHooks(
         ci: CheckInTargets,
@@ -3147,12 +3123,7 @@ object MediaEditorWatermarkHook {
         return result
     }
 
-    /**
-     * Strictly matches ONLY the 3 Check-in / Punch-card Cloud Watermarks (Red Calendar Card,
-     * Blue Check-in Card, Clean Clock): requires BOTH a WmLocationView AND either a non-lunar
-     * WmTimeView with Chinese month/weekday pattern (`月` or unquoted `E`) or a check-in title
-     * containing `打卡`. Never matches Leica, Film, Holidays/Lunar, Sports, Car, Disney, etc.
-     */
+    // Match ONLY the 3 Check-in Cloud Watermarks (WmLocationView + CN weekday/month WmTimeView or 打卡 title).
     private fun isTargetCheckInWatermark(wmData: Any?, ci: CheckInTargets): Boolean {
         if (wmData == null) return false
         val views = collectViewsFromWmData(wmData, ci)
@@ -3247,7 +3218,6 @@ object MediaEditorWatermarkHook {
         if (paint.measureText(candidate + ellipsis) <= maxWidthF) {
             return candidate + ellipsis
         }
-        // First try trimming by word boundaries so Vietnamese words are never split mid-word
         while (candidate.isNotEmpty()) {
             val lastSpace = candidate.lastIndexOf(' ')
             if (lastSpace <= 0) break
@@ -3291,7 +3261,6 @@ object MediaEditorWatermarkHook {
                 val lastApplied = lastAppliedCheckInTextMap[v]
                 val sourceText = if (trackedOrig != null) {
                     if (cur != trackedOrig && cur != lastApplied) {
-                        // User manually customized this text: respect user input and stop overriding
                         originalCheckInTextMap.remove(v)
                         lastAppliedCheckInTextMap.remove(v)
                         restoreCheckInScale(v, ci.wmTextScaleField)
@@ -3850,7 +3819,6 @@ object MediaEditorWatermarkHook {
         }.getOrNull() ?: return null
         val dataCls = rendererDrawMethod.parameterTypes.getOrNull(3) ?: return null
 
-        // 4. WaterMarkConfig (Lom0/a), layout wrapper (Lrm0/b), WatermarkLayout (Lum0/h)
         val getLayoutCfgData = bridge.findMethod {
             matcher {
                 declaredClass = dataCls.name
@@ -3881,7 +3849,6 @@ object MediaEditorWatermarkHook {
             !Modifier.isStatic(it.modifiers) && List::class.java.isAssignableFrom(it.type)
         }?.apply { isAccessible = true } ?: return null
 
-        // 5. WatermarkItem (Lcom/xiaomi/cam/watermark/a): Z, a0, o
         val setLocTypeData = bridge.findMethod {
             matcher {
                 usingStrings("setLocationAddressType: ")

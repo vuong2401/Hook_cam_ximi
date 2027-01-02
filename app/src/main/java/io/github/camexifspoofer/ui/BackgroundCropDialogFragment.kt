@@ -42,10 +42,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
-/**
- * Full-screen edge-to-edge DialogFragment hosting CropImageView with Cancel, Reset, and Apply controls.
- * Avoids adding an extra Activity in AndroidManifest.xml.
- */
 class BackgroundCropDialogFragment : DialogFragment() {
 
     companion object {
@@ -137,7 +133,6 @@ class BackgroundCropDialogFragment : DialogFragment() {
             )
         }
 
-        // Full-screen crop canvas
         cropImageView = CropImageView(ctx).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -147,7 +142,6 @@ class BackgroundCropDialogFragment : DialogFragment() {
         }
         root.addView(cropImageView)
 
-        // Initial decode spinner
         loadingSpinner = ProgressBar(ctx).apply {
             isIndeterminate = true
             indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
@@ -155,7 +149,6 @@ class BackgroundCropDialogFragment : DialogFragment() {
         }
         root.addView(loadingSpinner)
 
-        // Top overlay bar (Cancel / Title / Reset)
         val topBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -219,7 +212,6 @@ class BackgroundCropDialogFragment : DialogFragment() {
         topBar.addView(btnReset)
         root.addView(topBar)
 
-        // Bottom overlay bar (Hint + Material 3 Pill Apply button)
         val bottomBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -288,7 +280,6 @@ class BackgroundCropDialogFragment : DialogFragment() {
         bottomBar.addView(applyHost)
         root.addView(bottomBar)
 
-        // Apply edge-to-edge system bar & display cutout insets
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()

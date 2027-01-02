@@ -12,10 +12,10 @@ import java.security.MessageDigest
 import java.util.Locale
 
 enum class IntegrityStatus {
-    OFFICIAL,             // Khớp packageName + khớp chữ ký SHA-256 chính chủ
-    SELF_BUILT_OR_DEBUG,  // Bản debug hoặc tự build từ source (chưa nhúng OFFICIAL_SIGNING_SHA256)
-    TAMPERED_PACKAGE,     // Bị đổi packageName khỏi io.github.camexifspoofer
-    UNOFFICIAL_SIGNATURE  // Bản release có OFFICIAL_SIGNING_SHA256 nhưng chữ ký thực tế sai khác (repack/mod)
+    OFFICIAL,
+    SELF_BUILT_OR_DEBUG,
+    TAMPERED_PACKAGE,
+    UNOFFICIAL_SIGNATURE
 }
 
 data class IntegrityReport(

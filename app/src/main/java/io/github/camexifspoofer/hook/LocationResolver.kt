@@ -47,17 +47,7 @@ data class ResolvedWatermarkLocation(
         if (detail == WatermarkLocationDetail.SHORT) shortAddress else fullAddress
 }
 
-/**
- * Zero-blocking 4-tier international watermark location resolver:
- * 0. Spatial RAM Cache (LRU 16, TTL 30m, 50m FULL / 250m SHORT) + Persistent Disk Cache (24h, max 10, epoch-synced)
- * 1. Google Maps via android.location.Geocoder (explicit vi_VN / en locale; auto-bypasses CN Metok)
- * 2. ArcGIS World Geocoder (free, no key; street + 2-tier 2025 Vietnam admin accuracy)
- * 3. OpenStreetMap Nominatim reverse geocoding (zoom=18 & strict Vietnam ISO3166-2-lvl4/state validation)
- * 4. BigDataCloud Free Reverse Geocode (fast admin-level safety net)
- * 5. Offline DMS coordinates fallback (guarantees zero UI freeze and zero CJK leakage)
- *
- * Security rule: Never log raw lat/lng, URLs with coordinates, or real street addresses.
- */
+// Zero-blocking (0ms Main Thread) 4-tier watermark geocoder; NEVER log raw coordinates or street addresses.
 object LocationResolver {
     private const val TAG = "CamExifSpoofer"
     private const val CACHE_FILE_NAME = "camexif_location_cache.json"
@@ -315,11 +305,6 @@ object LocationResolver {
         isCameraForeground.set(foreground)
     }
 
-    /**
-     * Synchronizes with [SpoofConfig.locationCacheEpoch]. When the user taps "Save & Apply"
-     * in CamExifSpoofer, the epoch bumps and this immediately wipes stale RAM/Disk entries
-     * and resets provider backoff timers so the next geocode fetches fresh results.
-     */
     fun syncCacheEpoch(context: Context?, epoch: Long) {
         rememberContext(context)
         if (epoch <= 0L) return
@@ -328,9 +313,6 @@ object LocationResolver {
         if (!activeCacheEpoch.compareAndSet(prev, epoch)) return
         val diskDone = diskLoadFuture.get()?.isDone == true
         val diskEpoch = loadedDiskEpoch.get()
-        // Only perform an active clear when transitioning from a previous live epoch in this process,
-        // OR when disk cache already finished loading from a different/unknown epoch.
-        // If disk load is still in flight, loadDiskCacheInternal() validates against activeCacheEpoch itself.
         val shouldClear = prev > 0L || (diskDone && diskEpoch != epoch)
         if (!shouldClear) return
         synchronized(cacheLock) {
@@ -654,7 +636,6 @@ object LocationResolver {
             waitForDiskCacheLoadBriefly()
         }
 
-        // Branch 1: Instant Spatial RAM / Disk Cache lookup (< 0.1ms), zero network & zero Metok
         // Disallow 24h stale disk entries on BG thread (capture) so photos resolve fresh locations.
         val hit = findBestSpatialEntry(
             lat = lat,
@@ -696,7 +677,6 @@ object LocationResolver {
             return findFallbackOrDms(lat, lng, lang, detail, dms, movingFast)
         }
 
-        // Branch 2b: Background thread -> join/start Single-Flight with bounded 2200ms wait
         val flightKey = buildFlightKey(lat, lng, lang, detail)
         val nowElapsed = elapsedRealtimeMsProvider()
         val backoffUntil = negativeBackoffUntil[flightKey] ?: 0L
@@ -789,7 +769,6 @@ object LocationResolver {
                     return@execute
                 }
 
-                // Re-check cache in case a neighboring bucket resolved milliseconds earlier
                 val freshHit = findBestSpatialEntry(
                     lat = lat,
                     lng = lng,
@@ -852,8 +831,6 @@ object LocationResolver {
     ): ResolvedWatermarkLocation? {
         fun remainingMs(): Long = deadlineElapsedMs - elapsedRealtimeMsProvider()
 
-        // Tier 1: Google Maps via android.location.Geocoder (auto-skipped on CN Metok or repeated timeouts)
-        // Use the same quality gate for both SHORT and FULL so both modes always share the exact same provider.
         var briefGmsFallback: ResolvedWatermarkLocation? = null
         if (context != null && shouldTryGmsGeocoder(mode)) {
             val gmsBudget = remainingMs().coerceAtMost(GMS_TIMEOUT_MS)
@@ -866,7 +843,6 @@ object LocationResolver {
             }
         }
 
-        // Tier 2: ArcGIS World Geocoder (street-level + accurate 2-tier 2025 Vietnam boundaries)
         var briefArcGisFallback: ResolvedWatermarkLocation? = null
         val remAfterGms = remainingMs()
         if (remAfterGms < NETWORK_MIN_REMAINING_BUDGET_MS && briefGmsFallback != null) {
@@ -880,7 +856,6 @@ object LocationResolver {
             }
         }
 
-        // Tier 3: OpenStreetMap Nominatim (strict Vietnam ISO3166-2-lvl4/state integrity validation)
         val remAfterArcGis = remainingMs()
         if (remAfterArcGis < NETWORK_MIN_REMAINING_BUDGET_MS &&
             (briefArcGisFallback != null || briefGmsFallback != null)
@@ -891,7 +866,6 @@ object LocationResolver {
             resolveViaNominatim(lat, lng, mode, dms, remAfterArcGis)?.let { return it }
         }
 
-        // Tier 4: BigDataCloud Free Reverse Geocode (fast admin-level safety net)
         val remAfterNom = remainingMs()
         if (remAfterNom < NETWORK_MIN_REMAINING_BUDGET_MS &&
             (briefArcGisFallback != null || briefGmsFallback != null)
@@ -902,7 +876,6 @@ object LocationResolver {
             resolveViaBigDataCloud(lat, lng, mode, dms, remAfterNom)?.let { return it }
         }
 
-        // Tier 5: Valid brief network result before degrading to raw DMS
         return briefArcGisFallback ?: briefGmsFallback
     }
 
@@ -1233,8 +1206,6 @@ object LocationResolver {
                 if (entry.lang != lang) continue
                 if (entry.detail != detail && entry.detail != WatermarkLocationDetail.FULL) continue
 
-                // Any entry loaded from disk triggers a silent background refresh on fresh Camera launch
-                // (e.g. after force-stop), while keeping Main Thread instant (0ms) on the first frame.
                 val needsRefresh = entry.fromDisk
                 if (!allowDiskStale && needsRefresh) continue
 
@@ -1257,7 +1228,6 @@ object LocationResolver {
             }
 
             if (bestKey != null && bestEntry != null) {
-                // Touch LRU order
                 spatialCache[bestKey]
                 return SpatialLookupHit(bestEntry, bestNeedsRefresh)
             }
@@ -1477,9 +1447,7 @@ object LocationResolver {
                 return null
             }
 
-            // Reject CN ROM / Baidu / Metok transliterated unaccented Latin (e.g. "Ha Noi, Viet Nam") in AUTO_VI.
-            // Restrict to Vietnam bounding box so overseas addresses without Vietnamese diacritics do not falsely
-            // blacklist GMS for 10 minutes.
+            // Reject CN Metok unaccented Latin in AUTO_VI (restricted to VN bbox so foreign names do not blacklist GMS).
             if (mode == WatermarkLocationMode.AUTO_VI && isInVietnamBounds(lat, lng) && !hasVietnameseDiacritics(full)) {
                 skipGmsForViUntilElapsed.set(elapsedRealtimeMsProvider() + METOK_SKIP_DURATION_MS)
                 return null
@@ -1655,9 +1623,7 @@ object LocationResolver {
 
             if (isVietnam) {
                 addUnique(street)
-                // In 2025 Vietnam ArcGIS data, City holds the updated 2-tier ward/commune (e.g. "Như Quỳnh",
-                // "Hoàn Kiếm", "Xuân Hương-Đà Lạt") while Region holds the province/municipality.
-                // Skip Neighborhood when City is already distinct from Region to avoid duplicate/legacy prefixes.
+                // ArcGIS 2025 VN: City holds 2-tier ward/commune and Region holds province; skip duplicate Neighborhood.
                 val hasDistinctCity = !city.isNullOrBlank() &&
                     (region == null || !normalizeVietnamProvinceName(city).equals(normalizeVietnamProvinceName(region), ignoreCase = true))
                 if (hasDistinctCity) {
@@ -1701,8 +1667,6 @@ object LocationResolver {
 
             if (containsCjk(short)) return null
 
-            // On Vietnam points where ArcGIS lacks the ward (City == Region, e.g. HCMC Cathedral),
-            // mark as brief so Nominatim/BigDataCloud can supply the ward name first.
             val missingVnWard = isVietnam && !short.contains(',')
             GmsAttempt(
                 result = ResolvedWatermarkLocation(
@@ -1872,10 +1836,7 @@ object LocationResolver {
                 val countryCode = addrObj.optNonBlank("country_code")
                 val isVietnam = countryCode.equals("vn", ignoreCase = true) ||
                     (!country.isNullOrBlank() && VIETNAM_COUNTRY_REGEX.matches(country))
-                // Guard against broken OSM Vietnam province boundaries (missing admin_level=4):
-                // valid VN responses (including all 6 centrally-governed cities) always carry ISO3166-2-lvl4,
-                // state, or province; responses lacking all 3 hallucinate neighboring city/village nodes
-                // (e.g. "QL5, Đồng Tỉnh, Thuận Thành, Việt Nam").
+                // Guard broken OSM VN boundaries: require ISO3166-2-lvl4, state, or province to reject cross-border hallucinations.
                 if (isVietnam) {
                     val hasValidAdmin4 = addrObj.optNonBlank("ISO3166-2-lvl4") != null ||
                         addrObj.optNonBlank("state") != null ||
@@ -1957,7 +1918,6 @@ object LocationResolver {
 
         val parts = clean.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.size < 2) {
-            // No commas: split at the space closest to the midpoint
             val mid = clean.length / 2
             val beforeMid = clean.lastIndexOf(' ', mid).takeIf { it > 8 }
             val afterMid = clean.indexOf(' ', mid).takeIf { it > 0 }
@@ -1969,7 +1929,6 @@ object LocationResolver {
             return clean.substring(0, splitIdx).trim() + "\n" + clean.substring(splitIdx + 1).trim()
         }
 
-        // Balance line lengths across comma-separated segments
         var bestSplit = 1
         var bestDiff = Int.MAX_VALUE
         for (i in 1 until parts.size) {
@@ -2015,7 +1974,6 @@ object LocationResolver {
         val rawParts = rawTrimmed.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
         if (rawParts.isEmpty()) return rawTrimmed
 
-        // 1. Drop trailing country / standalone postal segments
         while (rawParts.size > 1) {
             val tail = rawParts.last()
             val tailNoPostal = cleanSegmentPostalAndPlusCode(tail, postalCode)
@@ -2030,7 +1988,6 @@ object LocationResolver {
             }
         }
 
-        // 2. Clean Plus Codes & postal codes from remaining segments and collapse adjacent duplicates
         val segments = ArrayList<String>(rawParts.size)
         for ((idx, part) in rawParts.withIndex()) {
             val cleaned = cleanSegmentPostalAndPlusCode(
@@ -2051,7 +2008,6 @@ object LocationResolver {
             .filter { it.isNotEmpty() }
             .toSet()
 
-        // 3. Identify province / top-level administrative segment (rightmost non-street segment)
         val provinceIdx = segments.indices.reversed().firstOrNull { idx ->
             val seg = segments[idx]
             !STREET_OR_HIGHWAY_REGEX.containsMatchIn(seg)
@@ -2066,13 +2022,10 @@ object LocationResolver {
                 normCand.equals(province, ignoreCase = true)
         }
 
-        // 4. Filter clean administrative candidates before province
         val beforeProvince = segments.subList(0, provinceIdx)
         val tfTrimmed = thoroughfare?.trim().orEmpty()
         val adminCandidates = beforeProvince.filterIndexed { idx, seg ->
             if (isSameAsProvince(seg)) return@filterIndexed false
-            // If an earlier segment was already the numbered street containing thoroughfare
-            // (e.g. "10 Hàng Bông, Hàng Bông, Hà Nội"), the bare segment after it is the ward.
             val precededBySameStreet = tfTrimmed.isNotEmpty() &&
                 seg.equals(tfTrimmed, ignoreCase = true) &&
                 beforeProvince.subList(0, idx).any { prev ->
@@ -2101,7 +2054,6 @@ object LocationResolver {
             }
         }
 
-        // 5. Structured fallback if full had no ward (e.g. "XX5W+WQ4, Hưng Yên, Việt Nam")
         if (ward == null) {
             val structuredCandidates = if (isVietnam) {
                 listOfNotNull(subLocality, locality, subAdminArea)
@@ -2123,7 +2075,6 @@ object LocationResolver {
             }
         }
 
-        // 6. Keep "Phố ..." / "P. ..." segment if it was the only locality before province (e.g. "Phố Hàng Bông, Hà Nội")
         if (ward == null && isVietnam) {
             ward = beforeProvince.lastOrNull { seg ->
                 !isSameAsProvince(seg) &&
@@ -2133,7 +2084,6 @@ object LocationResolver {
             }
         }
 
-        // 7. International city-only fallback: pair city with adminArea when distinct (e.g. "Wetzlar, Hesse")
         if (ward == null && !isVietnam) {
             val admin = adminArea?.trim()?.let { cleanSegmentPostalAndPlusCode(it, postalCode) }.orEmpty()
             if (admin.isNotEmpty() && !containsCjk(admin) && !isSameAsProvince(admin)) {

@@ -212,7 +212,6 @@ class LogRecorderService : Service() {
                         totalRawLines += rawFirst
                         lastExitCode = exitFirst
 
-                        // If root su failed immediately before stop was requested, retry without root
                         val elapsed = System.currentTimeMillis() - startedAt
                         if (hasRoot && !usedFallback && !stopRequested.get() && elapsed < 1500L && exitFirst != null && exitFirst != 0) {
                             writer.write("[Fallback: root logcat unavailable (exit=$exitFirst), switching to app logcat]\n")
@@ -278,7 +277,6 @@ class LogRecorderService : Service() {
                 }
             }
         } catch (_: Throwable) {
-            // Stream closed during ACTION_STOP
         } finally {
             destroyProcessQuietly(proc)
             activeProcess = null

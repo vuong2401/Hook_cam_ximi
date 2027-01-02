@@ -60,10 +60,7 @@ data class LensSpec(
         return (raw * 100.0).roundToLong() / 100.0
     }
 
-    /**
-     * Formats EXIF 0xA432 LensSpecification as 4 comma-separated unsigned rationals
-     * required by MiuiExifInterface / AndroidX ExifInterface.
-     */
+    // EXIF 0xA432 LensSpecification must be 4 comma-separated unsigned rationals for Lvf/b.
     fun toExifLensSpecification(): String {
         return listOf(minFocal, maxFocal, maxApertureAtMin, maxApertureAtMax)
             .joinToString(",") { toUnsignedRational(it) }
@@ -137,8 +134,6 @@ object LensCatalogRepository {
         "huawei", "honor", "oppo", "oneplus", "realme", "vivo", "iqoo",
         "google", "motorola", "nothing", "asus", "meizu", "nubia", "zte"
     )
-
-    // ==================== Fixed-Lens Camera Definitions ====================
 
     private val FIXED_LEICA_Q_28 = LensSpec(
         lensMake = "LEICA CAMERA AG",
@@ -229,8 +224,6 @@ object LensCatalogRepository {
         priceTier = 155,
         fixedFocal35Override = 40
     )
-
-    // ==================== Interchangeable Flagship Lens Catalogs ====================
 
     private val LEICA_M_LENSES = listOf(
         LensSpec("Leica Camera AG", "Super-Elmar-M 1:3.4/18 ASPH.", 18.0, 18.0, 3.4, priceTier = 430),
@@ -397,17 +390,12 @@ object LensCatalogRepository {
         CameraMount.NONE, CameraMount.FIXED_LENS -> emptyList()
     }
 
-    /**
-     * Resolves dedicated camera body metadata (sensor format, mount, optional fixed lens)
-     * from EXIF Make & Model. Returns null for smartphones or unrecognized devices.
-     */
     fun resolveCameraBody(make: String, model: String): CameraBodySpec? {
         val mk = make.trim().lowercase()
         val md = model.trim()
         val mdu = md.uppercase()
         if (mk.isEmpty() && md.isEmpty()) return null
 
-        // Explicit smartphone exclusion (including Xiaomi 17 Ultra by Leica, etc.)
         if (mk in PHONE_BRANDS ||
             mdu.startsWith("IPHONE") ||
             mdu.startsWith("SM-") ||
@@ -427,7 +415,6 @@ object LensCatalogRepository {
             return null
         }
 
-        // 1. Leica
         if (mk.contains("leica") || mdu.startsWith("LEICA ")) {
             return when {
                 mdu.contains("Q3 43") -> CameraBodySpec(SensorFormat.FULL_FRAME, CameraMount.FIXED_LENS, FIXED_LEICA_Q3_43)
@@ -439,12 +426,10 @@ object LensCatalogRepository {
             }
         }
 
-        // 2. Hasselblad
         if (mk.contains("hasselblad") || mdu.contains("CFV") || mdu.contains("X2D") || mdu.contains("X1D") || mdu.contains("907X")) {
             return CameraBodySpec(SensorFormat.MEDIUM_FORMAT, CameraMount.HASSELBLAD_XCD)
         }
 
-        // 3. Sony
         if (mk == "sony" || mdu.startsWith("ILCE-") || mdu.startsWith("ILME-") || mdu.startsWith("DSC-RX1") || mdu.startsWith("ZV-E")) {
             return when {
                 mdu.contains("RX1") -> CameraBodySpec(SensorFormat.FULL_FRAME, CameraMount.FIXED_LENS, FIXED_SONY_RX1R)
@@ -454,7 +439,6 @@ object LensCatalogRepository {
             }
         }
 
-        // 4. Canon
         if (mk.contains("canon") || mdu.contains("EOS R")) {
             return when {
                 Regex("""\bR(7|10|50|100)\b""").containsMatchIn(mdu) ->
@@ -463,7 +447,6 @@ object LensCatalogRepository {
             }
         }
 
-        // 5. Nikon
         if (mk.contains("nikon") || mdu.startsWith("NIKON Z")) {
             return when {
                 Regex("""Z\s*(30|50|FC)""").containsMatchIn(mdu) ->
@@ -472,7 +455,6 @@ object LensCatalogRepository {
             }
         }
 
-        // 6. Fujifilm
         if (mk.contains("fujifilm") || mdu.startsWith("GFX") || mdu.startsWith("X-") || mdu.startsWith("X100")) {
             return when {
                 mdu.contains("GFX100RF") -> CameraBodySpec(SensorFormat.MEDIUM_FORMAT, CameraMount.FIXED_LENS, FIXED_FUJI_GFX100RF)
@@ -484,7 +466,6 @@ object LensCatalogRepository {
             }
         }
 
-        // 7. Ricoh
         if (mk.contains("ricoh") || mdu.contains("RICOH GR") || mdu == "GR II" || mdu == "GR III" || mdu == "GR IV") {
             return if (mdu.contains("IIIX") || mdu.contains("IVX")) {
                 CameraBodySpec(SensorFormat.APSC_15, CameraMount.FIXED_LENS, FIXED_RICOH_GR_40)
@@ -493,7 +474,6 @@ object LensCatalogRepository {
             }
         }
 
-        // 8. Panasonic Lumix
         if (mk.contains("panasonic") || mk.contains("lumix") || mdu.startsWith("DC-S") || mdu.startsWith("DC-G") || mdu.startsWith("DC-L")) {
             return if (mdu.startsWith("DC-G") || mdu.startsWith("DC-L") || mdu.contains("GH") || mdu.contains("G9")) {
                 CameraBodySpec(SensorFormat.MFT, CameraMount.LUMIX_MFT)
@@ -505,11 +485,6 @@ object LensCatalogRepository {
         return null
     }
 
-    /**
-     * Smart Lens Auto-Matcher:
-     * Selects the highest-tier native flagship lens matching mount, sensor crop,
-     * physical focal length, and mechanical max aperture constraint.
-     */
     fun resolveFlagshipLens(
         make: String,
         model: String,
@@ -522,7 +497,6 @@ object LensCatalogRepository {
         val safeFocal35 = targetFocal35.takeIf { it > 0 } ?: 50
         val desiredPhysical = safeFocal35 / crop
 
-        // 1. Fixed-lens camera bodies (Lock native physical focal + manufacturer-accurate Digital Crop)
         body.fixedLens?.let { fixed ->
             val resolvedPhysical = if (fixed.isPrime) {
                 fixed.minFocal
@@ -566,7 +540,6 @@ object LensCatalogRepository {
             )
         }
 
-        // 2. Interchangeable-lens camera bodies (3-tier Zero-Clamp Aperture-First scoring)
         val catalog = catalogForMount(body.mount)
         if (catalog.isEmpty()) return null
 
@@ -611,7 +584,6 @@ object LensCatalogRepository {
             }
         }
 
-        // Fallback if extreme focal length (e.g. 10mm or 600mm+) falls outside +-15%: pick closest focal distance
         val candidatePool = if (inRangeCandidates.isNotEmpty()) {
             inRangeCandidates
         } else {
@@ -651,7 +623,6 @@ object LensCatalogRepository {
                 val nearPrimes = apertureCompatible.filter { it.isNearClassicPrime }
                 val coveringZooms = apertureCompatible.filter { it.isCoveringZoom }
                 when {
-                    // Classic prime focal length (<= 5% delta): prioritize flagship Prime with highest priceTier
                     nearPrimes.isNotEmpty() -> {
                         nearPrimes.maxWithOrNull(
                             compareBy<ScoredCandidate> { it.lens.priceTier }
@@ -659,7 +630,6 @@ object LensCatalogRepository {
                                 .thenBy { -it.effectiveMaxAperture }
                         )!!
                     }
-                    // Intermediate / continuous-zoom focal length: prioritize fast flagship Zoom covering the focal
                     coveringZooms.isNotEmpty() -> {
                         coveringZooms.maxWithOrNull(
                             compareBy<ScoredCandidate> { it.lens.priceTier }
@@ -667,7 +637,6 @@ object LensCatalogRepository {
                                 .thenBy { -it.focalRelError }
                         )!!
                     }
-                    // Prime-only mount (e.g. Leica M) at intermediate focal: nearest Prime within +-15%
                     else -> {
                         apertureCompatible.maxWithOrNull(
                             compareBy<ScoredCandidate> { -it.focalRelError }
@@ -677,7 +646,6 @@ object LensCatalogRepository {
                     }
                 }
             } else {
-                // Tier 2: Safe physical fallback when no real lens in mount is fast enough (e.g. deep crop f/1.69 at 105mm)
                 candidatePool.minWithOrNull(
                     compareBy<ScoredCandidate> { it.effectiveMaxAperture }
                         .thenByDescending { it.lens.priceTier }
