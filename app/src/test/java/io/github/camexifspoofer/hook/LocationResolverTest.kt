@@ -496,4 +496,222 @@ class LocationResolverTest {
         )
         assertEquals(2, wrapped.split('\n').size)
     }
+
+    @Test
+    fun stripPostalCodesFromFullAddressRemovesVietnamAndInternationalZipCodesSafely() {
+        // Vietnam 5- and 6-digit trailing postal codes (with and without explicit postalCode)
+        assertEquals(
+            "10 Hàng Bông, Hoàn Kiếm, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10 Hàng Bông, Hoàn Kiếm, Hà Nội 100000, Việt Nam"
+            )
+        )
+        assertEquals(
+            "10 Hàng Bông, Hoàn Kiếm, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10 Hàng Bông, Hoàn Kiếm, Hà Nội 100000, Việt Nam",
+                postalCode = "100000"
+            )
+        )
+        assertEquals(
+            "10 Hàng Bông, Hoàn Kiếm, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10 Hàng Bông, Hoàn Kiếm, Hà Nội 10000, Việt Nam"
+            )
+        )
+        assertEquals(
+            "12 Đồng Khởi, Bến Nghé, Thành phố Hồ Chí Minh, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "12 Đồng Khởi, Bến Nghé, Thành phố Hồ Chí Minh 700000, Việt Nam"
+            )
+        )
+
+        // Standalone comma-separated postal segments, hyphens, and parentheses
+        assertEquals(
+            "10 Hàng Bông, Hoàn Kiếm, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10 Hàng Bông, Hoàn Kiếm, Hà Nội, 100000, Việt Nam"
+            )
+        )
+        assertEquals(
+            "10 Hàng Bông, Hoàn Kiếm, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10 Hàng Bông, Hoàn Kiếm, Hà Nội, (100000), Việt Nam"
+            )
+        )
+        assertEquals(
+            "10 Hàng Bông, Hoàn Kiếm, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10 Hàng Bông, Hoàn Kiếm, Hà Nội - 100000, Việt Nam"
+            )
+        )
+        assertEquals(
+            "10 Hàng Bông, Hoàn Kiếm, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10 Hàng Bông, Hoàn Kiếm, Hà Nội (100000), Việt Nam"
+            )
+        )
+
+        // International formats: US, US ZIP+4, Japan, Germany/France, UK, Australia, Singapore
+        assertEquals(
+            "1600 Amphitheatre Pkwy, Mountain View, CA, USA",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "1600 Amphitheatre Pkwy, Mountain View, CA 94043, USA"
+            )
+        )
+        assertEquals(
+            "1600 Amphitheatre Pkwy, Mountain View, CA, USA",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "1600 Amphitheatre Pkwy, Mountain View, CA 94043-1351, USA"
+            )
+        )
+        assertEquals(
+            "1-1 Chiyoda, Chiyoda-ku, Tokyo, Japan",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "1-1 Chiyoda, Chiyoda-ku, Tokyo 100-0001, Japan"
+            )
+        )
+        assertEquals(
+            "1-1 Chiyoda, Chiyoda-ku, Tokyo, Japan",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "〒100-0001, 1-1 Chiyoda, Chiyoda-ku, Tokyo, Japan"
+            )
+        )
+        assertEquals(
+            "1-1 Chiyoda, Chiyoda-ku, Tokyo, Japan",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "1-1 Chiyoda, 〒100-0001 Chiyoda-ku, Tokyo, Japan"
+            )
+        )
+        assertEquals(
+            "Am Leitz-Park 5, Wetzlar, Germany",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "Am Leitz-Park 5, 35578 Wetzlar, Germany"
+            )
+        )
+        assertEquals(
+            "Wetzlar, Hesse, Germany",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "35578 Wetzlar, Hesse, Germany",
+                postalCode = "35578"
+            )
+        )
+        assertEquals(
+            "221B Baker St, London, UK",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "221B Baker St, London NW1 6XE, UK",
+                postalCode = "NW1 6XE"
+            )
+        )
+        assertEquals(
+            "221B Baker St, London, UK",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "221B Baker St, London, NW1 6XE, UK",
+                postalCode = "NW1 6XE"
+            )
+        )
+        assertEquals(
+            "Sydney Opera House, Sydney NSW, Australia",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "Sydney Opera House, Sydney NSW 2000, Australia",
+                postalCode = "2000"
+            )
+        )
+        assertEquals(
+            "Sydney Opera House, Sydney, Australia",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "Sydney Opera House, Sydney NSW 2000, Australia",
+                postalCode = "NSW 2000"
+            )
+        )
+        assertEquals(
+            "10 Bayfront Ave, Singapore",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10 Bayfront Ave, Singapore 018956"
+            )
+        )
+        assertEquals(
+            "10 Bayfront Ave, Singapore",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10 Bayfront Ave, Singapore 018956, Singapore"
+            )
+        )
+
+        // Preservation: 5-digit house numbers, wards, districts, highways, 4-digit building names
+        assertEquals(
+            "10000 Đường Láng, Đống Đa, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10000 Đường Láng, Đống Đa, Hà Nội 100000, Việt Nam"
+            )
+        )
+        assertEquals(
+            "10000 Đường Láng, Đống Đa, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "10000 Đường Láng, Đống Đa, Hà Nội 10000, Việt Nam",
+                postalCode = "10000",
+                subThoroughfare = "10000"
+            )
+        )
+        assertEquals(
+            "Quốc lộ 1A, Phường 12, Quận 10, Thành phố Hồ Chí Minh, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "Quốc lộ 1A, Phường 12, Quận 10, Thành phố Hồ Chí Minh 700000, Việt Nam"
+            )
+        )
+        assertEquals(
+            "Tòa nhà 1900, Khu 2000, Hoàn Kiếm, Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "Tòa nhà 1900, Khu 2000, Hoàn Kiếm, Hà Nội 100000, Việt Nam"
+            )
+        )
+
+        // Collapse adjacent duplicate segments created after postal removal
+        assertEquals(
+            "Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "Hà Nội, Hà Nội 100000, Việt Nam"
+            )
+        )
+        assertEquals(
+            "Hà Nội, Việt Nam",
+            LocationResolver.stripPostalCodesFromFullAddress(
+                "Hà Nội, 100000, Hà Nội, Việt Nam"
+            )
+        )
+
+        // Regression checks on extractShortAddressFromFull
+        assertEquals(
+            "Hoàn Kiếm, Hà Nội",
+            LocationResolver.extractShortAddressFromFull(
+                full = "10 Hàng Bông, Hoàn Kiếm, Hà Nội - 100000, Việt Nam",
+                countryCode = "VN"
+            )
+        )
+        assertEquals(
+            "Hà Nội",
+            LocationResolver.extractShortAddressFromFull(
+                full = "10000 Xuân Thủy, Hà Nội 100000, Việt Nam",
+                countryCode = "VN"
+            )
+        )
+        assertEquals(
+            "Wetzlar, Hesse",
+            LocationResolver.extractShortAddressFromFull(
+                full = "Am Leitz-Park 5, 35578 Wetzlar, Germany",
+                countryName = "Germany",
+                adminArea = "Hesse",
+                thoroughfare = "Am Leitz-Park"
+            )
+        )
+        assertEquals(
+            "Mountain View, CA",
+            LocationResolver.extractShortAddressFromFull(
+                full = "1600 Amphitheatre Pkwy, Mountain View, CA 94043-1351, USA",
+                countryName = "USA",
+                postalCode = "94043-1351",
+                thoroughfare = "Amphitheatre Pkwy",
+                subThoroughfare = "1600"
+            )
+        )
+    }
 }

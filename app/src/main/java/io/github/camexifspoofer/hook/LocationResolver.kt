@@ -123,8 +123,17 @@ object LocationResolver {
         "^[23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,3}\\s+",
         RegexOption.IGNORE_CASE
     )
-    private val PURE_POSTAL_REGEX = Regex("^\\d{4,6}$")
-    private val TRAILING_POSTAL_REGEX = Regex("\\s+(?:\\d{5,6}|\\d{3}-\\d{4})$")
+    private val PURE_POSTAL_STRICT_REGEX = Regex(
+        "^(?:\\d{5,6}|\\d{5}-\\d{4}|(?:〒\\s*)?\\d{3}-\\d{4})$"
+    )
+    private val PURE_4_DIGIT_POSTAL_REGEX = Regex("^\\d{4}$")
+    private val TRAILING_POSTAL_REGEX = Regex(
+        "(?:\\s*[-–—]\\s*|\\s+)(?:\\((?:〒\\s*)?(?:\\d{5,6}|\\d{5}-\\d{4}|\\d{3}-\\d{4})\\)|(?:〒\\s*)?(?:\\d{5,6}|\\d{5}-\\d{4}|\\d{3}-\\d{4}))$"
+    )
+    private val LEADING_JP_POSTAL_REGEX = Regex("^〒\\s*\\d{3}-\\d{4}\\s*")
+    private val LEADING_ADMIN_POSTAL_REGEX = Regex(
+        "^(?:\\d{5,6}|\\d{5}-\\d{4}|\\d{3}-\\d{4})\\s+(?=[\\p{L}])"
+    )
     private val VIETNAM_COUNTRY_REGEX = Regex(
         "^(?:việt\\s*nam|viet\\s*nam|vietnam)$",
         RegexOption.IGNORE_CASE
@@ -1326,8 +1335,8 @@ object LocationResolver {
 
             val lang = if (obj.optString("lang") == "en") "en" else "vi"
             val detail = WatermarkLocationDetail.fromKey(obj.optString("detail"))
-            val shortAddr = obj.optString("short", "").trim()
-            val fullAddr = obj.optString("full", "").trim()
+            val shortAddr = stripPostalCodesFromFullAddress(obj.optString("short", "").trim())
+            val fullAddr = stripPostalCodesFromFullAddress(obj.optString("full", "").trim())
             val dms = obj.optString("dms", "").trim().ifEmpty { formatDms(lat, lng) }
             val source = obj.optString("source", "").trim()
             if (shortAddr.isEmpty() || fullAddr.isEmpty() ||
@@ -1456,7 +1465,12 @@ object LocationResolver {
             val geocoder = Geocoder(context, locale)
             val address = fetchFirstAddress(geocoder, lat, lng, timeoutMs) ?: return null
 
-            val full = extractFullGmsAddress(address)
+            val rawFull = extractFullGmsAddress(address)
+            val full = stripPostalCodesFromFullAddress(
+                full = rawFull,
+                postalCode = address.postalCode,
+                subThoroughfare = address.subThoroughfare
+            )
             if (full.isBlank()) return null
             if (containsCjk(full)) {
                 skipGmsForCjkUntilElapsed.set(elapsedRealtimeMsProvider() + METOK_SKIP_DURATION_MS)
@@ -1663,7 +1677,11 @@ object LocationResolver {
                 addUnique(countryName)
             }
 
-            val full = fullParts.joinToString(", ")
+            val rawFull = fullParts.joinToString(", ")
+            val full = stripPostalCodesFromFullAddress(
+                full = rawFull,
+                postalCode = postal
+            )
             if (full.isBlank() || containsCjk(full)) return null
             if (mode == WatermarkLocationMode.AUTO_VI && isVietnam && !hasVietnameseDiacritics(full)) {
                 return null
@@ -1766,7 +1784,12 @@ object LocationResolver {
             addUnique(rawProvince)
             addUnique(country)
 
-            val full = fullParts.joinToString(", ")
+            val postcode = json.optNonBlank("postcode")
+            val rawFull = fullParts.joinToString(", ")
+            val full = stripPostalCodesFromFullAddress(
+                full = rawFull,
+                postalCode = postcode
+            )
             if (full.isBlank() || containsCjk(full)) return null
 
             val province = rawProvince?.let { if (isVietnam) normalizeVietnamProvinceName(it) else it }
@@ -1777,7 +1800,9 @@ object LocationResolver {
                 val normCand = if (isVietnam) normalizeVietnamProvinceName(cand) else cand
                 province == null || (!cand.equals(province, ignoreCase = true) && !normCand.equals(province, ignoreCase = true))
             }
-            val short = joinDistinctIgnoreCase(ward, province).ifBlank { full }
+            val cleanWard = ward?.let { cleanSegmentPostalAndPlusCode(it, postcode) }?.takeIf { it.isNotEmpty() }
+            val cleanProvince = province?.let { cleanSegmentPostalAndPlusCode(it, postcode) }?.takeIf { it.isNotEmpty() }
+            val short = joinDistinctIgnoreCase(cleanWard, cleanProvince).ifBlank { full }
             if (containsCjk(short)) return null
 
             ResolvedWatermarkLocation(
@@ -1838,6 +1863,8 @@ object LocationResolver {
 
             val json = JSONObject(body)
             val addrObj = json.optJSONObject("address")
+            val postcode = addrObj?.optNonBlank("postcode")
+            val houseNumber = addrObj?.optNonBlank("house_number")
             val full: String
             val short: String
             if (addrObj != null) {
@@ -1856,7 +1883,6 @@ object LocationResolver {
                     if (!hasValidAdmin4) return null
                 }
 
-                val houseNumber = addrObj.optNonBlank("house_number")
                 val road = addrObj.optNonBlank("road")
                     ?: addrObj.optNonBlank("pedestrian")
                     ?: addrObj.optNonBlank("residential")
@@ -1880,14 +1906,24 @@ object LocationResolver {
                     ?: addrObj.optNonBlank("province")
                     ?: addrObj.optNonBlank("state")
 
-                full = listOfNotNull(streetPart, ward, district, city, country)
+                val rawFull = listOfNotNull(streetPart, ward, district, city, country)
                     .distinct()
                     .joinToString(", ")
                     .ifBlank { json.optNonBlank("display_name").orEmpty() }
+                full = stripPostalCodesFromFullAddress(
+                    full = rawFull,
+                    postalCode = postcode,
+                    subThoroughfare = houseNumber
+                )
                 short = extractShortAddressFromNominatim(addrObj, full, road)
                     .ifBlank { full }
             } else {
-                full = json.optNonBlank("display_name").orEmpty()
+                val rawFull = json.optNonBlank("display_name").orEmpty()
+                full = stripPostalCodesFromFullAddress(
+                    full = rawFull,
+                    postalCode = postcode,
+                    subThoroughfare = houseNumber
+                )
                 short = extractShortAddressFromFull(full = full).ifBlank { full }
             }
 
@@ -1996,8 +2032,13 @@ object LocationResolver {
 
         // 2. Clean Plus Codes & postal codes from remaining segments and collapse adjacent duplicates
         val segments = ArrayList<String>(rawParts.size)
-        for (part in rawParts) {
-            val cleaned = cleanSegmentPostalAndPlusCode(part, postalCode)
+        for ((idx, part) in rawParts.withIndex()) {
+            val cleaned = cleanSegmentPostalAndPlusCode(
+                raw = part,
+                postalCode = postalCode,
+                isFirstSegment = idx == 0,
+                subThoroughfare = subThoroughfare
+            )
             if (cleaned.isEmpty()) continue
             if (segments.isEmpty() || !segments.last().equals(cleaned, ignoreCase = true)) {
                 segments.add(cleaned)
@@ -2192,27 +2233,114 @@ object LocationResolver {
     private fun isVietnamCountry(countryName: String?, countryCode: String?, full: String): Boolean {
         if (countryCode.equals("VN", ignoreCase = true)) return true
         if (!countryName.isNullOrBlank() && VIETNAM_COUNTRY_REGEX.matches(countryName.trim())) return true
-        val lastSeg = full.split(',', '，').lastOrNull()?.trim().orEmpty()
-        val strippedLast = lastSeg.replaceFirst(TRAILING_POSTAL_REGEX, "").trim()
-        return VIETNAM_COUNTRY_REGEX.matches(strippedLast)
+        val lastNonPostal = full.split(',', '，')
+            .map { stripPostalCodeFromSegment(it) }
+            .lastOrNull { it.isNotEmpty() }
+            .orEmpty()
+        return VIETNAM_COUNTRY_REGEX.matches(lastNonPostal)
     }
 
-    private fun cleanSegmentPostalAndPlusCode(raw: String, postalCode: String?): String {
+    private fun isPurePostalSegment(seg: String, allow4Digit: Boolean): Boolean {
+        if (seg.isEmpty()) return true
+        val unwrapped = if (seg.startsWith("(") && seg.endsWith(")") && seg.length > 2) {
+            seg.substring(1, seg.length - 1).trim()
+        } else {
+            seg
+        }
+        return PURE_POSTAL_STRICT_REGEX.matches(unwrapped) ||
+            (allow4Digit && PURE_4_DIGIT_POSTAL_REGEX.matches(unwrapped))
+    }
+
+    private fun stripPostalCodeFromSegment(
+        raw: String,
+        postalCode: String? = null,
+        isFirstSegment: Boolean = false,
+        subThoroughfare: String? = null
+    ): String {
+        var s = raw.trim().replace(Regex("\\s+"), " ")
+        if (s.isEmpty()) return ""
+
+        val pc = postalCode?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+        if (pc.length >= 4) {
+            if (s.equals(pc, ignoreCase = true) || s.equals("($pc)", ignoreCase = true)) return ""
+            val escapedPc = Regex.escape(pc)
+            s = s.replaceFirst(
+                Regex("(?:\\s*[-–—]\\s*|\\s+)(?:\\($escapedPc\\)|$escapedPc)$", RegexOption.IGNORE_CASE),
+                ""
+            ).trim()
+            if (s.isEmpty() || s.equals(pc, ignoreCase = true) || s.equals("($pc)", ignoreCase = true)) {
+                return ""
+            }
+            val stf = subThoroughfare?.trim().orEmpty()
+            val allowLeadingPc = !isFirstSegment || stf.isEmpty() || !stf.equals(pc, ignoreCase = true)
+            if (allowLeadingPc) {
+                val leadingPcRegex = if (isFirstSegment) {
+                    Regex("^(?:\\($escapedPc\\)\\s*|$escapedPc\\s+)", RegexOption.IGNORE_CASE)
+                } else {
+                    Regex("^(?:\\($escapedPc\\)\\s*|$escapedPc(?:\\s*[-–—]\\s*|\\s+))", RegexOption.IGNORE_CASE)
+                }
+                s = s.replaceFirst(leadingPcRegex, "").trim()
+            }
+            if (s.isEmpty()) return ""
+        }
+
+        s = s.replaceFirst(LEADING_JP_POSTAL_REGEX, "").trim()
+        if (isPurePostalSegment(s, allow4Digit = !isFirstSegment)) return ""
+
+        s = s.replaceFirst(TRAILING_POSTAL_REGEX, "").trim()
+        if (!isFirstSegment) {
+            s = s.replaceFirst(LEADING_ADMIN_POSTAL_REGEX, "").trim()
+        }
+        if (isPurePostalSegment(s, allow4Digit = !isFirstSegment)) return ""
+
+        return s
+    }
+
+    internal fun stripPostalCodesFromFullAddress(
+        full: String,
+        postalCode: String? = null,
+        subThoroughfare: String? = null
+    ): String {
+        val rawTrimmed = full.trim()
+        if (rawTrimmed.isEmpty()) return ""
+
+        val rawParts = rawTrimmed.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }
+        if (rawParts.isEmpty()) return ""
+
+        val cleanedParts = ArrayList<String>(rawParts.size)
+        for ((idx, part) in rawParts.withIndex()) {
+            val cleaned = stripPostalCodeFromSegment(
+                raw = part,
+                postalCode = postalCode,
+                isFirstSegment = idx == 0,
+                subThoroughfare = subThoroughfare
+            )
+            if (cleaned.isEmpty()) continue
+            if (cleanedParts.isEmpty() || !cleanedParts.last().equals(cleaned, ignoreCase = true)) {
+                cleanedParts.add(cleaned)
+            }
+        }
+        return cleanedParts.joinToString(", ")
+    }
+
+    private fun cleanSegmentPostalAndPlusCode(
+        raw: String,
+        postalCode: String?,
+        isFirstSegment: Boolean = false,
+        subThoroughfare: String? = null
+    ): String {
         var s = raw.trim().replace(Regex("\\s+"), " ")
         if (s.isEmpty() || PLUS_CODE_ONLY_REGEX.matches(s)) return ""
         s = s.replaceFirst(LEADING_PLUS_CODE_REGEX, "").trim()
-        if (s.isEmpty() || PURE_POSTAL_REGEX.matches(s)) return ""
+        if (s.isEmpty() || PLUS_CODE_ONLY_REGEX.matches(s)) return ""
 
-        val pc = postalCode?.trim().orEmpty()
-        if (pc.length >= 4) {
-            if (s.equals(pc, ignoreCase = true)) return ""
-            val escapedPc = Regex.escape(pc)
-            s = s.replaceFirst(Regex("^$escapedPc\\s+", RegexOption.IGNORE_CASE), "")
-                .replaceFirst(Regex("\\s+$escapedPc$", RegexOption.IGNORE_CASE), "")
-                .trim()
-        }
-        s = s.replaceFirst(TRAILING_POSTAL_REGEX, "").trim()
-        if (s.isEmpty() || PURE_POSTAL_REGEX.matches(s) || PLUS_CODE_ONLY_REGEX.matches(s)) {
+        s = stripPostalCodeFromSegment(
+            raw = s,
+            postalCode = postalCode,
+            isFirstSegment = isFirstSegment,
+            subThoroughfare = subThoroughfare
+        )
+        if (s.isEmpty() || PLUS_CODE_ONLY_REGEX.matches(s)) {
             return ""
         }
         return s
